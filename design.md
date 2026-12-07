@@ -4,7 +4,7 @@
 - **Author of this document:** `experiment-designer`, 2026-12-05
 - **Locked title / scope:** `projects/dti-deep-learning/profile.md` § `Title`, § `Locked scope`
 - **Inputs read:** `researcher-profile.md`, `profile.md`, `literature.md` (94 refs), `reports/contested-refs.md`, `templates/cs-experiment-checklist.md`
-- **Status:** protocol approved by the researcher 2026-12-05 (`profile.md` § Protocol approval). **Revision 2 (2026-12-07) repairs § 8.2 and needs one new budget acknowledgement (§ 13 item 10).**
+- **Status:** protocol approved by the researcher 2026-12-05 (`profile.md` § Protocol approval). **Revision 4 (2026-12-08) raises the HPO trial budget, adds an early-stopping floor, and re-estimates the total from measured per-epoch times: the budget decision in § 13 item 14 blocks the HPO block and the main grid.** The § 9.0.3 timing gate must run first; it costs ≈ 15 min.
 
 ---
 
@@ -611,7 +611,7 @@ The identity is now **arithmetically exact** — all three numbers are means of 
 | Number of distinct training entities (grouping side) | **identical** `= |U_tr(k)|` | filler count fixed at `|U_tr(k)| − |U_te(k)|`; asserted |
 | Distinct entities on the non-grouping side (coverage) | **identical** | filler selection is coverage-first; asserted |
 | *Which* molecules/sequences are in training | **differs — unavoidable** | WARM swaps `|U_te(k)|` of the parent's training entities for the evaluated ones. Matching is in **amount**, not identity. Must be stated in Methods |
-| Per-entity training density of the evaluated entities | WARM ≈ 80 % of their pairs, FULL ≈ 69 % | measured per fold and reported; `warm_seen_fraction` is configurable (§ 8.5.2) if a reviewer asks for the stricter match |
+| Per-entity training density of the evaluated entities | WARM ≈ 80 % of their pairs, FULL ≈ 69 % | measured per fold and reported; `warm_seen_fraction` is configurable (§ 8.5.2) if a reviewer asks for the stricter match — **verified implemented** (revision 4: the auditor confirmed `0.5` really shrinks the eligible pool) |
 | Selection criterion vs evaluation regime | WARM is early-stopped on a *cold* validation set while evaluated warm | declared limitation; biases WARM downward → **under-estimates `ν`** (conservative for the paper's headline) |
 
 **The FULL arm is reused, not matched.** It carries the random regime's own validation set and the random regime's HPO configuration, because it *is* the main-grid random run. Both differences favour the FULL arm, so they inflate `δ` and deflate `ν_share` — the same conservative direction as the two rows above. All three biases must be listed in the Results text with their directions; none of them touches the exactness of `ν + δ = T_E`.
@@ -672,6 +672,46 @@ Both are deterministic, CPU-only, seconds to compute. **Both are additions to th
 | Deep collapses and **ligand-only ≈ full model under random** | The random-split advantage was a drug-identity shortcut, not interaction modelling | cite #53, #55, Atas Guvenilir & Doğan |
 | Everything collapses, including RF and both controls | The cold task may be near-unlearnable at this scale | must report the constant-predictor floor and the NN-copy reference, or the result is uninterpretable |
 | Deep does **not** collapse | Report it. A negative result against our own expectation is the most valuable outcome here | check for a split bug before believing it (§ 4.1 assertions) |
+| **A setting does not beat the constant predictor on its own VALIDATION set** (measured: M2 cold-target, best val 0.6687 at epoch 1 vs floor ≈ 0.70) | **None. This is a training failure, not a result.** It is reported in the Methods/supplement as a failed cell with its diagnostics, **never** as a model row in the main table and **never** as evidence about cold-start difficulty | mandatory, revision 4 / § 8.4.1. `beats_constant_on_val = false` or `best_epoch_is_first = true` ⇒ the cell is quarantined until re-run under § 6.5 |
+| A setting beats the constant predictor on validation but only narrowly on test (measured: M3 cold-target, test 0.6072 vs floor 0.7640 — a 20.5 % improvement) | "Under cold-target this setting retains little predictive signal beyond the training mean" | the floor **must** be in the same table cell (§ 11.0); "little" must be quantified as the % improvement over the floor, never left qualitative |
+| **Every** setting — including RF, ligand-only, target-only and the Z2 nearest-neighbour copier — fails to beat the constant predictor **on validation** across **all `B` trials** of the cell | the task-level statement of § 8.4.1 may be made, in the restricted wording given there | this is the only route to a "near-unlearnable" claim, and it requires the § 8.4.1 checklist to be fully satisfied |
+
+#### 8.4.1 Training failure vs an unlearnable task — the boundary, written before the runs
+
+The measured cells make this non-hypothetical: one model sat **at** the floor (M2 cold-target) and another **just above** it (M3 cold-target, 20.5 % better than the mean). These two situations must not be reported in the same language, and neither may be reported as "deep learning fails at cold-start" without passing the test below.
+
+**Definitions, computed per cell by the pipeline (`val_reference_levels`, audit RM-8):**
+
+```
+const_val(cell)  = MSE on fold.val of the constant predictor ŷ = mean(y_train)
+beats_constant_on_val = best_val_mse  <  const_val                    (strict)
+best_epoch_is_first   = best_epoch == 1
+```
+
+**A cell is a TRAINING FAILURE** if `not beats_constant_on_val`, **or** if `best_epoch_is_first` while the training loss was still decreasing at the stopping epoch. Required response, in order: (1) the cell is **quarantined** — excluded from the main table and from every A5 decomposition; (2) it is re-run under § 6.5's epoch floor; (3) if it still fails, the full `B`-trial HPO study for that cell is inspected and the number of trials that also failed is reported. A single failed configuration is a failed configuration — nothing more.
+
+**The task-level claim** ("the cold task may be near-unlearnable at this scale", § 8.4's last row) may be made **only** when all five hold, and the paper must list them:
+
+1. **every** setting in the cell fails to beat `const_val` — including the shallow RF, both single-view controls, and the Z2 nearest-neighbour copier (a non-parametric reference that does not train at all, so it cannot fail for optimisation reasons);
+2. the failure survives the § 6.5 epoch floor and is not an artefact of early stopping;
+3. **a majority of the `B = 12` HPO trials** for each setting also fail — i.e. it is the cell, not the configuration;
+4. the **same** cell succeeds under the *random* regime (the random-split cell of the identical dataset × setting beats its floor), which localises the failure to the split regime rather than to our implementation;
+5. the § 2.5 noise ceiling and the § 11.0 floors are printed alongside.
+
+**Permitted wording, and it is deliberately narrow:** *"within our search space and training budget, no configuration of any of the nine settings beat a training-mean predictor on held-out validation data for `<dataset × regime>`."* **Forbidden:** "the task is unlearnable", "deep learning cannot do cold-start", or any sentence whose subject is the task rather than our models and our budget. The distinction is the difference between a reportable negative result and an overclaim, in both directions: an unconverged run is not evidence about the task, and a genuinely floor-bound cell is not evidence that our code is broken.
+
+#### 8.4.2 `ν_share` is suppressed unless every arm is a model (mandatory, revision 4)
+
+The verification runs produced `ν_share = 0.8696` with the **COLD arm at MSE 1.1684 against a constant-predictor floor of 1.1032 on the same `E(k)`**. The numerator of that share was therefore *(a model that fails to beat the mean)* − *(a model that beats it)*: it measured a training failure, not entity novelty, and publishing it would have been an invented finding with a real number attached.
+
+**Gate.** `ν_share` is computed and reported **only if all** of the following hold for the `(dataset, control, fold, setting)` row; otherwise `nu_share` is written as `null` with `nu_share_suppressed_reason`, and `ν` and `δ` are reported in absolute units only:
+
+1. `mse_cold_E`, `mse_warm_E` **and** `mse_full_E` are each **strictly below** the constant-predictor MSE computed on `E(k)` (`ŷ = mean(y_train)` of the respective arm) — **the new condition**;
+2. all three arms pass § 8.4.1, i.e. none is a quarantined training failure;
+3. `T_E` is bounded away from zero by its grouped-bootstrap BCa interval (§ 8.2.2, § 7.1) — **this condition stands and is still blocked on `src/stats.py`, which is not written yet**; until it exists, no `ν_share` may appear in any table, draft or figure;
+4. `identity_residual < 1e-9` (§ 8.5.5).
+
+`ν` and `δ` themselves remain meaningful and are still reported when condition 1 fails, **but** with an explicit flag in the caption that at least one arm does not beat the training mean, so the reader cannot mistake a failure gap for a novelty gap. The three per-arm booleans and the floor on `E(k)` go into `results/a5_decomposition.csv` (§ 8.5.5) as `arm_beats_constant_on_E_{cold,warm,full}` and `const_floor_E`.
 
 ### 8.5 A5 artefact specification (new in revision 2 — hand-off contract for `ml-engineer`)
 
@@ -701,7 +741,7 @@ and § 4.4's manifest list is amended: the four `*_ctrl-C*_k3.json` files are re
 | `eval_pairs_max` | `null` | `null` = use the whole intersection. An integer caps `|E(k)|` (seeded subsample); smaller `E` ⇒ smaller Davis pair deficit but wider CIs |
 | `eval_pairs_min` | `500` | **abort** the fold if `|E(k)|` is below this |
 | `val_set` | `"inherit_parent_cold_val"` | the only supported value in revision 2; keeps COLD and WARM validation identical |
-| `match_distinct_entities` | `"exact"` | `"exact"` \| `"allow_extra"` (used by `exact_by_extra_entities`) \| `"off"` |
+| ~~`match_distinct_entities`~~ | — | **DELETED in revision 4 (E8).** It was an unimplemented duplicate of the mechanism that `match_train_pairs` already provides: `"allow_extra"` and `"off"` were accepted by a validator and then changed nothing (measured by the auditor: `arms.warm.n_distinct_group_entities` identical for all three legal values). Entity-count matching is **not** optional — it is the defining property of the control (§ 8.2.3) — and the one case where it is deliberately relaxed is reached through `match_train_pairs: "exact_by_extra_entities"`, which **is** implemented (`src/a5_control.py:294`). One mechanism, one key. |
 | `match_other_side_coverage` | `"exact"` | filler selection is coverage-first; `"off"` only for debugging |
 | `match_train_pairs` | `"subsample_both_arms"` | `"subsample_both_arms"` (recommended: both arms go to `N*`) \| `"exact_by_extra_entities"` (zero-cost Davis fallback, § 8.2.4 item 4) \| `"report_deficit"` (no matching — **forbidden for publication**, debug only) |
 | `cold_arm_reuse_tolerance_frac` | `0.005` | if `1 − N*/N_parent ≤` this, the COLD arm reuses the main-grid cold run instead of retraining |
@@ -709,7 +749,7 @@ and § 4.4's manifest list is amended: the four `*_ctrl-C*_k3.json` files are re
 | `filler_selection` | `"coverage_then_lpt_degree"` | deterministic given the seed; must satisfy coverage first, then approach `N*` from above by descending degree |
 | `settings` | `["M1","M2","M3","C1"]` | A5 settings; C2/C3 excluded by § 9.3 trim 3 |
 | `stratify_subsample_on` | `["entity","y_bin"]` | the seeded subsample to `N*` keeps every entity present and preserves the y-bin histogram |
-| `tolerance_pp` | `2.0` | tolerance for achieved-vs-nominal fractions, as in § 4.2 |
+| ~~`tolerance_pp`~~ | — | **DELETED in revision 4 (E8) — the coordinator's instruction confirmed.** It has zero occurrences in `src/a5_control.py` because it is not an A5 parameter at all: it is § 4.2's tolerance for *pair-fraction balancing*, and A5 does no pair-fraction balancing (its fractions are fixed by `E(k)` and `V(k)`). Carrying it in `a5.json` advertised a knob that could never do anything. |
 | `assert_identity` | `true` | fail the aggregation if `ν + δ − T_E` exceeds `1e-9` on any (cell, fold, setting) |
 
 #### 8.5.3 Manifest schema
@@ -902,6 +942,8 @@ Stated explicitly, because every trim is a limitation to disclose:
 
 Total including HPO and the A5 controls is **≈ 24.7 GPU hours** — above the locked 15–20 h band and just inside the 25 h instruction ceiling. Options were put to the researcher in § 13 item 5 and **24.7 h was approved on 2026-12-05**.
 
+> **Revision 4 (2026-12-08): superseded by § 9.0.5.** The approved 25.8 h was built on the 38-epoch trial cap and the 40 % KIBA subsample, both of which are now cancelled (§ 6.4, E4). The re-estimate is **≈ 35 h at `B = 12`** or **≈ 30 h at `B = 8`**, conditional on the § 9.0.3 calibration gate. The paragraph below is kept because it records what was approved and when.
+
 **Revisions 2–3 (2026-12-07): the figure is now ≈ 25.8 GPU hours.** The +1.1 h is the Davis matched-COLD arm of § 8.2.4 (6 fold-cells × 11 min of GPU settings = 66 min); it is **not** covered by the 2026-12-05 approval and must be acknowledged (§ 13 item 10). Wall clock stays at **4–5 calendar days** at ~6 h/day of unattended batch time. If the researcher declines the overrun, the fallback at **exactly 24.7 h** is `match_train_pairs: "exact_by_extra_entities"` on Davis, whose cost is a diversity mismatch in the WARM arm (+3 drug groups on cold-drug; on cold-target the deficit is small enough that ~3–7 extra target groups suffice) and an anti-conservative bias on `ν` that must then be disclosed in the Results caption.
 
 ### 9.5 Wall clock and environment
@@ -1033,7 +1075,8 @@ Two reporting rules follow, and they are not optional:
 | 3 | `ml-engineer` | `src/leakage_descriptive.py` → § 5.3 Tanimoto and sequence-identity distributions; 3 figure panels; `results/leakage_descriptive.csv` | sanity: random-split NN-similarity must be visibly **higher** than cold-split; if not, step 2 has a bug |
 | 4 | `ml-engineer` | `src/features.py` (ECFP4, AAC, char encoders, graph cache), `src/metrics.py` (§ 1 incl. the O(n²) CI validator), `src/runner.py` (run dir, env capture, git gate) | `metrics.py` unit-tested against hand-computed CI/Pearson/Spearman on a 10-point toy set |
 | 5 | `ml-engineer` | **Cheap settings first:** M3, C1, C2, C3 across all cells (60 GPU runs + 30 CPU runs, ≈ 3.5 GPU h) | end-to-end pipeline validated on cheap runs before any expensive run |
-| 6 | `ml-engineer` | HPO, all 72 cells, `B = 12` (§ 6) → `runs/hpo/*/study.db` + `results/hpo_selected.json` | 12 completed trials per cell; no cell silently short |
+| 5b | `ml-engineer` | **§ 9.0.3 timing gate (new, revision 4):** 3 epochs of every `(dataset × neural setting)` → `results/time_calibration.json`; plus one complete HPO cell under § 6.4 (KIBA cold-target M2) recording trials pruned and epochs consumed | ≈ 15 min. **§ 9.2's totals are rewritten from this file before the researcher is asked to approve any hour figure** (§ 13 item 14) |
+| 6 | `ml-engineer` | HPO, all 72 cells, `B = 12` (§ 6) → `runs/hpo/*/study.db` + `results/hpo_selected.json`. **Revision 4: under the § 6.4 rules** (`epoch_fraction 1.0`, `patience 15`, `min_epochs 30`, ASHA `min_resource 30` / `reduction_factor 3`, `kiba_train_subsample 1.0`) | 12 completed trials per cell; no cell silently short; per-cell `trials_pruned` and `epochs_consumed` logged for the § 6.4 equal-allowance table; **blocked on § 13 item 14** |
 | 7 | `ml-engineer` | Main grid, **Davis** (M1, M2 added): 30 GPU runs, ≈ 2.5 h | per-fold metrics written; no manifest-hash mismatch |
 | 8 | `ml-engineer` | Main grid, **KIBA** (M1, M2): 30 GPU runs, ≈ 8.3 h | R1 watch: RAM headroom logged each run |
 | 8b | `ml-engineer` | **`src/noise_ceiling.py`** (§ 2.5) → `results/noise_ceiling.json`: `MSE_floor` and `CI_ceiling` per dataset and per (regime × fold) test set, plus the dataset-level table of § 2.5.3 | the regenerated Davis/KIBA values reproduce § 2.5.3 (0.03223 / 0.00092) to 5 decimals; no GPU |
@@ -1106,3 +1149,22 @@ The A5 decomposition is best shown as a fourth panel; if the 3-figure limit hold
 12. **قرار المصمّم — أرضية الضجيج صارت عنصراً في التصميم (§ 2.5).** الحد الأدنى الممكن لأي نموذج يرى (SMILES, تسلسل) فقط هو تباين التسميات داخل الخلية: **Davis 0.03223** (و**0.07124** على الجزء غير المبتور — صُحّح في التنقيح 3؛ الرقم 0.08413 كان كمية أخرى `MSE_floor^(full-opt)` تُحسب متوسطاتها من كامل الداتا سيت، وهي **ليست حدّاً أدنى** وتُستخدم مرجعاً لصف A6 فقط)، **KIBA 0.00092** — مقاسة محلياً اليوم. على Davis هذه ≈ **19 %** من أفضل MSE منشور في § 11.1 (0.1654)، أي أن خُمس الخطأ الذي يتنافس عليه المجال على Davis **غير قابل للإزالة أصلاً**. تُطبع في الجدول الرئيسي والشكل 1، ولها فقرة في النتائج وجملة في القيود. وعلى KIBA تُعرَض كمُهمَلة — لا يجوز تعميمها على الداتا سيتين.
 
 13. **قرار المصمّم — كل عمود MSE يُطبع بجانبه المتنبئ الثابت** (Davis **0.8005** كامل / **1.0963** غير مبتور، KIBA **0.7005**؛ مقاسة محلياً، § 11.0) وأرضية الضجيج. بغير ذلك العمود غير مقروء على Davis حيث 69.64 % من التسميات عند pKd = 5، ونموذج ينهار إلى المنوال يبدو محترماً تحت cold-start.
+
+### البنود الجديدة في التنقيح 4 (2026-12-08)
+
+> البند **14 وحده** يحتاج قرارك (ميزانية). البنود 15–17 قرارات مصمّم مُثبَّتة في المتن.
+
+14. **ميزانية الضبط والإجمالي: التقدير الجديد ≈ 35 ساعة GPU بـ `B=12` أو ≈ 30 ساعة بـ `B=8`، مقابل 25.8 التي اعتمدتها — يحتاج قرارك.**
+   **أولاً تصحيح مهم:** قيل لي إن «أثقل خلية أخذت 132 ثانية بدل 18 دقيقة فالسقف قد لا يَلزم». **القياس يقول العكس:** المقيس فعلاً هو **8.26 ثانية/epoch**، والخلية توقفت عند epoch 16 **لأنها فشلت** (أدنى val كان epoch 1 صدفةً فأطلق patience). بميزانية البروتوكول نفسها (150 epoch) تكلّف الخلية `150 × 8.0 = 20.0 دقيقة` مقابل تقديري **18 دقيقة** — أي تقديري كان **متحفظاً بـ 11 % فقط، لا 8 أضعاف**. ولا يمكن استرجاع ساعة واحدة من تشغيل فاشل، لأن ذلك يعني أن نُموّل الميزانية من عدم تعلّم النماذج.
+   **ما الذي رفع الميزانية فعلاً:** ميزانية محاولة الضبط كانت **38 epoch** والخلية الحقيقية تبلغ أفضلها عند **epoch 98** — أي أن TPE كان يرتّب الإعدادات بمقياس **ليس المقياس الذي تنشره الورقة**، وفي خلية تبلغ قمتها عند epoch 1 قد يختار «أسرع من يتنبأ بالمتوسط». لذلك رفعت المحاولة إلى الميزانية الكاملة (150، patience 15، أرضية 30 epoch) مع **مُقلِّم ASHA** يوفّر ~2.5× (§ 6.4).
+   **خياراتك:**
+   **(أ) الموصى به — `B = 12` كما هو مع المحاولات الكاملة ≈ 35 ساعة (+9، +36 %).** يشتري الشيء الوحيد الذي يجعل المقارنة المركزية قابلة للنشر: هدف ضبط يقيس ما تنشره الورقة.
+   **(ب) وسط — `B = 8` لكل الإعدادات (التساوي محفوظ) ≈ 30 ساعة (+4، +16 %).** بحث أقل عمقاً على هدف **صحيح** — وهو أفضل من بحث أعمق على هدف خاطئ.
+   **(ج) صفر كلفة — إبقاء سقف 38 epoch والإفصاح عن قياس epoch 98 كقيد.** 25.8 ساعة كما هي، **ولا أنصح به**: أول محكّم في مجلة تقييم سيسأل «على أي ميزانية اختَرتم المعاملات؟» والجواب سيكون «على ميزانية أثبتنا بأنفسنا أنها تقيس كمية أخرى».
+   **وقبل أي رقم نهائي:** بوابة قياس 15 دقيقة (§ 9.0.3) — Davis **كلها غير مقيسة** وKIBA M1 غير مقيس، ولن أقدّر زمنهما بثقة. الرقم 35 نقطة وسط تُستبدل بالقياس.
+
+15. **قرار المصمّم — أرضية 30 epoch قبل التوقّف المبكر (§ 6.5).** عيب في بروتوكولي كشفه القياس: patience 15 من أدنى نقطة صدفوية عند epoch 1 قتل الخلية عند epoch 16 **وخسارة التدريب لا تزال تهبط بحدّة (4.53 ← 0.943) ولم تهزم أرضية المتوسط على التدريب نفسه**. تشغيل كهذا لو نُشر كـ «انهيار البداية الباردة» لكان نتيجة مُصطنَعة من قاعدة توقّفنا لا من البيانات.
+
+16. **قرار المصمّم — بروتوكول «النموذج عند الأرضية» (§ 8.4.1).** ثلاثة صفوف إلزامية جديدة في § 8.4 + تعريف الحدّ الفاصل: نموذج لا يهزم المتنبئ الثابت **على التحقق** يُبلَّغ **فشل تدريب** (حجر صحي: يخرج من الجدول الرئيسي ومن كل تفكيك A5) لا نموذجاً؛ وادعاء «المهمة مستعصية» مشروط بخمسة شروط مجتمعة (كل الإعدادات بما فيها RF وناسخ أقرب جار، وبعد أرضية § 6.5، وأغلبية محاولات الضبط، وأن تنجح الخلية نفسها تحت التقسيم العشوائي، وطبع الأرضيات) وبصياغة محصورة: «داخل فضاء بحثنا وميزانيتنا لم يهزم أي إعداد متنبئ المتوسط» — لا «المهمة غير قابلة للتعلم».
+
+17. **قرار المصمّم — كتم `ν_share` (§ 8.4.2).** `ν_share = 0.8696` في تشغيلات التحقق كان بسطه «نموذج يفشل في هزم المتوسط ناقص نموذج يهزمه» (ذراع COLD 1.1684 مقابل أرضية 1.1032). الشرط الجديد: **لا تُبلَّغ الحصة إذا لم تهزم كل الأذرع الثلاث المتنبئ الثابت على `E(k)`**، وشرط فاصل الثقة المُبوتسترَب على `T_E` **باقٍ** ومعطّل حتى يُكتب `src/stats.py`. و`ν`/`δ` تبقى بالقيم المطلقة مع علَم صريح في التعليق.
