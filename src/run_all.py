@@ -104,18 +104,31 @@ def plan_main_grid(datasets, settings, regimes, splits_dir=None) -> list[tuple]:
     return cells
 
 
-def resolve_params(ds, regime, setting, hpo, allow_untuned: bool) -> tuple[dict | None, str]:
+def resolve_params(ds, regime, setting, hpo, allow_untuned: bool
+                   ) -> tuple[dict | None, str, dict]:
     """design 6 / audit C3: a missing or short HPO cell ABORTS. There is no silent
     default path, because a grid in which some settings are tuned over 12 Optuna
     trials and others sit at the published centre of the search space is unpublishable
     and indistinguishable from a tuned one after the fact.
+
+    Returns `(params, params_source, hpo_meta)`.
+
+    re-audit RC-2: `--allow-untuned` must NOT launder a degraded selection. A short or
+    quick study is labelled `hpo_short` / `hpo_quick`, never `hpo`, and the degree of
+    the violation (`n_trials_complete` / `n_trials_target` / `budget_equal`) travels
+    into `config.json`, `metrics.json` and the aggregated table. Otherwise the one
+    escape hatch that matters erases its own trace and the paper would claim the § 6
+    equal-budget guarantee while violating it, with no field dissenting.
     """
     if setting in NO_HPO:
-        return None, "default"          # Z1/Z2 have no hyperparameters at all
+        # Z1/Z2 have no hyperparameters at all; aggregate.NO_HPO_SETTINGS exempts them
+        # from the provenance comparison (re-audit RC-1)
+        return None, "default", {"reason": "setting has no hyperparameters"}
     cell = f"{ds}_{regime}_{setting}"
     if hpo is None or cell not in hpo:
         if allow_untuned:
-            return None, "default"
+            return None, "default", {"cell": cell, "reason": "no HPO entry",
+                                     "allow_untuned": True}
         raise SystemExit(
             f"ABORT: no HPO entry for {cell}. design 6 requires an equal tuning "
             "budget for every setting; running some cells tuned and others on the "
@@ -123,15 +136,28 @@ def resolve_params(ds, regime, setting, hpo, allow_untuned: bool) -> tuple[dict 
             "Run `python src/tune.py` first, or pass --allow-untuned if you are "
             "deliberately producing a throw-away grid.")
     entry = hpo[cell]
-    if entry.get("quick_mode") and not allow_untuned:
-        raise SystemExit(f"ABORT: HPO cell {cell} was tuned in --quick mode; its "
-                         "best_params are not a real selection.")
-    if entry.get("budget_equal") is False and not allow_untuned:
-        raise SystemExit(
-            f"ABORT: HPO cell {cell} completed {entry.get('n_trials_complete')} of "
-            f"{entry.get('n_trials_target')} trials (budget_equal=false). design 6: "
-            "the decisive condition is not how many trials but that they are EQUAL.")
-    return entry["best_params"], "hpo"
+    meta = {"cell": cell,
+            "n_trials_complete": entry.get("n_trials_complete"),
+            "n_trials_target": entry.get("n_trials_target"),
+            "budget_equal": entry.get("budget_equal"),
+            "quick_mode": bool(entry.get("quick_mode")),
+            "best_value_val_mse": entry.get("best_value_val_mse")}
+    if entry.get("quick_mode"):
+        if not allow_untuned:
+            raise SystemExit(f"ABORT: HPO cell {cell} was tuned in --quick mode; its "
+                             "best_params are not a real selection.")
+        meta["degraded"] = "quick_mode"
+        return entry["best_params"], "hpo_quick", meta
+    if entry.get("budget_equal") is False:
+        if not allow_untuned:
+            raise SystemExit(
+                f"ABORT: HPO cell {cell} completed {entry.get('n_trials_complete')} of "
+                f"{entry.get('n_trials_target')} trials (budget_equal=false). "
+                "design 6: the decisive condition is not how many trials but that "
+                "they are EQUAL.")
+        meta["degraded"] = "short_budget"
+        return entry["best_params"], "hpo_short", meta
+    return entry["best_params"], "hpo", meta
 
 
 def _train_subprocess(payload: dict) -> dict:
@@ -142,9 +168,13 @@ def _train_subprocess(payload: dict) -> dict:
            "--dataset", payload["ds"], "--regime", payload["regime"],
            "--fold", str(payload["fold"]), "--setting", payload["setting"],
            "--params-source", payload["params_source"],
+           # NOTE: this is the CONFIGURED fan-out, not the number of runs actually
+           # co-resident at this child's moment (re-audit RM-10 item 2).
            "--parallel-workers", str(payload["workers"])]
     if payload["params"] is not None:
         cmd += ["--params-json", json.dumps(payload["params"])]
+    if payload.get("hpo_meta"):
+        cmd += ["--hpo-meta-json", json.dumps(payload["hpo_meta"])]
     for flag, key in (("--quick", "quick"), ("--allow-dirty", "allow_dirty")):
         if payload.get(key):
             cmd.append(flag)
@@ -163,15 +193,23 @@ def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
     import train as trainmod
 
     done = agg.completed_cells(run_root)
+    head = utils.git_commit()
     todo = []
     for (ds, regime, fold, setting) in cells:
         key = (ds, regime, fold, setting, None)      # main-grid runs have no arm
-        if agg.cell_is_done(done, key) and not quick:
+        params, src, meta = resolve_params(ds, regime, setting, hpo, allow_untuned)
+        # re-audit RM-1: the provenance arguments were omitted at this call site, so
+        # the check degenerated to `key in done`. They are passed now, which is the
+        # whole point of the provenance-aware resume index.
+        resolved = params if params is not None else trainmod.default_params(setting)
+        if agg.cell_is_done(done, key, git_commit=head,
+                            manifest_sha256=datamod.manifest_sha256(ds, regime,
+                                                                    splits_dir),
+                            params_hash=agg.params_hash(resolved)) and not quick:
             log.info("skip (done): %s", key)
             status["skipped"].append(list(key))
             continue
-        params, src = resolve_params(ds, regime, setting, hpo, allow_untuned)
-        todo.append((key, params, src))
+        todo.append((key, params, src, meta))
 
     if parallel > 1 and todo:
         # Shared artefacts are built ONCE, before fanning out: the molecular-graph
@@ -179,8 +217,8 @@ def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
         # would corrupt it. The per-file locks in data.py are the second line.
         import data as datamod
 
-        for ds in sorted({k[0] for k, _, _ in todo}):
-            if any(k[3] == "M2_graphdta" for k, _, _ in todo if k[0] == ds):
+        for ds in sorted({k[0] for k, _, _, _ in todo}):
+            if any(k[3] == "M2_graphdta" for k, _, _, _ in todo if k[0] == ds):
                 log.info("prebuilding the graph cache for %s before parallel fan-out", ds)
                 datamod.build_graph_cache(datamod.load_bundle(ds, processed_dir), log=log)
             datamod.ecfp_matrix(datamod.load_bundle(ds, processed_dir))
@@ -190,13 +228,14 @@ def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
         log.info("running %d cells with %d concurrent worker processes", len(todo),
                  parallel)
         payloads = [{"ds": k[0], "regime": k[1], "fold": k[2], "setting": k[3],
-                     "arm": k[4], "params": p, "params_source": s, "quick": quick,
+                     "arm": k[4], "params": p, "params_source": s, "hpo_meta": m,
+                     "quick": quick,
                      "allow_dirty": allow_dirty, "run_root": run_root,
                      "splits_dir": splits_dir, "processed_dir": processed_dir,
                      "workers": parallel}
-                    for (k, p, s) in todo]
+                    for (k, p, s, m) in todo]
         with ThreadPoolExecutor(max_workers=parallel) as pool:
-            for (k, _, _), res in zip(todo, pool.map(_train_subprocess, payloads)):
+            for (k, _, _, _), res in zip(todo, pool.map(_train_subprocess, payloads)):
                 if res["returncode"] == 0:
                     status["completed"].append({"cell": list(k), "seconds": res["seconds"],
                                                 "parallel": parallel})
@@ -208,7 +247,7 @@ def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
                 write_json(repo_path("results") / "run_all_status.json", status)
         return
 
-    for (key, params, src) in todo:
+    for (key, params, src, meta) in todo:
         ds, regime, fold, setting, _ = key
         t0 = time.perf_counter()
         try:
@@ -216,7 +255,7 @@ def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
                                    quick=quick, allow_dirty=allow_dirty,
                                    run_root=run_root, splits_dir=splits_dir,
                                    processed_dir=processed_dir, params_source=src,
-                                   parallel_workers=1)
+                                   parallel_workers=1, hpo_meta=meta)
             status["completed"].append({"cell": list(key), "run_id": res["run_id"],
                                         "seconds": round(time.perf_counter() - t0, 1)})
         except SystemExit:

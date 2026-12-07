@@ -29,6 +29,12 @@ FLAT_METRICS = ["n", "mse", "rmse", "mae", "ci", "kendall_tau_b", "pearson",
                 "spearman", "rm2", "r2", "r0_2", "pred_std", "y_mean", "pred_mean"]
 
 
+def params_hash(params: dict | None) -> str:
+    """The hash used in the resume key; identical on both sides (re-audit RM-1)."""
+    return hashlib.sha256(
+        json.dumps(params or {}, sort_keys=True).encode()).hexdigest()[:16]
+
+
 def _config_of(run_dir: Path) -> dict:
     p = Path(run_dir) / "config.json"
     if not p.is_file():
@@ -62,8 +68,7 @@ def _row_from(run_dir: Path, meta: dict, split: str, block: dict) -> dict:
     row["git_commit"] = git.get("commit")
     row["git_dirty"] = git.get("dirty")
     row["manifest_sha256"] = (cfg.get("manifest") or {}).get("sha256")
-    row["params_hash"] = hashlib.sha256(
-        json.dumps(cfg.get("params") or {}, sort_keys=True).encode()).hexdigest()[:16]
+    row["params_hash"] = params_hash(cfg.get("params"))
     row["started"] = (cfg.get("env") or {}).get("timestamp")
     # design 11.0: MANDATORY, not optional -- every MSE is printed next to the
     # constant-predictor MSE of the SAME evaluation set and the design 2.5 noise floor
@@ -94,6 +99,24 @@ def _row_from(run_dir: Path, meta: dict, split: str, block: dict) -> dict:
         for metric in ("ci", "spearman", "mse"):
             row[f"{scope}_{metric}_median"] = (s.get(metric, {}) or {}).get("median")
     cost = meta.get("cost", {}) or {}
+    # re-audit RM-8: the validation-side reference levels, so "this model learned
+    # nothing" is a column rather than something found by reading train_log.csv
+    vref = cost.get("val_reference_levels") or {}
+    row["val_mse"] = cost.get("val_mse")
+    row["val_const_floor_mse"] = vref.get("const_predictor_mse")
+    row["val_noise_floor_mse"] = (vref.get("noise_floor") or {}).get("mse_floor")
+    row["beats_constant_on_val"] = cost.get("beats_constant_on_val")
+    row["best_epoch_is_first"] = cost.get("best_epoch_is_first")
+    # re-audit RM-9: the magnitude of the checkpoint-selection mismatch
+    sel = cost.get("selection_sensitivity") or {}
+    row["mse_last_epoch"] = sel.get("test_mse_last_epoch")
+    row["val_mse_last_epoch"] = sel.get("val_mse_last_epoch")
+    # RC-2 / MAJOR-8 provenance
+    hpo = meta.get("hpo_cell") or {}
+    row["n_trials_complete"] = hpo.get("n_trials_complete")
+    row["n_trials_target"] = hpo.get("n_trials_target")
+    row["hpo_budget_equal"] = hpo.get("budget_equal")
+    row["is_tuning_fold"] = meta.get("is_tuning_fold")
     row["train_seconds"] = cost.get("train_seconds")
     row["n_parameters"] = cost.get("n_parameters")
     row["best_epoch"] = cost.get("best_epoch")
@@ -104,11 +127,21 @@ def _row_from(run_dir: Path, meta: dict, split: str, block: dict) -> dict:
     return row
 
 
-CELL_KEYS = ["dataset", "regime", "fold", "setting", "arm", "split"]
+# re-audit RM-6: `quick` MUST be part of the identity of a cell, otherwise a later
+# _QUICK smoke run wins `group_by(...).last()` and silently evicts a real result.
+CELL_KEYS = ["dataset", "regime", "fold", "setting", "arm", "split", "quick"]
+
+# Settings that have no hyperparameters at all (design 8.3 analytic references). They
+# are legitimately stamped params_source="default" and must never make the
+# hyperparameter-provenance check fire (re-audit RC-1).
+NO_HPO_SETTINGS = {"Z1_constant", "Z2_nn_copy"}
+# Provenance strings that are NOT a clean equal-budget HPO selection (re-audit RC-2).
+DEGRADED_HPO_SOURCES = {"hpo_short", "hpo_quick", "default", "explicit", "measurement"}
 
 
 def collect_runs(run_root: Path | None = None, include_quick: bool = False,
-                 deduplicate: bool = True) -> pl.DataFrame:
+                 deduplicate: bool = True, include_measure: bool = False,
+                 include_verify: bool = False) -> pl.DataFrame:
     """One row per (run, evaluated split).
 
     audit MAJOR-1: if a cell was run twice (a crash-and-restart, a manual `train.py`,
@@ -124,7 +157,12 @@ def collect_runs(run_root: Path | None = None, include_quick: bool = False,
         except Exception:
             continue
         name = mpath.parent.name
-        if "_MEASURE" in name:          # hardware-measurement runs are never results
+        # hardware-measurement and pipeline-verification runs are permanent and
+        # citable but are NOT grid results, so they stay out of the tables unless
+        # asked for explicitly
+        if "_MEASURE" in name and not include_measure:
+            continue
+        if "_VERIFY" in name and not include_verify:
             continue
         if not include_quick and "_QUICK" in name:
             continue
@@ -222,13 +260,40 @@ def main_table(df: pl.DataFrame) -> pl.DataFrame:
         pl.col("train_seconds").mean().alias("train_seconds_mean"),
         pl.col("n_parameters").max().alias("n_parameters"),
         pl.col("git_commit").n_unique().alias("n_commits"),
+        # re-audit RM-2: a dirty-tree row must be visible in the published table
+        pl.col("git_dirty").any().alias("any_dirty"),
+        # re-audit RC-2: the degree of any equal-budget violation, not just its name
+        pl.col("n_trials_complete").min().alias("hpo_trials_min"),
+        pl.col("n_trials_target").max().alias("hpo_trials_target"),
+        # re-audit RM-8: did the model beat mean(y_train) on its OWN validation set?
+        pl.col("beats_constant_on_val").all().alias("all_folds_beat_constant_on_val"),
+        pl.col("best_epoch_is_first").any().alias("any_fold_best_epoch_is_first"),
+        # MAJOR-8: fold 0 is also the tuning fold, so the mean mixes one fold that
+        # carries a selection advantage with four that do not
+        pl.col("is_tuning_fold").any().alias("includes_tuning_fold"),
         pl.col("run_id").sort().str.join(";").alias("run_ids"),
     ]
     return df.group_by(keys).agg(agg_cols).sort(keys)
 
 
-def check_table_integrity(df: pl.DataFrame, splits_dir: Path | None = None) -> dict:
-    """audit MAJOR-1: uniqueness, completeness and no mixing. Raises on violation."""
+def check_table_integrity(df: pl.DataFrame, splits_dir: Path | None = None,
+                          allow_dirty_rows: bool = False) -> dict:
+    """audit MAJOR-1: uniqueness, completeness and no mixing. Raises on violation.
+
+    re-audit RC-1: the hyperparameter-provenance check is **per
+    `(dataset, regime, setting)`** and **exempts the settings that have no
+    hyperparameters at all**. The previous table-wide version aborted on the normal
+    full grid, because `Z1_constant`/`Z2_nn_copy` are legitimately `"default"` while
+    the seven tunable settings are `"hpo"` -- i.e. it made the paper's only
+    deliverable impossible to build and then advised deleting the two mandatory
+    design 8.3 reference baselines.
+
+    re-audit RC-2: a degraded selection (`hpo_short` / `hpo_quick` from
+    `--allow-untuned`) mixed with a clean `hpo` inside one setting is also refused.
+
+    re-audit RM-2: a row produced on a dirty tree (`--allow-dirty`) can no longer
+    enter a published table silently.
+    """
     import data as datamod
 
     problems: list[str] = []
@@ -236,13 +301,46 @@ def check_table_integrity(df: pl.DataFrame, splits_dir: Path | None = None) -> d
     if dupes.height:
         problems.append(f"{dupes.height} duplicated cell(s) after deduplication: "
                         f"{dupes.head(5).to_dicts()}")
-    for col, label in (("quick", "quick/full"), ("params_source", "hyperparameter")):
-        vals = sorted({v for v in df[col].to_list() if v is not None})
-        if len(vals) > 1:
+
+    # --- quick/full is still a table-wide property: a smoke row may never sit in a
+    #     table with real rows, whatever the setting
+    qvals = sorted({v for v in df["quick"].to_list() if v is not None})
+    if len(qvals) > 1:
+        problems.append(
+            "the table mixes quick (smoke) rows with full rows: a 1-epoch subsample "
+            "value may not share a table with a real one. Aggregate them separately.")
+
+    # --- hyperparameter provenance: WITHIN each (dataset, regime, setting)
+    per_setting = []
+    for r in (df.group_by(["dataset", "regime", "setting"])
+                .agg(pl.col("params_source").unique().alias("sources"))
+                .iter_rows(named=True)):
+        srcs = sorted({s for s in r["sources"] if s is not None})
+        entry = {"dataset": r["dataset"], "regime": r["regime"],
+                 "setting": r["setting"], "params_sources": srcs}
+        per_setting.append(entry)
+        if r["setting"] in NO_HPO_SETTINGS:
+            continue                      # no hyperparameters -> nothing to compare
+        if len(srcs) > 1:
             problems.append(
-                f"the table mixes {label} provenance {vals}: design 6 / audit MAJOR-1 "
-                "forbid one table containing both. Separate them or purge the "
-                "unwanted runs.")
+                f"{r['dataset']}/{r['regime']}/{r['setting']} mixes hyperparameter "
+                f"provenance {srcs} across its folds: design 6 requires one equal "
+                "tuning budget per setting. Re-run the odd folds at the same "
+                "provenance.")
+        degraded = sorted(set(srcs) & DEGRADED_HPO_SOURCES)
+        if degraded:
+            entry["degraded"] = degraded
+
+    # --- re-audit RM-2: dirty-tree rows
+    dirty_rows = df.filter(pl.col("git_dirty") == True)      # noqa: E712
+    if dirty_rows.height and not allow_dirty_rows:
+        problems.append(
+            f"{dirty_rows.height} row(s) were produced on a DIRTY working tree "
+            f"({dirty_rows['run_id'].to_list()[:4]}): those results cannot be "
+            "attributed to a code version (design 9.6), so they may not enter a "
+            "published table. Re-run them from a clean tree, or pass "
+            "--allow-dirty-rows if this table is explicitly a debug artefact.")
+
     commits = sorted({c for c in df["git_commit"].to_list() if c})
     expected = {}
     for (ds, regime) in {(r["dataset"], r["regime"]) for r in df.iter_rows(named=True)}:
@@ -257,8 +355,25 @@ def check_table_integrity(df: pl.DataFrame, splits_dir: Path | None = None) -> d
             incomplete.append({"dataset": r["dataset"], "regime": r["regime"],
                                "setting": r["setting"], "arm": r["arm"],
                                "n_folds": r["n_folds"], "expected": want})
+    # re-audit RM-8: cells where the model may have learned nothing. Not an abort --
+    # "everything collapses" is a permitted conclusion (design 8.4) -- but it must be
+    # impossible to overlook, which is why the offenders are listed here by name.
+    suspicious = []
+    if "beats_constant_on_val" in df.columns:
+        bad = df.filter((pl.col("beats_constant_on_val") == False)             # noqa: E712
+                        | (pl.col("best_epoch_is_first") == True))             # noqa: E712
+        suspicious = bad.select(["run_id", "dataset", "regime", "setting", "arm",
+                                 "fold", "val_mse", "val_const_floor_mse",
+                                 "beats_constant_on_val", "best_epoch_is_first"]
+                                ).to_dicts()
+
     rep = {"n_rows": df.height, "commits": commits, "n_commits": len(commits),
-           "incomplete_cells": incomplete, "problems": problems}
+           "incomplete_cells": incomplete,
+           "params_source_per_setting": per_setting,
+           "n_dirty_rows": int(dirty_rows.height),
+           "dirty_run_ids": dirty_rows["run_id"].to_list(),
+           "cells_not_beating_the_constant_predictor_on_val": suspicious,
+           "problems": problems}
     if problems:
         raise SystemExit("ABORT: aggregation integrity check failed:\n - "
                          + "\n - ".join(problems))
@@ -270,17 +385,25 @@ def main(argv=None) -> int:
     ap.add_argument("--run-root", type=Path, default=None)
     ap.add_argument("--results-dir", type=Path, default=None)
     ap.add_argument("--include-quick", action="store_true")
+    ap.add_argument("--include-verify", action="store_true",
+                    help="include the permanent _VERIFY pipeline-check runs")
+    ap.add_argument("--include-measure", action="store_true",
+                    help="include the _MEASURE hardware-calibration runs")
+    ap.add_argument("--allow-dirty-rows", action="store_true",
+                    help="DEBUG artefact: permit rows produced on a dirty git tree")
     ap.add_argument("--splits-dir", type=Path, default=None)
     a = ap.parse_args(argv)
 
     res = Path(a.results_dir or repo_path("results"))
     res.mkdir(parents=True, exist_ok=True)
-    df = collect_runs(a.run_root, include_quick=a.include_quick)
+    df = collect_runs(a.run_root, include_quick=a.include_quick,
+                      include_measure=a.include_measure,
+                      include_verify=a.include_verify)
     if df.is_empty():
         print("no runs found -- nothing aggregated (this is not an error before the "
               "first run)")
         return 0
-    integrity = check_table_integrity(df, a.splits_dir)
+    integrity = check_table_integrity(df, a.splits_dir, a.allow_dirty_rows)
     integrity["duplicates"] = duplicate_report(a.run_root, a.include_quick)
     integrity["provenance"] = run_provenance(a.run_root)
     (res / "aggregate_integrity.json").write_text(

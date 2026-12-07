@@ -232,9 +232,21 @@ def train_neural(
             log.info("early stopping at epoch %d (best epoch %d)", ep, best["epoch"])
             break
 
+    # re-audit RM-9: the WARM arm is early-stopped on a COLD validation set while
+    # evaluated warm; design 8.2.3 declares the direction of that bias but its
+    # MAGNITUDE was never measured. Scoring the LAST-epoch weights alongside the
+    # selected ones bounds it for every neural run at the cost of one extra forward
+    # pass, so the Results text can quote a number instead of a claimed sign.
+    last_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+    last_val_mse = float(logfile_rows[-1]["val_mse"]) if logfile_rows else float("nan")
+    test_mse_last = float("nan")
     if best["state"] is not None:
+        pred_last = _predict(model, dt, fold.test, setting, bs, amp_dtype)
+        y_te = enc.bundle.y[fold.test].astype(np.float64)
+        test_mse_last = float(np.mean((pred_last - y_te) ** 2))
         model.load_state_dict(best["state"])
     train_seconds = time.perf_counter() - t0
+    del last_state
 
     preds = {"test": _predict(model, dt, fold.test, setting, bs, amp_dtype)}
     infer_t0 = time.perf_counter()
@@ -250,6 +262,16 @@ def train_neural(
             "epochs_run": len(logfile_rows),
             "best_epoch": best["epoch"],
             "best_val_mse": best["val_mse"],
+            "val_mse": best["val_mse"],
+            "selection_sensitivity": {
+                "val_mse_last_epoch": last_val_mse,
+                "test_mse_last_epoch": test_mse_last,
+                "note": "the checkpoint is selected on the validation set; for the A5 "
+                        "WARM arm that set is COLD while the evaluation is warm "
+                        "(design 8.2.3). The last-epoch score bounds the magnitude of "
+                        "that mismatch instead of only asserting its direction "
+                        "(re-audit RM-9).",
+            },
             "inference_seconds_per_2048_pairs": round(infer_seconds, 3),
             "device": str(device),
             **utils.gpu_mem_report(),
@@ -271,6 +293,11 @@ def fit_tree(setting: str, enc, fold, params: dict, seed: int, log) -> dict:
     preds = {}
     X = datamod.pair_feature_matrix(enc, fold.test, view).astype(np.float32)
     preds = {"test": model.predict(X).astype(np.float64)}
+    # re-audit RM-8: the validation score exists for every setting, so "did this model
+    # beat mean(y_train) on its own selection set?" is answerable for the forests too
+    Xva = datamod.pair_feature_matrix(enc, fold.val, view).astype(np.float32)
+    val_mse = float(np.mean((model.predict(Xva).astype(np.float64)
+                             - enc.bundle.y[fold.val].astype(np.float64)) ** 2))
     n_nodes = None
     try:
         n_nodes = int(sum(t.tree_.node_count for t in model.estimators_))
@@ -281,6 +308,7 @@ def fit_tree(setting: str, enc, fold, params: dict, seed: int, log) -> dict:
         "preds": preds,
         "cost": {
             "train_seconds": round(train_seconds, 2),
+            "val_mse": val_mse,
             "n_train_rows": int(Xtr.shape[0]),
             "n_features": int(Xtr.shape[1]),
             "n_tree_nodes": n_nodes,
@@ -295,8 +323,10 @@ def run_analytic(setting: str, enc, fold, log) -> dict:
     y = enc.bundle.y.astype(np.float64)
     preds, info = {}, {}
     t0 = time.perf_counter()
+    val_pred = None
     if setting == "Z1_constant":
         preds["test"], info = constant_predictor(y[fold.train], fold.test.size)
+        val_pred, _ = constant_predictor(y[fold.train], fold.val.size)
     elif setting == "Z2_nn_copy":
         side = "target" if fold.regime in ("coldtarget", "a5-C2") else "drug"
         b = enc.bundle
@@ -308,11 +338,15 @@ def run_analytic(setting: str, enc, fold, log) -> dict:
                 b, CFG["evaluation"].get("identity_convention", "alnlen"))
             pos = datamod.group_positions(b, "target")
         preds["test"], info = nn_copy_predict(enc, fold, side, sim, pos)
+        val_pred, _ = nn_copy_predict(enc, fold, side, sim, pos, test_idx=fold.val)
     else:
         raise KeyError(setting)
     log.info("%s computed in %.2f s", setting, time.perf_counter() - t0)
+    val_mse = (float(np.mean((val_pred - y[fold.val]) ** 2))
+               if val_pred is not None else float("nan"))
     return {"model": None, "preds": preds,
             "cost": {"train_seconds": round(time.perf_counter() - t0, 3),
+                     "val_mse": val_mse,          # re-audit RM-8
                      "device": "cpu", "baseline_info": info}}
 
 
@@ -348,6 +382,7 @@ def run_one(
     arm: str | None = None,
     params_source: str = "default",
     parallel_workers: int = 1,
+    hpo_meta: dict | None = None,
 ) -> dict:
     if setting not in ALL_SETTINGS:
         raise KeyError(f"unknown setting {setting!r}; known: {ALL_SETTINGS}")
@@ -402,6 +437,29 @@ def run_one(
             res = fit_tree(setting, enc, fold, params, seed, log)
         else:
             res = run_analytic(setting, enc, fold, log)
+
+    # --- re-audit RM-8: the constant-predictor floor on the VALIDATION set, i.e. the
+    # selection set, so "this model learned nothing" is detectable per cell instead of
+    # being something an auditor has to find by reading train_log.csv. design 8.4's
+    # "everything collapses" conclusion is permitted ONLY with the floors reported.
+    y64 = bundle.y.astype(np.float64)
+    cells64 = M.cell_keys(bundle.drug_groups, bundle.target_groups)
+    val_ref = M.reference_levels(y64[fold.val], cells64[fold.val], y64[fold.train])
+    val_mse = res["cost"].get("val_mse")
+    res["cost"]["val_reference_levels"] = val_ref
+    res["cost"]["beats_constant_on_val"] = (
+        None if val_mse is None or not np.isfinite(val_mse)
+        else bool(val_mse < val_ref["const_predictor_mse"]))
+    res["cost"]["best_epoch_is_first"] = (
+        None if res["cost"].get("best_epoch") is None
+        else bool(int(res["cost"]["best_epoch"]) == 1))
+    if res["cost"]["beats_constant_on_val"] is False:
+        log.warning("THIS MODEL DID NOT BEAT mean(y_train) ON ITS OWN VALIDATION SET: "
+                    "val_mse %.4f >= const floor %.4f (re-audit RM-8)",
+                    val_mse, val_ref["const_predictor_mse"])
+    if res["cost"]["best_epoch_is_first"]:
+        log.warning("best epoch is 1: the validation curve never improved after the "
+                    "first epoch (re-audit RM-8)")
 
     # --- step 7: the test subset is touched exactly once, here
     y_all = bundle.y.astype(np.float64)
@@ -465,6 +523,12 @@ def run_one(
         "seed": seed,
         "params": params,
         "params_source": params_source,
+        # re-audit RC-2: the DEGREE of any equal-budget violation, not just its name
+        "hpo_cell": hpo_meta or {},
+        # MAJOR-8: fold 0 is the tuning fold AND a reported fold; that is now a field
+        # rather than only a sentence in the README
+        "is_tuning_fold": bool(fold_id == datamod.fold_ids(dataset, regime,
+                                                           splits_dir)[0]),
         "parallel": {"workers": int(parallel_workers),
                      "ran_in_parallel": int(parallel_workers) > 1,
                      "note": "with cudnn.benchmark=True results are not bit-wise "
@@ -484,6 +548,9 @@ def run_one(
         "run_id": run_id, "dataset": dataset, "regime": regime, "fold": fold_id,
         "setting": setting, "arm": arm, "params_source": params_source,
         "params": params, "parallel_workers": int(parallel_workers),
+        "hpo_cell": hpo_meta or {},
+        "is_tuning_fold": bool(fold_id == datamod.fold_ids(dataset, regime,
+                                                           splits_dir)[0]),
         "cost": res["cost"], "timings": timings,
         "splits": {k: int(v.size) for k, v in
                    (("train", fold.train), ("val", fold.val), ("test", fold.test))},
@@ -539,6 +606,8 @@ def main(argv=None) -> int:
                     help="recorded in config.json; aggregate.py refuses a mixture")
     ap.add_argument("--parallel-workers", type=int, default=1,
                     help="how many runs were executing concurrently (recorded)")
+    ap.add_argument("--hpo-meta-json", default=None,
+                    help="the HPO cell's trial counts / budget_equal, recorded as-is")
     a = ap.parse_args(argv)
     src = a.params_source or ("explicit" if a.params_json else "default")
     out = run_one(
@@ -547,6 +616,7 @@ def main(argv=None) -> int:
         quick=a.quick, allow_dirty=a.allow_dirty, run_root=a.run_root,
         splits_dir=a.splits_dir, processed_dir=a.processed_dir, tag=a.tag, arm=a.arm,
         params_source=src, parallel_workers=a.parallel_workers,
+        hpo_meta=json.loads(a.hpo_meta_json) if a.hpo_meta_json else None,
     )
     print(json.dumps({k: v for k, v in out.items() if k != "metrics"}, indent=2))
     return 0

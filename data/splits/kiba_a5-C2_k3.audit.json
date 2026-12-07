@@ -29,7 +29,17 @@
       "COLD_CONTAINS_NO_EVALUATED_ENTITY": true,
       "EVAL_DISJOINT_FROM_VAL": true,
       "VAL_ENTITIES_DISJOINT_FROM_BOTH_TRAIN_ARMS": true,
-      "ALL_CHECKS_PASS": true
+      "ALL_CHECKS_PASS": true,
+      "EVAL_IS_SUBSET_OF_PARENT_INTERSECTION": true,
+      "EVAL_CAPPED_BY_CONFIG": false,
+      "n_parent_intersection": 4712,
+      "verified_from_disk": true,
+      "verified_against": {
+        "cold_manifest": "kiba_coldtarget_k5.json",
+        "cold_sha256": "eb19981838ca5a2f02edacccae8dcfdafe004323f2eec1ee7de95162592ab61e",
+        "random_manifest": "kiba_random_k5.json",
+        "random_sha256": "4f12a5f4152f2d9e1fd1ac8ce00c1c1253d717cd48e92101d016845f7a2f0f65"
+      }
     },
     {
       "fold": 1,
@@ -54,7 +64,17 @@
       "COLD_CONTAINS_NO_EVALUATED_ENTITY": true,
       "EVAL_DISJOINT_FROM_VAL": true,
       "VAL_ENTITIES_DISJOINT_FROM_BOTH_TRAIN_ARMS": true,
-      "ALL_CHECKS_PASS": true
+      "ALL_CHECKS_PASS": true,
+      "EVAL_IS_SUBSET_OF_PARENT_INTERSECTION": true,
+      "EVAL_CAPPED_BY_CONFIG": false,
+      "n_parent_intersection": 4753,
+      "verified_from_disk": true,
+      "verified_against": {
+        "cold_manifest": "kiba_coldtarget_k5.json",
+        "cold_sha256": "eb19981838ca5a2f02edacccae8dcfdafe004323f2eec1ee7de95162592ab61e",
+        "random_manifest": "kiba_random_k5.json",
+        "random_sha256": "4f12a5f4152f2d9e1fd1ac8ce00c1c1253d717cd48e92101d016845f7a2f0f65"
+      }
     },
     {
       "fold": 2,
@@ -79,7 +99,17 @@
       "COLD_CONTAINS_NO_EVALUATED_ENTITY": true,
       "EVAL_DISJOINT_FROM_VAL": true,
       "VAL_ENTITIES_DISJOINT_FROM_BOTH_TRAIN_ARMS": true,
-      "ALL_CHECKS_PASS": true
+      "ALL_CHECKS_PASS": true,
+      "EVAL_IS_SUBSET_OF_PARENT_INTERSECTION": true,
+      "EVAL_CAPPED_BY_CONFIG": false,
+      "n_parent_intersection": 4690,
+      "verified_from_disk": true,
+      "verified_against": {
+        "cold_manifest": "kiba_coldtarget_k5.json",
+        "cold_sha256": "eb19981838ca5a2f02edacccae8dcfdafe004323f2eec1ee7de95162592ab61e",
+        "random_manifest": "kiba_random_k5.json",
+        "random_sha256": "4f12a5f4152f2d9e1fd1ac8ce00c1c1253d717cd48e92101d016845f7a2f0f65"
+      }
     }
   ]
 }

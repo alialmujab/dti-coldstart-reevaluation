@@ -379,6 +379,15 @@ def load_fold(dataset: str, regime: str, fold: int,
     )
 
 
+def manifest_sha256(dataset: str, regime: str,
+                    splits_dir: Path | None = None) -> str | None:
+    """SHA-256 of the manifest a cell would load (re-audit RM-1 resume key)."""
+    try:
+        return sha256_file(manifest_path(dataset, regime, splits_dir))
+    except (FileNotFoundError, OSError, KeyError):
+        return None
+
+
 def fold_ids(dataset: str, regime: str, splits_dir: Path | None = None) -> list[int]:
     """The fold identifiers actually present in the manifest (zero-based)."""
     return [int(f["fold"]) for f in read_manifest(dataset, regime, splits_dir)["folds"]]

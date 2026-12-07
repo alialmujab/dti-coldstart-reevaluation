@@ -77,8 +77,8 @@
     "optuna": "5.1.0",
     "yaml": "6.0.4",
     "generator": "src/a5_control.py",
-    "git_commit": "5fa474f6e43748f86bcb5b5d933634a0663ac29c",
-    "created": "2026-12-07T15:33:51"
+    "git_commit": "16cc63f1aa6530640e5c6d72e36189ee8db610dc",
+    "created": "2026-12-08T01:25:36"
   },
   "design_ref": "design.md 8.2.1-8.2.6, 8.5",
   "folds": [
@@ -43194,7 +43194,11 @@
             "min": 0.7760180995475113,
             "median": 0.7873303167420814,
             "max": 0.832579185520362
-          }
+          },
+          "warm_seen_fraction_config": "all",
+          "warm_seen_fraction_applied": null,
+          "n_eligible_pairs_S": 4923,
+          "n_eligible_pairs_S_before_warm_seen_fraction": 4923
         },
         "full": {
           "source": "reuse_main_grid",
@@ -43301,13 +43305,24 @@
         "COLD_CONTAINS_NO_EVALUATED_ENTITY": true,
         "EVAL_DISJOINT_FROM_VAL": true,
         "VAL_ENTITIES_DISJOINT_FROM_BOTH_TRAIN_ARMS": true,
-        "ALL_CHECKS_PASS": true
+        "ALL_CHECKS_PASS": true,
+        "EVAL_IS_SUBSET_OF_PARENT_INTERSECTION": true,
+        "EVAL_CAPPED_BY_CONFIG": false,
+        "n_parent_intersection": 1265,
+        "verified_from_disk": true,
+        "verified_against": {
+          "cold_manifest": "davis_colddrug_k5.json",
+          "cold_sha256": "c66f0a121f5e2289293d41d88eb4bf2642c920668674d22fc664f5cb4c2337cb",
+          "random_manifest": "davis_random_k5.json",
+          "random_sha256": "32d854df9e5a71eadeec17a6a12134d8f3192cde79630a044b16efc6c2fc6b51"
+        }
       },
       "seeds": {
         "eval_subset": 20261205,
         "filler": 20261205,
         "subsample_cold": 20261205,
-        "subsample_warm": 20261205
+        "subsample_warm": 20261205,
+        "warm_seen_fraction": 20261205
       },
       "filler_selection_info": {
         "n_fillers": 32,
@@ -86473,7 +86488,11 @@
             "min": 0.7692307692307693,
             "median": 0.8031674208144797,
             "max": 0.8393665158371041
-          }
+          },
+          "warm_seen_fraction_config": "all",
+          "warm_seen_fraction_applied": null,
+          "n_eligible_pairs_S": 4964,
+          "n_eligible_pairs_S_before_warm_seen_fraction": 4964
         },
         "full": {
           "source": "reuse_main_grid",
@@ -86580,13 +86599,24 @@
         "COLD_CONTAINS_NO_EVALUATED_ENTITY": true,
         "EVAL_DISJOINT_FROM_VAL": true,
         "VAL_ENTITIES_DISJOINT_FROM_BOTH_TRAIN_ARMS": true,
-        "ALL_CHECKS_PASS": true
+        "ALL_CHECKS_PASS": true,
+        "EVAL_IS_SUBSET_OF_PARENT_INTERSECTION": true,
+        "EVAL_CAPPED_BY_CONFIG": false,
+        "n_parent_intersection": 1224,
+        "verified_from_disk": true,
+        "verified_against": {
+          "cold_manifest": "davis_colddrug_k5.json",
+          "cold_sha256": "c66f0a121f5e2289293d41d88eb4bf2642c920668674d22fc664f5cb4c2337cb",
+          "random_manifest": "davis_random_k5.json",
+          "random_sha256": "32d854df9e5a71eadeec17a6a12134d8f3192cde79630a044b16efc6c2fc6b51"
+        }
       },
       "seeds": {
         "eval_subset": 20261216,
         "filler": 20261228,
         "subsample_cold": 20261236,
-        "subsample_warm": 20261252
+        "subsample_warm": 20261252,
+        "warm_seen_fraction": 20261264
       },
       "filler_selection_info": {
         "n_fillers": 32,
@@ -129657,7 +129687,11 @@
             "min": 0.751131221719457,
             "median": 0.7895927601809954,
             "max": 0.8122171945701357
-          }
+          },
+          "warm_seen_fraction_config": "all",
+          "warm_seen_fraction_applied": null,
+          "n_eligible_pairs_S": 4869,
+          "n_eligible_pairs_S_before_warm_seen_fraction": 4869
         },
         "full": {
           "source": "reuse_main_grid",
@@ -129764,13 +129798,24 @@
         "COLD_CONTAINS_NO_EVALUATED_ENTITY": true,
         "EVAL_DISJOINT_FROM_VAL": true,
         "VAL_ENTITIES_DISJOINT_FROM_BOTH_TRAIN_ARMS": true,
-        "ALL_CHECKS_PASS": true
+        "ALL_CHECKS_PASS": true,
+        "EVAL_IS_SUBSET_OF_PARENT_INTERSECTION": true,
+        "EVAL_CAPPED_BY_CONFIG": false,
+        "n_parent_intersection": 1319,
+        "verified_from_disk": true,
+        "verified_against": {
+          "cold_manifest": "davis_colddrug_k5.json",
+          "cold_sha256": "c66f0a121f5e2289293d41d88eb4bf2642c920668674d22fc664f5cb4c2337cb",
+          "random_manifest": "davis_random_k5.json",
+          "random_sha256": "32d854df9e5a71eadeec17a6a12134d8f3192cde79630a044b16efc6c2fc6b51"
+        }
       },
       "seeds": {
         "eval_subset": 20261227,
         "filler": 20261251,
         "subsample_cold": 20261267,
-        "subsample_warm": 20261299
+        "subsample_warm": 20261299,
+        "warm_seen_fraction": 20261323
       },
       "filler_selection_info": {
         "n_fillers": 32,

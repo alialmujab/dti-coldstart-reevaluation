@@ -233,8 +233,19 @@ def build_fold(bundle, control: str, k: int, a5cfg: dict, splits_dir: Path | Non
             f"val_set={a5cfg['val_set']!r}: revision 2/3 support only "
             "'inherit_parent_cold_val', which is what keeps the COLD and WARM "
             "validation sets identical (design 8.5.2).")
-    if a5cfg["match_distinct_entities"] not in ("exact", "allow_extra", "off"):
-        raise KeyError(a5cfg["match_distinct_entities"])
+    if a5cfg["match_distinct_entities"] != "exact":
+        # re-audit RM-4: `"allow_extra"` and `"off"` were ACCEPTED and changed nothing
+        # (validation theatre). Whether `allow_extra` should be implemented (it is the
+        # mechanism behind the § 8.2.4 item 4 / R9(b) fallback) or deleted from
+        # § 8.5.2 is an open ruling for `experiment-designer`; until that ruling, a
+        # non-default value must not be silently ignored.
+        raise NotImplementedError(
+            f"match_distinct_entities={a5cfg['match_distinct_entities']!r} is not "
+            "implemented. Only 'exact' is. Whether 'allow_extra' gets implemented or "
+            "removed from design 8.5.2 is pending experiment-designer's ruling "
+            "(re-audit RM-4); until then this raises instead of being ignored. The "
+            "zero-cost pair-count fallback is reachable today via "
+            "match_train_pairs='exact_by_extra_entities'.")
     if a5cfg["match_other_side_coverage"] not in ("exact", "off"):
         raise KeyError(a5cfg["match_other_side_coverage"])
     if a5cfg["filler_selection"] != "coverage_then_lpt_degree":
@@ -397,14 +408,12 @@ def build_fold(bundle, control: str, k: int, a5cfg: dict, splits_dir: Path | Non
         "OTHER_SIDE_COVERAGE_MATCH_EXACT":
             arms["cold"]["n_distinct_other_side_entities"]
             == arms["warm"]["n_distinct_other_side_entities"],
-        # audit MAJOR-5: these two were hard-coded True and could not fail. They are
-        # now actually computed against the parent manifests, so they carry
-        # information and the honest-reporting rule of 8.5.3 means something.
-        "VAL_SET_IDENTICAL": bool(np.array_equal(np.sort(V), np.sort(cold.val))),
-        "EVAL_SET_IDENTICAL": bool(
-            set(E.tolist()) == set(np.intersect1d(cold.test, rnd.test).tolist())
-            if not a5cfg.get("eval_pairs_max")
-            else set(E.tolist()) <= set(np.intersect1d(cold.test, rnd.test).tolist())),
+        # These two are placeholders in the BUILDER: inside it they can only compare a
+        # variable with its own source (re-audit RM-3). They are recomputed by
+        # `verify_written_manifest()`, which re-reads the manifest FROM DISK against
+        # the parent manifests, and the audit file + ALL_CHECKS_PASS use those values.
+        "VAL_SET_IDENTICAL": None,
+        "EVAL_SET_IDENTICAL": None,
         "EVAL_DISJOINT_FROM_COLD_TRAIN": not (sE & set(cold_train.tolist())),
         "EVAL_DISJOINT_FROM_WARM_TRAIN": not (sE & set(warm_train.tolist())),
         "EVAL_DISJOINT_FROM_FULL_TRAIN": not (sE & set(rnd.train.tolist())),
@@ -421,6 +430,8 @@ def build_fold(bundle, control: str, k: int, a5cfg: dict, splits_dir: Path | Non
                     | set(np.unique(g[warm_train]).tolist()))),
     }
     flags = [k_ for k_, v in matching.items() if isinstance(v, bool)]
+    # the two deferred flags are filled by verify_written_manifest(); until then
+    # ALL_CHECKS_PASS is provisional and the writer overwrites it
     matching["ALL_CHECKS_PASS"] = all(matching[f] for f in flags)
 
     log.info("%s %s fold %d: |E|=%d N_parent=%d capacity=%d N*=%d deficit=%.2f%% "
@@ -475,6 +486,56 @@ def build_manifest(bundle, control: str, a5cfg: dict, splits_dir: Path | None,
         "design_ref": "design.md 8.2.1-8.2.6, 8.5",
         "folds": folds,
     }
+
+
+def verify_written_manifest(path: Path, splits_dir: Path | None = None) -> dict:
+    """Re-read an A5 manifest FROM DISK and recompute the two deferred flags against
+    the parent manifests (re-audit RM-3).
+
+    The builder cannot check these honestly: inside it `V` *is* `cold.val` and `E`
+    *is* `intersect1d(cold.test, rnd.test)`, so any comparison is `x == x`. Reading
+    the written file back and comparing it with the parents is a real check: corrupt
+    `val_pairs` in the file and `VAL_SET_IDENTICAL` flips to false.
+
+    The function MUTATES the manifest dict it returns (flags + ALL_CHECKS_PASS) and is
+    used by `build_all` before the file is finalised, and by `--verify` afterwards.
+    """
+    path = Path(path)
+    man = json.loads(path.read_text(encoding="utf-8"))
+    ds, control = man["dataset"], man["control"]
+    cold_regime = parent_regime_key(control)
+    capped = bool((man.get("config") or {}).get("eval_pairs_max"))
+    for entry in man["folds"]:
+        k = int(entry["parent_cold_fold"])
+        cold = datamod.load_fold(ds, cold_regime, k, splits_dir)
+        rnd = datamod.load_fold(ds, "random", int(entry["parent_random_fold"]),
+                                splits_dir)
+        E = np.asarray(entry["eval_pairs"], dtype=np.int64)
+        V = np.asarray(entry["val_pairs"], dtype=np.int64)
+        full_intersection = np.intersect1d(cold.test, rnd.test)
+        m = entry["matching"]
+        m["VAL_SET_IDENTICAL"] = bool(np.array_equal(np.sort(V), np.sort(cold.val)))
+        m["EVAL_SET_IDENTICAL"] = bool(
+            np.array_equal(np.sort(E), np.sort(full_intersection)))
+        m["EVAL_IS_SUBSET_OF_PARENT_INTERSECTION"] = bool(
+            np.isin(E, full_intersection).all())
+        m["EVAL_CAPPED_BY_CONFIG"] = capped
+        m["n_parent_intersection"] = int(full_intersection.size)
+        m["verified_from_disk"] = True
+        m["verified_against"] = {"cold_manifest": Path(cold.manifest_path).name,
+                                 "cold_sha256": cold.manifest_sha256,
+                                 "random_manifest": Path(rnd.manifest_path).name,
+                                 "random_sha256": rnd.manifest_sha256}
+        flags = [kk for kk, vv in m.items() if isinstance(vv, bool)
+                 and kk not in ("EVAL_CAPPED_BY_CONFIG", "verified_from_disk",
+                                "ALL_CHECKS_PASS")]
+        if capped:
+            # an intentionally capped E(k) cannot equal the full intersection; the
+            # honest-reporting rule of 8.5.3 keeps the flag FALSE with the achieved
+            # number beside it and uses the subset flag for the gate instead
+            flags = [f for f in flags if f != "EVAL_SET_IDENTICAL"]
+        m["ALL_CHECKS_PASS"] = all(m[f] for f in flags)
+    return man
 
 
 def audit_of(man: dict) -> dict:
@@ -586,6 +647,11 @@ def build_all(a5cfg: dict, datasets: list[str], splits_dir: Path | None, log,
                 raise SystemExit(f"{out.name} exists; pass --overwrite "
                                  "(manifests are artefacts, design 4.4)")
             man = build_manifest(b, control, a5cfg, splits_dir, log)
+            # write first, then VERIFY FROM DISK and rewrite with the verified flags
+            # (re-audit RM-3): the two deferred flags are only meaningful when
+            # recomputed from the written file against the parent manifests
+            write_json(out, man)
+            man = verify_written_manifest(out, splits_dir)
             audit = audit_of(man)
             if not audit["ALL_CHECKS_PASS"]:
                 # design 8.5.3: honest reporting -- the files are still written with
@@ -606,6 +672,10 @@ def run_block(a5cfg: dict, datasets: list[str], quick: bool, allow_dirty: bool,
               hpo: dict | None, splits_dir: Path | None = None,
               processed_dir: Path | None = None, run_root: Path | None = None,
               allow_untuned: bool = False, parallel: int = 1) -> list:
+    """Run the A5 arms. NOTE: the arms are executed serially on purpose (they are few
+    and must be comparable), so `parallel` only influences the cache prebuild policy
+    of the caller -- each run records `parallel_workers=1`, which is the truth
+    (re-audit RM-10)."""
     import train as trainmod
 
     log = utils.get_logger("a5.run")
@@ -635,7 +705,7 @@ def run_block(a5cfg: dict, datasets: list[str], quick: bool, allow_dirty: bool,
                     cell = f"{ds}_{parent_regime_key(control)}_{setting}"
                     import run_all as _ra
 
-                    params, src = _ra.resolve_params(
+                    params, src, meta = _ra.resolve_params(
                         ds, parent_regime_key(control), setting, hpo, allow_untuned)
                     if params is None and not allow_untuned:
                         raise SystemExit(
@@ -666,14 +736,28 @@ def run_block(a5cfg: dict, datasets: list[str], quick: bool, allow_dirty: bool,
                                 f"WARM arm would be {src!r}.")
                     for arm in arms:
                         key = (ds, regime, k, setting, arm)
-                        if agg.cell_is_done(done, key) and not quick:
+                        resolved = (params if params is not None
+                                    else trainmod.default_params(setting))
+                        # re-audit RM-1: pass the provenance, or the check degenerates
+                        # to `key in done`
+                        if agg.cell_is_done(
+                            done, key, git_commit=utils.git_commit(),
+                            manifest_sha256=datamod.manifest_sha256(ds, regime,
+                                                                    splits_dir),
+                            params_hash=agg.params_hash(resolved),
+                        ) and not quick:
                             log.info("skip (done): %s", key)
                             continue
                         res = trainmod.run_one(
                             ds, regime, k, setting, params=params, quick=quick,
                             allow_dirty=allow_dirty, run_root=run_root,
                             splits_dir=splits_dir, processed_dir=processed_dir, arm=arm,
-                            params_source=src, parallel_workers=max(1, int(parallel)))
+                            params_source=src, hpo_meta=meta,
+                            # re-audit RM-10 item 1: these arms are executed SERIALLY
+                            # by the loop below, so stamping the configured fan-out
+                            # here would be a false provenance record in exactly the
+                            # block whose arms must be comparable.
+                            parallel_workers=1)
                         out.append(res)
     return out
 
@@ -837,6 +921,10 @@ def main(argv=None) -> int:
                     help="reproduce the design 8.2.4 feasibility table; write nothing "
                          "to data/splits")
     ap.add_argument("--build", action="store_true", help="write the four manifests")
+    ap.add_argument("--verify", action="store_true",
+                    help="re-read the written manifests from disk and recompute the "
+                         "VAL_SET_IDENTICAL / EVAL_SET_IDENTICAL flags against the "
+                         "parent manifests (re-audit RM-3)")
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--run", action="store_true", help="execute the A5 runs")
     ap.add_argument("--decompose", action="store_true")
@@ -856,6 +944,24 @@ def main(argv=None) -> int:
         return 0
     if a.build:
         build_all(a5cfg, a.datasets, a.splits_dir, log, overwrite=a.overwrite)
+    if a.verify:
+        sdir = Path(a.splits_dir or repo_path("splits"))
+        ok = True
+        for ds in a.datasets:
+            for control in a5cfg["controls"]:
+                p = sdir / f"{ds}_a5-{control}_k{int(a5cfg['n_folds'])}.json"
+                man = verify_written_manifest(p, a.splits_dir)
+                for f in man["folds"]:
+                    m = f["matching"]
+                    ok &= bool(m["ALL_CHECKS_PASS"])
+                    log.info("%s fold %d: VAL_SET_IDENTICAL=%s EVAL_SET_IDENTICAL=%s "
+                             "EVAL_SUBSET=%s ALL_CHECKS_PASS=%s", p.name, f["fold"],
+                             m["VAL_SET_IDENTICAL"], m["EVAL_SET_IDENTICAL"],
+                             m["EVAL_IS_SUBSET_OF_PARENT_INTERSECTION"],
+                             m["ALL_CHECKS_PASS"])
+        if not ok:
+            raise SystemExit("ABORT: at least one A5 fold fails verification")
+        log.info("all A5 manifests verified from disk against their parents")
     if a.run:
         sel = repo_path("results") / "hpo_selected.json"
         hpo = utils.read_json(sel) if sel.is_file() else None
@@ -864,7 +970,7 @@ def main(argv=None) -> int:
     if a.decompose:
         tab = decompose(a5cfg, a.datasets, a.run_root, a.splits_dir)
         print(tab.head(20))
-    if not any([a.dry_run, a.build, a.run, a.decompose]):
+    if not any([a.dry_run, a.build, a.verify, a.run, a.decompose]):
         ap.print_help()
     return 0
 

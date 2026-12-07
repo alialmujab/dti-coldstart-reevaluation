@@ -18,8 +18,9 @@
   "filler_selection": "coverage_then_lpt_degree",
   "settings": ["M1", "M2", "M3", "C1"],
   "stratify_subsample_on": ["entity", "y_bin"],
-  "tolerance_pp": 2.0,
   "assert_identity": true,
+  "_removed_tolerance_pp": "re-audit RM-4: `tolerance_pp` was listed in design 8.5.2 but is not an A5 parameter at all -- it belongs to section 4.2's pair-fraction balancing, which A5 does not perform. It was read zero times, so it is removed rather than left as an unread key. If the design wants it back it must say what A5 would do with it.",
+  "_pending_designer_ruling_match_distinct_entities": "re-audit RM-4: only 'exact' is implemented. 'allow_extra' is the mechanism behind design 8.2.4 item 4 / R9(b); implementing or deleting it is experiment-designer's call. Until then a non-default value RAISES instead of being silently ignored.",
 
   "_ml_engineer_additions": "The three keys below are implementation bindings, not design parameters; they exist so that nothing is hard-coded in a5_control.py either.",
   "settings_map": {

@@ -29,7 +29,17 @@
       "COLD_CONTAINS_NO_EVALUATED_ENTITY": true,
       "EVAL_DISJOINT_FROM_VAL": true,
       "VAL_ENTITIES_DISJOINT_FROM_BOTH_TRAIN_ARMS": true,
-      "ALL_CHECKS_PASS": true
+      "ALL_CHECKS_PASS": true,
+      "EVAL_IS_SUBSET_OF_PARENT_INTERSECTION": true,
+      "EVAL_CAPPED_BY_CONFIG": false,
+      "n_parent_intersection": 1265,
+      "verified_from_disk": true,
+      "verified_against": {
+        "cold_manifest": "davis_colddrug_k5.json",
+        "cold_sha256": "c66f0a121f5e2289293d41d88eb4bf2642c920668674d22fc664f5cb4c2337cb",
+        "random_manifest": "davis_random_k5.json",
+        "random_sha256": "32d854df9e5a71eadeec17a6a12134d8f3192cde79630a044b16efc6c2fc6b51"
+      }
     },
     {
       "fold": 1,
@@ -54,7 +64,17 @@
       "COLD_CONTAINS_NO_EVALUATED_ENTITY": true,
       "EVAL_DISJOINT_FROM_VAL": true,
       "VAL_ENTITIES_DISJOINT_FROM_BOTH_TRAIN_ARMS": true,
-      "ALL_CHECKS_PASS": true
+      "ALL_CHECKS_PASS": true,
+      "EVAL_IS_SUBSET_OF_PARENT_INTERSECTION": true,
+      "EVAL_CAPPED_BY_CONFIG": false,
+      "n_parent_intersection": 1224,
+      "verified_from_disk": true,
+      "verified_against": {
+        "cold_manifest": "davis_colddrug_k5.json",
+        "cold_sha256": "c66f0a121f5e2289293d41d88eb4bf2642c920668674d22fc664f5cb4c2337cb",
+        "random_manifest": "davis_random_k5.json",
+        "random_sha256": "32d854df9e5a71eadeec17a6a12134d8f3192cde79630a044b16efc6c2fc6b51"
+      }
     },
     {
       "fold": 2,
@@ -79,7 +99,17 @@
       "COLD_CONTAINS_NO_EVALUATED_ENTITY": true,
       "EVAL_DISJOINT_FROM_VAL": true,
       "VAL_ENTITIES_DISJOINT_FROM_BOTH_TRAIN_ARMS": true,
-      "ALL_CHECKS_PASS": true
+      "ALL_CHECKS_PASS": true,
+      "EVAL_IS_SUBSET_OF_PARENT_INTERSECTION": true,
+      "EVAL_CAPPED_BY_CONFIG": false,
+      "n_parent_intersection": 1319,
+      "verified_from_disk": true,
+      "verified_against": {
+        "cold_manifest": "davis_colddrug_k5.json",
+        "cold_sha256": "c66f0a121f5e2289293d41d88eb4bf2642c920668674d22fc664f5cb4c2337cb",
+        "random_manifest": "davis_random_k5.json",
+        "random_sha256": "32d854df9e5a71eadeec17a6a12134d8f3192cde79630a044b16efc6c2fc6b51"
+      }
     }
   ]
 }

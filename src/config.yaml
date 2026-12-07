@@ -106,11 +106,14 @@ evaluation:
 
 runtime:
   rf_n_jobs: 5               # design 10/R4: leave cores for the GPU feeder
-  # Parallel execution (researcher-approved 2026-12-08). Measured peak VRAM of the
-  # heaviest real cell is recorded in results/parallel_calibration.json; the default
-  # here is deliberately CONSERVATIVE and the real constraint on Windows is expected
-  # to be CPU/feeder throughput, not the 12 GB card.
-  max_parallel_runs: 2
+  # Parallel execution (researcher-approved 2026-12-08). The measured peak VRAM / RAM
+  # of the heaviest REAL cell is in results/parallel_calibration.json.
+  # re-audit RM-10: back to 1 by default. Memory allows 6 workers, but ONE process
+  # already drives the GPU to 73 % utilisation, so a second worker buys little while
+  # adding a second uncontrolled source of run-to-run variation on top of
+  # cudnn.benchmark=True. Raise it only after the measured speedup on a real block
+  # justifies it (`--parallel N` overrides without a code change).
+  max_parallel_runs: 1
   settings_order:            # fixes setting_index for the seed formula -- never reorder
     - M1_deepdta
     - M2_graphdta

@@ -33,7 +33,9 @@ from models.baselines import constant_predictor, nn_copy_predict
 # --------------------------------------------------------------------- aggregate
 def _write_run(root, run_id, dataset="davis", regime="random", fold=0,
                setting="M3_mlp", arm=None, mse=0.5, with_refs=True,
-               quick=False, params_source="hpo", commit="a" * 40, params=None):
+               quick=False, params_source="hpo", commit="a" * 40, params=None,
+               dirty=False, val_mse=0.30, val_floor=0.70, best_epoch=40,
+               hpo_meta=None, is_tuning_fold=False):
     d = root / run_id
     d.mkdir(parents=True, exist_ok=True)
     block = {"global": {"n": 3, "mse": mse, "ci": 0.7, "pearson": 0.5, "spearman": 0.5,
@@ -49,10 +51,19 @@ def _write_run(root, run_id, dataset="davis", regime="random", fold=0,
         "run_id": run_id, "dataset": dataset, "regime": regime, "fold": fold,
         "setting": setting, "arm": arm, "params_source": params_source,
         "quick_mode": quick, "metrics": {"test": block},
-        "cost": {"train_seconds": 1.0}}), encoding="utf-8")
+        "hpo_cell": hpo_meta or {}, "is_tuning_fold": is_tuning_fold,
+        "cost": {"train_seconds": 1.0, "val_mse": val_mse, "best_epoch": best_epoch,
+                 "beats_constant_on_val": bool(val_mse < val_floor),
+                 "best_epoch_is_first": bool(best_epoch == 1),
+                 "val_reference_levels": {
+                     "const_predictor_mse": val_floor,
+                     "const_predictor_best_mse": val_floor,
+                     "noise_floor": {"mse_floor": 0.01,
+                                     "n_pairs_in_multi_cells": 0},
+                     "ci_ceiling": {"ci_ceiling": 1.0}}}}), encoding="utf-8")
     (d / "config.json").write_text(json.dumps({
         "run_id": run_id, "params": params or {"hidden": 512},
-        "git": {"commit": commit, "dirty": False},
+        "git": {"commit": commit, "dirty": dirty},
         "manifest": {"sha256": "m" * 64}, "env": {"timestamp": "2026-01-01T00:00:00"}}),
         encoding="utf-8")
     pl.DataFrame({"split": ["test"] * 3, "pair_id": [0, 1, 2], "drug_id": ["d"] * 3,
@@ -93,13 +104,102 @@ def test_aggregate_refuses_to_mix_quick_with_full(tmp_path):
         agg.check_table_integrity(df)
 
 
-def test_aggregate_refuses_to_mix_params_sources(tmp_path):
+def test_the_normal_full_grid_aggregates(tmp_path):
+    """re-audit RC-1: the real grid necessarily contains `params_source="hpo"` for the
+    seven tunable settings and `"default"` for the two analytic references of
+    design 8.3, which have no hyperparameters. The table-wide check aborted on exactly
+    that and made the paper's only deliverable impossible to build."""
     root = tmp_path / "runs"
-    _write_run(root, "r_hpo", fold=0, params_source="hpo")
-    _write_run(root, "r_def", fold=1, params_source="default")
+    for f in range(5):
+        _write_run(root, f"m3_f{f}", setting="M3_mlp", fold=f, mse=0.4 + 0.01 * f,
+                   params_source="hpo")
+        _write_run(root, f"z1_f{f}", setting="Z1_constant", fold=f, mse=0.8,
+                   params_source="default")
+        _write_run(root, f"z2_f{f}", setting="Z2_nn_copy", fold=f, mse=0.7,
+                   params_source="default")
+    df = agg.collect_runs(root)
+    assert sorted(df["params_source"].unique().to_list()) == ["default", "hpo"]
+    rep = agg.check_table_integrity(df)          # must NOT raise
+    assert rep["problems"] == []
+    mt = agg.main_table(df)
+    assert mt.height == 3 and set(mt["n_folds"].to_list()) == {5}
+    assert {r["setting"]: r["params_sources"]
+            for r in rep["params_source_per_setting"]} == {
+        "M3_mlp": ["hpo"], "Z1_constant": ["default"], "Z2_nn_copy": ["default"]}
+
+
+def test_aggregate_still_refuses_mixing_within_one_setting(tmp_path):
+    """The check that was actually wanted: tuned and untuned folds of the SAME
+    setting may not be averaged together."""
+    root = tmp_path / "runs"
+    for f in range(4):
+        _write_run(root, f"m3_f{f}", setting="M3_mlp", fold=f, params_source="hpo")
+    _write_run(root, "m3_f4", setting="M3_mlp", fold=4, params_source="default")
+    with pytest.raises(SystemExit):
+        agg.check_table_integrity(agg.collect_runs(root))
+
+
+def test_aggregate_refuses_degraded_hpo_mixed_with_clean_hpo(tmp_path):
+    """re-audit RC-2: `hpo_short` / `hpo_quick` must not be averaged with `hpo`."""
+    root = tmp_path / "runs"
+    for f in range(4):
+        _write_run(root, f"m3_f{f}", setting="M3_mlp", fold=f, params_source="hpo")
+    _write_run(root, "m3_f4", setting="M3_mlp", fold=4, params_source="hpo_short")
+    with pytest.raises(SystemExit):
+        agg.check_table_integrity(agg.collect_runs(root))
+
+
+def test_aggregate_refuses_dirty_tree_rows(tmp_path):
+    """re-audit RM-2: a --allow-dirty run may not silently become one of the five
+    folds behind a published mean +- SD."""
+    root = tmp_path / "runs"
+    for f in range(5):
+        _write_run(root, f"m3_f{f}", setting="M3_mlp", fold=f, dirty=(f == 2))
     df = agg.collect_runs(root)
     with pytest.raises(SystemExit):
         agg.check_table_integrity(df)
+    rep = agg.check_table_integrity(df, allow_dirty_rows=True)
+    assert rep["n_dirty_rows"] == 1 and rep["dirty_run_ids"] == ["m3_f2"]
+    assert agg.main_table(df)["any_dirty"].to_list() == [True]
+
+
+def test_a_later_quick_run_cannot_evict_a_real_result(tmp_path):
+    """re-audit RM-6: `quick` is part of the cell identity, so the smoke row is an
+    extra row, never a replacement."""
+    root = tmp_path / "runs"
+    _write_run(root, "davis_random_f0_M3_mlp_20261201000000_a", mse=0.40)
+    _write_run(root, "davis_random_f0_M3_mlp_20261209999999_a_QUICK", mse=99.0,
+               quick=True)
+    df = agg.collect_runs(root, include_quick=True)
+    assert df.height == 2
+    assert sorted(df["mse"].to_list()) == [0.40, 99.0]
+    assert agg.collect_runs(root)["mse"].to_list() == [0.40]   # default excludes quick
+
+
+def test_verify_and_measure_runs_are_excluded_but_reachable(tmp_path):
+    root = tmp_path / "runs"
+    _write_run(root, "davis_a5-C1_f0_warm_M3_mlp_20261208_x_VERIFY")
+    _write_run(root, "kiba_coldtarget_f0_M2_graphdta_20261208_x_MEASURE")
+    assert agg.collect_runs(root).is_empty()
+    assert agg.collect_runs(root, include_verify=True).height == 1
+    assert agg.collect_runs(root, include_measure=True).height == 1
+
+
+def test_cells_that_did_not_beat_the_constant_predictor_are_listed(tmp_path):
+    """re-audit RM-8: not an abort (design 8.4 permits "everything collapses") but it
+    must be impossible to overlook."""
+    root = tmp_path / "runs"
+    _write_run(root, "good_f0", fold=0, val_mse=0.30, val_floor=0.70, best_epoch=40)
+    _write_run(root, "flat_f1", fold=1, val_mse=0.72, val_floor=0.70, best_epoch=1)
+    df = agg.collect_runs(root)
+    assert df.filter(pl.col("run_id") == "flat_f1")["beats_constant_on_val"][0] is False
+    assert df.filter(pl.col("run_id") == "flat_f1")["best_epoch_is_first"][0] is True
+    rep = agg.check_table_integrity(df)
+    listed = {r["run_id"] for r in rep["cells_not_beating_the_constant_predictor_on_val"]}
+    assert listed == {"flat_f1"}
+    mt = agg.main_table(df)
+    assert mt["all_folds_beat_constant_on_val"].to_list() == [False]
+    assert mt["any_fold_best_epoch_is_first"].to_list() == [True]
 
 
 def test_main_table_carries_the_mandatory_columns_and_the_quick_flag(tmp_path):
@@ -164,18 +264,58 @@ def test_resolve_params_aborts_on_a_short_or_quick_study():
         run_all.resolve_params("davis", "random", "M3_mlp", hpo, False)
 
 
+def test_allow_untuned_cannot_launder_a_degraded_study():
+    """re-audit RC-2: the escape hatch must not erase its own trace -- a 7-of-12-trial
+    cell used under --allow-untuned may not be stamped `params_source="hpo"`."""
+    short = {"davis_random_M3_mlp": {"best_params": {"hidden": 512},
+                                     "budget_equal": False, "n_trials_complete": 7,
+                                     "n_trials_target": 12}}
+    params, src, meta = run_all.resolve_params("davis", "random", "M3_mlp", short, True)
+    assert params == {"hidden": 512}
+    assert src == "hpo_short" and src != "hpo"
+    assert meta["n_trials_complete"] == 7 and meta["n_trials_target"] == 12
+    assert meta["degraded"] == "short_budget"
+    quick = {"davis_random_M3_mlp": {"best_params": {"hidden": 256},
+                                     "budget_equal": True, "quick_mode": True,
+                                     "n_trials_complete": 2, "n_trials_target": 12}}
+    params, src, meta = run_all.resolve_params("davis", "random", "M3_mlp", quick, True)
+    assert src == "hpo_quick" and meta["degraded"] == "quick_mode"
+    assert src in agg.DEGRADED_HPO_SOURCES and "hpo" not in (src,)
+
+
 def test_resolve_params_returns_the_tuned_config_when_the_cell_is_sound():
     hpo = {"davis_random_M3_mlp": {"best_params": {"hidden": 1024},
-                                   "budget_equal": True, "quick_mode": False}}
-    params, src = run_all.resolve_params("davis", "random", "M3_mlp", hpo, False)
+                                   "budget_equal": True, "quick_mode": False,
+                                   "n_trials_complete": 12, "n_trials_target": 12}}
+    params, src, meta = run_all.resolve_params("davis", "random", "M3_mlp", hpo, False)
     assert params == {"hidden": 1024} and src == "hpo"
+    assert meta["n_trials_complete"] == 12 and meta.get("degraded") is None
 
 
 def test_analytic_settings_need_no_hpo_and_allow_untuned_is_explicit():
-    params, src = run_all.resolve_params("davis", "random", "Z1_constant", None, False)
+    params, src, _ = run_all.resolve_params("davis", "random", "Z1_constant", None, False)
     assert params is None and src == "default"
-    params, src = run_all.resolve_params("davis", "random", "M3_mlp", None, True)
+    assert "Z1_constant" in agg.NO_HPO_SETTINGS
+    params, src, _ = run_all.resolve_params("davis", "random", "M3_mlp", None, True)
     assert params is None and src == "default"
+
+
+def test_resume_key_arguments_are_available_to_production():
+    """re-audit RM-1: the provenance arguments were omitted at both call sites, so the
+    check degenerated to `key in done`. The helpers used there must exist and agree
+    with what `aggregate` computes from a finished run."""
+    import data as datamod
+
+    assert datamod.manifest_sha256("davis", "random") == \
+        datamod.load_fold("davis", "random", 0).manifest_sha256
+    assert datamod.manifest_sha256("davis", "nonexistent-regime") is None
+    assert agg.params_hash({"a": 1, "b": 2}) == agg.params_hash({"b": 2, "a": 1})
+    assert agg.params_hash(None) == agg.params_hash({})
+    src = (utils.REPO_ROOT / "src" / "run_all.py").read_text(encoding="utf-8")
+    assert "manifest_sha256=datamod.manifest_sha256" in src
+    assert "params_hash=agg.params_hash" in src
+    a5src = (utils.REPO_ROOT / "src" / "a5_control.py").read_text(encoding="utf-8")
+    assert "params_hash=agg.params_hash" in a5src
 
 
 def test_plan_main_grid_uses_the_manifest_fold_ids():

@@ -26,12 +26,15 @@ from utils import repo_path
 
 DATASETS = ["davis", "kiba"]
 CONTROLS = ["C1", "C2"]
+# `tolerance_pp` is deliberately absent: re-audit RM-4 established that it is not an
+# A5 parameter (it belongs to design 4.2's pair-fraction balancing) and it was read
+# zero times, so it was removed rather than left as an unread key.
 DESIGN_KEYS = [
     "master_seed", "n_folds", "controls", "parent_random_manifest", "eval_set_source",
     "eval_pairs_max", "eval_pairs_min", "val_set", "match_distinct_entities",
     "match_other_side_coverage", "match_train_pairs", "cold_arm_reuse_tolerance_frac",
     "warm_seen_fraction", "filler_selection", "settings", "stratify_subsample_on",
-    "tolerance_pp", "assert_identity",
+    "assert_identity",
 ]
 FLAGS = [
     "PAIR_COUNT_MATCH_COLD_WARM_EXACT", "ENTITY_COUNT_MATCH_COLD_WARM_EXACT",
@@ -78,6 +81,10 @@ def test_every_a5_parameter_is_actually_consulted(a5cfg):
                      ("filler_selection", "random"),
                      ("warm_seen_fraction", 2.0),
                      ("match_other_side_coverage", "nonsense"),
+                     # re-audit RM-4: the LEGAL non-default values must raise too,
+                     # because accepting them silently changed nothing
+                     ("match_distinct_entities", "allow_extra"),
+                     ("match_distinct_entities", "off"),
                      ("match_distinct_entities", "nonsense")):
         cfg = copy.deepcopy(a5cfg)
         cfg[key] = bad
@@ -117,25 +124,56 @@ def test_every_a5_parameter_is_actually_consulted(a5cfg):
     assert "extra_filler_entities" in exact["filler_selection_info"]
 
 
-def test_the_two_formerly_hardcoded_flags_are_computed(a5cfg):
-    """audit MAJOR-5: VAL_SET_IDENTICAL / EVAL_SET_IDENTICAL were literal `True`."""
+def test_the_two_deferred_flags_are_verified_from_disk_and_can_fail(tmp_path, a5cfg):
+    """audit MAJOR-5 / re-audit RM-3: inside the builder these flags could only
+    compare a variable with its own source (`x == x`), so they could never fail. They
+    are now recomputed by `verify_written_manifest`, which re-reads the file from disk
+    and compares it with the PARENT manifests. This test proves the flags flip."""
     src = (repo_path("") / "src" / "a5_control.py").read_text(encoding="utf-8")
     assert '"VAL_SET_IDENTICAL": True' not in src
     assert '"EVAL_SET_IDENTICAL": True' not in src
-    import a5_control as A5mod
+    assert '"VAL_SET_IDENTICAL": None' in src        # deferred in the builder
 
-    b = datamod.load_bundle("davis")
-    log = __import__("utils").get_logger("test.a5flags")
-    f = A5mod.build_fold(b, "C1", 0, a5cfg, None, log)
-    assert f["matching"]["VAL_SET_IDENTICAL"] is True
-    assert f["matching"]["EVAL_SET_IDENTICAL"] is True
-    # and they can be made false: a capped E(k) is no longer the full intersection
-    import copy
+    # the shipped manifests verify clean
+    p = datamod.manifest_path("davis", "a5-C1")
+    man = A5.verify_written_manifest(p)
+    for f in man["folds"]:
+        m = f["matching"]
+        assert m["VAL_SET_IDENTICAL"] is True
+        assert m["EVAL_SET_IDENTICAL"] is True
+        assert m["verified_from_disk"] is True
+        assert m["ALL_CHECKS_PASS"] is True
 
-    cfg = copy.deepcopy(a5cfg)
-    cfg["eval_pairs_max"] = 800
-    g = A5mod.build_fold(b, "C1", 0, cfg, None, log)
-    assert set(g["eval_pairs"]) < set(f["eval_pairs"])
+    # corrupt val_pairs in a COPY and the flag must flip
+    bad = tmp_path / p.name
+    obj = json.loads(p.read_text(encoding="utf-8"))
+    obj["folds"][0]["val_pairs"] = obj["folds"][0]["val_pairs"][:-5]
+    bad.write_text(json.dumps(obj), encoding="utf-8")
+    checked = A5.verify_written_manifest(bad)
+    assert checked["folds"][0]["matching"]["VAL_SET_IDENTICAL"] is False
+    assert checked["folds"][0]["matching"]["ALL_CHECKS_PASS"] is False
+    assert checked["folds"][1]["matching"]["VAL_SET_IDENTICAL"] is True
+
+    # corrupt eval_pairs (drop one pair) and EVAL_SET_IDENTICAL must flip too
+    bad2 = tmp_path / ("x_" + p.name)
+    obj2 = json.loads(p.read_text(encoding="utf-8"))
+    obj2["folds"][0]["eval_pairs"] = obj2["folds"][0]["eval_pairs"][:-1]
+    bad2.write_text(json.dumps(obj2), encoding="utf-8")
+    c2 = A5.verify_written_manifest(bad2)
+    assert c2["folds"][0]["matching"]["EVAL_SET_IDENTICAL"] is False
+    assert c2["folds"][0]["matching"]["EVAL_IS_SUBSET_OF_PARENT_INTERSECTION"] is True
+    assert c2["folds"][0]["matching"]["ALL_CHECKS_PASS"] is False
+
+    # and an eval pair that is NOT in the parent intersection is caught as well
+    bad3 = tmp_path / ("y_" + p.name)
+    obj3 = json.loads(p.read_text(encoding="utf-8"))
+    cold = datamod.load_fold("davis", "colddrug", 0)
+    outsider = int(np.setdiff1d(cold.train, obj3["folds"][0]["eval_pairs"])[0])
+    obj3["folds"][0]["eval_pairs"] = obj3["folds"][0]["eval_pairs"][:-1] + [outsider]
+    bad3.write_text(json.dumps(obj3), encoding="utf-8")
+    c3 = A5.verify_written_manifest(bad3)
+    assert c3["folds"][0]["matching"]["EVAL_IS_SUBSET_OF_PARENT_INTERSECTION"] is False
+    assert c3["folds"][0]["matching"]["ALL_CHECKS_PASS"] is False
 
 
 @pytest.mark.parametrize("ds", DATASETS)
