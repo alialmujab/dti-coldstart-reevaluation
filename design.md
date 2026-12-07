@@ -744,6 +744,67 @@ Each `arms.<name>` holds: `source` (`"train"` \| `"reuse_main_grid"`), `train_pa
 
 ## 9. Runs, resources and time
 
+### 9.0 Measured calibration and the re-estimate (new in revision 4)
+
+#### 9.0.1 What was actually measured
+
+| source | quantity | value |
+|---|---|---|
+| `results/parallel_calibration.json` + `runs/kiba_coldtarget_f0_M2_graphdta_…_MEASURE/train_log.csv` | KIBA **M2 GraphDTA**, `gin_hidden 128`, 5 layers, 81,089 train pairs | **8.26 s/epoch** overall; **7.91–8.08 s/epoch** steady state; 12.48 s first epoch (warm-up); `train_seconds = 132.08` over **16 epochs**; peak GPU util **73 %**; peak VRAM 1.65 GB |
+| audit diagnostic run (KIBA random M3_mlp) | KIBA **M3 MLP** | 113 epochs in ≈ 150 s → **≈ 1.33 s/epoch** *(approximate: the exact log was in `tmp/diag/`, which has been deleted)* |
+| audit diagnostic run (KIBA cold-target M3_mlp) | KIBA **M3 MLP** | 31 epochs in ≈ 40 s → **≈ 1.29 s/epoch** — independently consistent with the row above |
+
+#### 9.0.2 The 8× discrepancy is an early-stopping artefact, not a speed discrepancy
+
+```
+measured steady-state rate, heaviest cell      :  8.0 s/epoch
+protocol epoch budget                          :  150 epochs
+implied full-length run cost                   :  150 × 8.0 s = 1,200 s = 20.0 min
+§ 9.1 estimate for the same cell               :  18 min          → estimate was 11 % OPTIMISTIC
+observed run                                   :  132 s  (16 epochs, killed at a fluke minimum, § 6.5)
+```
+
+The same check on the other measured setting: KIBA M3 at 150 epochs = `150 × 1.3 s ≈ 3.3 min` against § 9.1's **3 min** — again within ~10 %. **§ 9.1's per-run estimates are therefore validated where measurement exists, and no hours are recovered.** The 132 s cell was cheap because it failed; buying budget with it would mean budgeting for failed runs. And since § 6.4 lengthens trials and § 6.5 stops killing runs at epoch 16, **measured reality pushes the total up, not down**. This is stated here because the opposite assumption was the starting premise of this revision, and acting on it would have produced a budget that silently depends on models not learning.
+
+#### 9.0.3 What is still unmeasured — a gate before any total is final
+
+| cell class | status |
+|---|---|
+| KIBA M2, KIBA M3 | **measured** (§ 9.0.1) |
+| **KIBA M1 (DeepDTA CNN)** | **unmeasured.** A character-CNN over 1,000 residues is not obviously cheaper or dearer than a 5-layer GIN. **I will not estimate it.** |
+| **Davis — every setting** | **unmeasured.** Davis has 20,332 train pairs ≈ 25 % of KIBA's 81,089, but per-epoch cost is not linear in pairs (fixed per-epoch overhead, graph collate, cache behaviour), so scaling the KIBA rate by 4 is a guess, not an estimate. |
+| C2 ligand-only, C3 target-only, Z1/Z2, RF | unmeasured; expected small, but unmeasured. |
+| **realised ASHA saving** | **unmeasured.** The rung arithmetic in § 9.0.4 is a textbook calculation, not an observation. |
+
+**Gate (hand-off to `ml-engineer`, ≈ 15 min GPU):** run **3 epochs** of every `(dataset × neural setting)` combination with `--time-only` (no checkpoint, no metrics, discard predictions) and write `seconds_per_epoch` — excluding epoch 1 — to `results/time_calibration.json`; **and** run **one complete HPO cell under the § 6.4 rules** (recommended: KIBA cold-target M2, the worst case) recording trials completed, trials pruned and total epochs consumed. **§ 9.2's totals may not be rewritten, and the researcher may not be asked to approve a number, until both exist.** Until then the figures in § 9.0.4 are explicitly labelled estimates.
+
+#### 9.0.4 The five trims, ranked by soundness bought per GPU hour
+
+The ranking principle: **a deeper search on a wrong objective buys nothing, so fixing *what* is optimised strictly dominates buying *more* of it.** That is why trim 1 is split in two and its two halves land at opposite ends of this list.
+
+| rank | trim (§ 9.3) | what cancelling it buys | est. extra GPU h | verdict |
+|---|---|---|---|---|
+| **1** | **trim 1a — the 38-epoch trial cap** (not `B`) | The HPO objective becomes the quantity the paper reports. Without this, § 6's equal-budget claim is *equal and meaningless* (§ 6.4) and the paper's central comparison is indefensible. **Highest value per hour in the whole document.** | **+≈ 9 h** (est., `B = 12`, with ASHA) | **CANCEL — done, § 6.4** |
+| **2** | **§ 6.5's missing epoch floor** (not one of the original five; a defect, not a trim) | Stops the protocol from manufacturing "collapse" out of unconverged runs. Costs ≈ 4 min per affected cell. | **+≈ 0.3 h** | **FIX — done, § 6.5** |
+| **3** | **trim 2 — the KIBA 40 % HPO subsample** | Tuning stops being done at a different training-set size than the final run. Cheap once ASHA is in place. | **+≈ 1–2 h** (est.) | **CANCEL — done, E4** |
+| **4** | **trim 3 — A5 at 3 folds instead of 5** | Fold-level variance for `ν` and `δ`. Real but secondary: § 8.2.5 already reports `T_E` on all 5 folds for free, and the primary inference for `ν` is the entity-level grouped bootstrap, not the 3 fold values. | +≈ 3.9 h | **KEEP the trim** — buys less per hour than ranks 1–3 |
+| **5** | **trim 1b — `B = 12` instead of 20** | A deeper search. Worth little **until** rank 1 is fixed, and after it is fixed the marginal trial is the most expensive thing in the budget (each trial now costs up to a full run). | +≈ 6 h (est.) | **KEEP the trim** — and if the budget must shrink, cut `B` to 8 before giving back rank 1 |
+| **6** | **trim 5 — no ensembling, no multi-seed-per-fold** | Initialisation variance, which § 4.3 argues is explicitly *not* this paper's question (fold-to-fold split variance is). | +≈ 2 h | **KEEP the trim** |
+| — | trim 4 — the GraphDTA graph cache | Not a trim: § 9.3 already calls it a hard requirement. | — | keep as a requirement |
+
+#### 9.0.5 The re-estimated total — explicitly an estimate, explicitly not approved
+
+| block | revision 3 | **revision 4 estimate** | basis |
+|---|---|---|---|
+| Main grid (150 GPU runs) | 13.8 h | **≈ 13.8 h** (unchanged) | § 9.1 validated within ~11 % where measured (§ 9.0.2) |
+| HPO, 432 trials | 5.5 h | **≈ 15 h** | § 6.4 full-length trials + ASHA. Worked example on the one fully measured setting: without pruning one KIBA M2 cell = `12 × 20.0 min = 4.0 h`, ×3 regimes = 12 h **for that setting alone**; with ASHA rungs 30/90/150 and `reduction_factor 3` the cell consumes ≈ `12×30 + 4×60 + 2×60 = 720` epochs instead of 1,800, i.e. **2.5×** less → ≈ 1.6 h/cell → ≈ 4.8 h for KIBA M2's three regimes. The remaining settings and all of Davis are **unmeasured** (§ 9.0.3); 15 h is the midpoint of what those rates plausibly give and **it is the number the § 9.0.3 gate must replace.** |
+| A5 (54 GPU runs) | 5.8 h | **≈ 5.8 h** | unchanged (revision 3) |
+| R6 calibration | 0.7 h | ≈ 0.7 h | unchanged |
+| § 9.0.3 calibration gate | — | **+0.3 h** | 3 epochs × ~12 combinations + one HPO cell |
+| **Total** | **25.8 h** | **≈ 35 h at `B = 12`** · **≈ 30 h at `B = 8`** | — |
+
+**Against the 25.8 h the researcher approved on 2026-12-07 this is +9 h (+36 %) at `B = 12`, or +4 h (+16 %) at `B = 8`. Neither is approved. § 13 item 14 puts the three options to him**, and the honest summary of the trade is: *the extra hours buy the only thing that makes the central comparison publishable — an HPO objective that measures what the paper reports.* The alternative that costs nothing (keep the 38-epoch cap and disclose the 98-epoch measurement as a limitation) is also tabled there, and I recommend against it.
+
 ### 9.1 Per-run cost estimates on the available hardware
 
 RTX 4070 (12 GB, bf16/fp16 AMP, measured 19.6 TFLOPS FP32 / 61.2 TFLOPS FP16), i5-14400F (10 C / 16 T), 16 GB RAM. All neural settings: batch 256, max 150 epochs, early stopping patience 15, bf16 AMP, `cudnn.benchmark = True`, pre-encoded tensors held in RAM, `num_workers = 4`, `persistent_workers = True`.
@@ -829,8 +890,8 @@ All comfortably under the locked 4 GB VRAM ceiling.
 
 Stated explicitly, because every trim is a limitation to disclose:
 
-1. **HPO trials cut from 20 to `B = 12` per cell** (−≈ 3.7 h). Still equal across all settings, so the equal-budget guarantee holds; the absolute search is shallower, and that is a stated limitation.
-2. **KIBA HPO trials run on a 40 % training subsample** (−≈ 3 h), identical subsample for all settings.
+1. **HPO trials cut from 20 to `B = 12` per cell** (−≈ 3.7 h). Still equal across all settings, so the equal-budget guarantee holds; the absolute search is shallower, and that is a stated limitation. *(Revision 4: `B = 12` is **kept**, but the other half of this trim — the 38-epoch trial cap — is **cancelled**; it was measured to rank configurations on the wrong quantity. See § 6.4 and the ranking in § 9.0.4.)*
+2. ~~**KIBA HPO trials run on a 40 % training subsample** (−≈ 3 h), identical subsample for all settings.~~ **CANCELLED in revision 4 (E4):** with full-length trials the subsample would tune at a different training-set size than the final run uses. `tuning.kiba_train_subsample: 1.0`.
 3. **A5 confound controls at 3 folds instead of 5, and for 4 of 6 settings** (−≈ 3.5 h). The single-view controls C2/C3 do not get A5; their novelty/diversity decomposition is left to the full paper. *(Revision 2: the shared-evaluation-set total `T_E` is nevertheless reported on all 5 folds, because the COLD and FULL arms are free there; only `ν` and `δ` are limited to 3 folds.)*
 4. **GraphDTA on KIBA requires the molecular-graph cache and custom collate** to reach 18 min/run. Without that engineering it is ≈ 25 min/run and the total exceeds the cap by ≈ 1.8 h; the cache is therefore a **hard requirement**, not an optimisation.
 5. **No ensembling, no 10-fold, no multi-seed-per-fold.** The optional 3-extra-seeds footnote (§ 4.3) is not in the budget.
