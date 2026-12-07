@@ -200,6 +200,41 @@ and are written to `results/duplicate_input_leakage.json`.
    through a small shim (`tests/_minipytest.py`). Install pytest and the files run
    unchanged.
 
+## Tuning protocol (`design.md` § 6.4 / § 6.5, revision 4)
+
+| element | value | key |
+|---|---|---|
+| trials per cell | `B = 12`, every setting | `tuning.n_trials` |
+| trial epoch budget | **150 — identical to the final run** | `tuning.epoch_fraction: 1.0` |
+| trial patience | **15 — identical to the final run** | `tuning.patience` |
+| epoch floor before early stopping can fire | **30**, trials *and* final runs | `training.min_epochs_before_early_stop` |
+| pruner | **ASHA**, `min_resource = 30`, `reduction_factor = 3` | `tuning.pruner` |
+| KIBA trial subsample | **1.0 (cancelled)** | `tuning.kiba_train_subsample` |
+
+The epoch floor exists because a measured KIBA GraphDTA cell was killed at epoch 16
+from a spurious epoch-1 validation minimum while its training loss was still falling
+steeply and had not yet beaten the constant predictor on the data it was fitting — an
+unconverged optimisation that the stopping rule itself manufactured. Each HPO cell
+logs trials completed / pruned / failed and epochs consumed for the mandatory
+supplement table.
+
+## Interpretation gates (`design.md` § 8.4.1 / § 8.4.2) — code, not prose
+
+* **§ 8.4.1 training-failure quarantine.** A run that does not *strictly* beat
+  `mean(y_train)` on its own **validation** set, or whose best epoch is the first while
+  its training loss was still falling, is flagged `training_failure` at run time. Such
+  rows are **excluded** from `main_table.csv` and from every A5 decomposition, listed
+  by name in `results/aggregate_integrity.json` and written to
+  `results/training_failures.csv`. They are results about the protocol, not about the
+  models.
+* **§ 8.4.2 `ν_share` gate.** `ν_share` is published only if (1) all three arms
+  strictly beat the constant predictor on `E(k)`, (2) no arm is quarantined, (3) the
+  bootstrap CI on `T_E` is away from zero, and (4) `identity_residual < 1e-9`.
+  **Condition 3 needs `src/stats.py`, which does not exist yet, so `ν_share` is `null`
+  in every table today** and `nu_share_suppressed_reason` says why. `ν` and `δ` keep
+  their absolute values with explicit per-arm flags, so a training-failure difference
+  can never be read as a novelty effect.
+
 ## Safety gates (every one of these aborts, none warns)
 
 | gate | where |
@@ -208,6 +243,12 @@ and are written to `results/duplicate_input_leakage.json`.
 | `data/splits/MANIFEST.sha256` mismatch, or a manifest carrying `SUPERSEDED_BY` | `data.verify_manifest_checksums`, `data.read_manifest` |
 | `data/processed/MANIFEST.sha256` mismatch (the parquets the manifests index into, plus the similarity matrices) | `data.verify_processed_checksums` |
 | missing / short / quick HPO cell | `run_all.resolve_params`, `tune.main` (`budget_equal`) |
+| `--allow-untuned` laundering a degraded study as `hpo` | `resolve_params` returns `hpo_short` / `hpo_quick` and carries `n_trials_complete` |
+| tuned and untuned folds of the **same** setting in one table | `aggregate.check_table_integrity` (per `(dataset, regime, setting)`, exempting `Z1`/`Z2`) |
+| a row produced on a dirty tree entering a table | `aggregate.check_table_integrity` (`--allow-dirty-rows` to override) |
+| a later `_QUICK` run evicting a real result | `quick` is part of `aggregate.CELL_KEYS` |
+| a stale resume record from another commit / manifest / params | `aggregate.cell_is_done(..., git_commit, manifest_sha256, params_hash)` |
+| a removed A5 config key reappearing (`tolerance_pp`, `match_distinct_entities`) | `a5_control.build_fold` |
 | COLD and WARM A5 arms with different hyperparameters | `a5_control.run_block` (before) and `decompose` (after) |
 | an A5 manifest with any `matching` flag false | `data.load_fold`, `a5_control.run_block` |
 | an arm whose `source` is `reuse_main_grid` being retrained | `data.load_fold` |
@@ -220,7 +261,11 @@ and are written to `results/duplicate_input_leakage.json`.
 ## Parallel execution (researcher-approved)
 
 `python src\run_all.py --parallel N` runs N cells as separate processes;
-`config.yaml runtime.max_parallel_runs` holds the default (conservative **2**). The
+`config.yaml runtime.max_parallel_runs` holds the default, which is **1**: the
+measured calibration shows memory headroom for six workers but **73 % GPU utilisation
+from a single process**, so a second worker buys little while adding a second
+uncontrolled source of run-to-run variation on top of `cudnn.benchmark = True`. Raise
+it only on a measured speedup. The
 shared artefacts — molecular-graph cache, ECFP/AAC caches, Optuna SQLite studies — are
 built once before the fan-out *and* protected by `utils.file_lock`, because two
 processes writing one of those files corrupt it silently. Every run records
