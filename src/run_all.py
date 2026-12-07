@@ -320,8 +320,23 @@ def main(argv=None) -> int:
         log.info("R6: 2 settings x %d datasets = %d runs", len(a.datasets),
                  2 * len(a.datasets))
         total += 2 * len(a.datasets)
-        log.info("TOTAL planned runs (GPU + CPU): %d; design 9.2 after revision 3 "
-                 "budgets 202 GPU runs ~ 25.4 GPU h + ~19.5 CPU h concurrent", total)
+        log.info("TOTAL planned runs (GPU + CPU): %d", total)
+        bud = repo_path("results") / "budget_estimate.json"
+        if bud.is_file():
+            b = utils.read_json(bud)
+            log.info("MEASURED budget (results/budget_estimate.json, from "
+                     "results/time_calibration.json): %.2f GPU h + %.2f CPU h; "
+                     "per block: %s", b["total_gpu_hours_measured_part"],
+                     b["total_cpu_hours_measured_part"],
+                     {k: v.get("gpu_hours_measured_part")
+                      for k, v in b["blocks"].items()})
+            if b["cells_without_a_measured_rate"]:
+                log.warning("%d cell group(s) still have no measured rate and are "
+                            "EXCLUDED from that total",
+                            len(b["cells_without_a_measured_rate"]))
+        else:
+            log.warning("no measured budget yet: run `python src/calibrate_time.py` "
+                        "then `python src/budget_estimate.py` (design 9.0.3 gate)")
         log.info("concurrency: %d worker process(es) (config.yaml "
                  "runtime.max_parallel_runs)", a.parallel)
         return 0
