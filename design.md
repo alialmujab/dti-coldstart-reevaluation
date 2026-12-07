@@ -410,8 +410,8 @@ Also reported descriptively, because #55 (Mattsson & Walters 2026) shows leakage
 | Searcher | Optuna, TPE sampler, fixed sampler seed (`seed = 20261205`) |
 | **Trials per cell: `B = 12`** | identical for all six settings, no exceptions |
 | Tuning cell | **(dataset × regime × setting)** — tuning is repeated for each split regime |
-| Data used | **fold 1 only**; objective = **validation** MSE of fold 1; the test subset is never touched during tuning |
-| Trial cost cap | 25 % of the maximum epoch budget, early stopping patience 5; on KIBA, trials run on a **fixed 40 % stratified subsample of the training subset** (identical subsample for all settings) |
+| Data used | **fold 1 only**; objective = **validation** MSE of fold 1; the test subset is never touched during tuning. **Revision 4: the whole training subset — the 40 % KIBA subsample is cancelled (§ 6.4, E4).** |
+| Trial cost cap | ~~25 % of the maximum epoch budget, early stopping patience 5; on KIBA, trials run on a fixed 40 % stratified subsample of the training subset~~ **Superseded by § 6.4 (revision 4): trials get the full 150-epoch budget with patience 15 and a 30-epoch floor, under an ASHA pruner. The old cap was measured to rank configurations on the wrong quantity.** |
 | Selection | best validation MSE; the winning configuration is **frozen** and reused unchanged for folds 2–5 |
 | Logging | the full Optuna study (all 12 trials, all values) is saved per cell to `runs/hpo/<cell>/study.db` and summarised in the paper's supplement |
 
@@ -429,6 +429,53 @@ Also reported descriptively, because #55 (Mattsson & Walters 2026) shows leakage
 Fixed (not tuned) and identical where applicable: batch size 256, Adam, max epochs 150, early stopping patience 15 on validation MSE, bf16 AMP, truncation lengths per § 3(c), ECFP4 = Morgan r 2 / 2048 bits.
 
 Published hyperparameters from the original papers sit **inside** these ranges (DeepDTA's 32/64/96 filter progression; GraphDTA's GIN depth; cf. the DeepGS-reported DeepDTA input dimensions), so we are not handicapping the deep models by searching the wrong neighbourhood — a point to state explicitly.
+
+### 6.4 The trial budget — raised to the final-run budget, with pruning (new in revision 4)
+
+**The measured defect.** Revision 1–3 capped each trial at `epoch_fraction = 0.25` → **38 epochs**, patience 5. Two real runs show why that is not merely "a shallower search" (§ 9.3 trim 1's wording) but a **wrong objective**:
+
+| real run (untuned defaults) | epochs run | best epoch | best val MSE | test MSE | const-predictor floor |
+|---|---|---|---|---|---|
+| KIBA **random** M3_mlp | 113 | **98** | 0.2049 | **0.2029** | 0.7025 |
+| KIBA **cold-target** M3_mlp | 31 | 16 | 0.5452 | 0.6072 | 0.7640 |
+| KIBA cold-target M2_graphdta (`_MEASURE`) | 16 | **1** | 0.6687 | — | ≈ 0.70 |
+
+The random cell's optimum is at **epoch 98**. A 38-epoch trial therefore ranks configurations by `val MSE @ ≤38 epochs`, which is **not** the quantity the final run reports (`val MSE @ ~98 epochs`), and the two need not even be monotonically related — a high-capacity configuration that wins at 150 epochs can lose at 38, and a fast-converging low-capacity one wins the trial and then plateaus. The sharper failure mode is the third row: when the validation curve peaks at epoch 1 and degrades, **TPE will prefer whichever configuration reaches the mean-prediction plateau fastest**, and will rank it best. The § 6 guarantee would then be *equal across settings and simultaneously meaningless* — exactly the objection a reviewer of an evaluation-integrity paper is primed to make, and the one this paper cannot survive, since its headline is "a cheap model beats a tuned deep one".
+
+**The decision.**
+
+| Element | Revision 1–3 | **Revision 4** | `src/config.yaml` key |
+|---|---|---|---|
+| Trial epoch budget | 38 (`0.25 × 150`) | **150 — identical to the final run** | `tuning.epoch_fraction: 1.0` |
+| Trial patience | 5 | **15 — identical to the final run** | `tuning.patience: 15` |
+| Minimum epochs before early stopping can fire | none | **30** (§ 6.5) | `training.min_epochs_before_early_stop: 30` |
+| Pruner | none | **ASHA / successive halving**, `min_resource = 30`, `reduction_factor = 3`, rungs at 30 / 90 / 150 | `tuning.pruner: {name: asha, min_resource: 30, reduction_factor: 3}` |
+| KIBA trial subsample | 0.40 | **1.0 (cancelled, E4)** | `tuning.kiba_train_subsample: 1.0` |
+| Trials per cell | `B = 12` | **`B = 12` kept — see the ranking in § 9.0.4** | `tuning.n_trials: 12` |
+
+**Why a pruner rather than a shorter cap.** A pruner and an epoch cap both save time, but they are not interchangeable: a cap truncates **every** trial at the same wrong point, whereas ASHA truncates only trials that are **already losing to their peers at the same epoch count**, and lets the survivors run to the full budget. The configuration that is finally selected has therefore been evaluated at the same budget the final run uses. No trial is pruned before epoch 30 (`min_resource = min_epochs_before_early_stop`), so the epoch-1 pathology cannot drive a pruning decision either.
+
+**The equal-budget guarantee, re-stated** (this replaces the one-line version above, because pruning changes what "equal" can mean):
+
+1. **Equal trial count** — `B = 12` per cell, every setting, no exceptions.
+2. **Equal degrees of freedom** — exactly four tunable hyperparameters per setting, one per logical category (the table above).
+3. **Equal per-trial allowance** — identical `max_epochs`, `patience`, `min_epochs` and pruning rule for every setting.
+4. **Consumed epochs are allowed to differ between settings, and that is not a handicap.** A model that converges in 40 epochs is not disadvantaged by not needing 150; what would be a handicap is a *lower allowance*. This sentence must appear in the Methods, together with the per-cell log of **trials completed, trials pruned, and total epochs consumed**, so a reviewer can verify that no setting received a larger allowance. The supplement reports that table.
+5. RF (C1) is unaffected by epochs; its equality is carried by items 1–2, as before.
+
+### 6.5 Early stopping needs an epoch floor — a defect in my own protocol, found by measurement (new in revision 4)
+
+`training.early_stopping_patience = 15` with no floor terminated the real KIBA cold-target GraphDTA cell at **epoch 16**, because epoch 1 happened to be the lowest validation point. Reading its `train_log.csv` epoch by epoch shows this was **not** convergence and **not** overfitting:
+
+- validation: 0.6687 (epoch 1), then 0.7983, 2.3219, 1.0503, 0.8614, … 0.7772 (epoch 16) — noisy, no trend;
+- training: 4.5312 → 0.9431, **falling monotonically and steeply when the run was killed**;
+- and training MSE 0.9431 is **still above the constant-predictor floor (≈ 0.70)**, i.e. after 16 epochs the model had not yet learned to beat the mean *on the data it was fitting*.
+
+That is an unconverged optimisation, and the stopping rule manufactured it. Reporting such a run as "cold-start collapse" would be a fabricated finding; our own protocol would have produced it silently.
+
+**Decision:** `min_epochs_before_early_stop = 30`, applied identically to trials and final runs, for every setting. The patience counter may only start once epoch 30 is complete. 30 is chosen as ≈ 2 × the patience window, which is the smallest floor that cannot be dominated by a single fluke epoch; it costs at most `30 × 8.0 s ≈ 4 min` on the heaviest measured cell and it is the cheapest insurance in this document. The floor is recorded in `config.json` and reported in the Methods, because it is a deviation from the stopping rule the original DeepDTA/GraphDTA papers used.
+
+**Honest note:** 30 is a judgement, not a measured optimum. What *is* measured is that 16 epochs was too few for this cell and that 113 epochs sufficed for another. If a cell still stops at the floor with its training loss descending, the diagnostic flags of § 8.4 catch it rather than the number 30.
 
 ---
 
