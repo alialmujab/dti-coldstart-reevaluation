@@ -30,9 +30,17 @@ Properties:
   * the git gate runs ONCE at the start: every run in the batch is attributed to the
     same commit (design 9.6).
 
-Full grid (design 9.2): 180 main-grid runs (150 GPU + 30 CPU) + 504 HPO trials
-(432 on the 6 scoped settings + 72 CPU-only for C1b) + 24 A5 runs + 4 R6 runs,
-about 25 GPU hours with the CPU forests running concurrently.
+Full grid, as this runner enumerates it (verify with --dry-run):
+  cheap      7 settings x 2 datasets x 3 regimes x 5 folds = 210 runs
+             (of which 30 are CPU forests and 60 are the two analytic references,
+              which cost seconds; design 9.2 counts 180 runs because it predates
+              researcher decisions 3 and 4, i.e. C1b, Z1 and Z2)
+  deep       2 settings x 2 datasets x 3 regimes x 5 folds =  60 GPU runs
+  HPO        42 cells x 12 trials = 504 trials (36 cells / 432 trials in design 9.2;
+             the 6 extra cells are the CPU-only C1b forests)
+  A5         4 settings x 2 datasets x 2 controls x 3 folds =  48 runs (36 GPU)
+  R6         2 settings x 2 datasets                        =   4 GPU runs
+i.e. about 25 GPU hours with the CPU forests running concurrently (design 9.2).
 
 CLI:
     python run_all.py --dry-run                   # print the plan, run nothing

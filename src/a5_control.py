@@ -36,7 +36,9 @@ Two decompositions are reported side by side:
       evaluated on the parent cold fold's test block, giving
         novelty_gap_matched_train = MSE(parent cold test) - MSE(ctrl test)
       in which training size and entity diversity are identical by construction.
-      It is additional evidence, NOT a redefinition of A5.
+      It is additional evidence, NOT a redefinition of A5, and it is free: one
+      training, two evaluations. The run count stays at design 9.3's
+      4 settings x 2 datasets x 2 controls x 3 folds = 48 (36 GPU + 12 CPU).
 
 Scope: 4 settings x 2 datasets x 2 controls x 3 folds (design 8.2/9.3-3). The forest
 setting used is C1b (ECFP4 || AAC) because C1a cannot see the target at all and its

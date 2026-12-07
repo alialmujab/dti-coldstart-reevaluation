@@ -314,9 +314,23 @@ def host_ram_report() -> dict:
 
         pmc = PMC()
         pmc.cb = ctypes.sizeof(PMC)
-        ctypes.windll.psapi.GetProcessMemoryInfo(
-            ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb
-        )
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        h = kernel32.GetCurrentProcess()
+        ok = 0
+        for dll, name in ((kernel32, "K32GetProcessMemoryInfo"),
+                          (ctypes.windll.psapi, "GetProcessMemoryInfo")):
+            try:
+                fn = getattr(dll, name)
+                fn.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+                fn.restype = wintypes.BOOL
+                ok = fn(h, ctypes.byref(pmc), pmc.cb)
+            except Exception:
+                ok = 0
+            if ok:
+                break
+        if not ok:
+            return {"ram_report_error": "GetProcessMemoryInfo failed"}
         return {
             "peak_working_set_gb": round(pmc.PeakWorkingSetSize / 2**30, 3),
             "working_set_gb": round(pmc.WorkingSetSize / 2**30, 3),
