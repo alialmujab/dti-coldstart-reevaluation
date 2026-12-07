@@ -1,0 +1,46 @@
+{
+  "design_ref": "audit: measure before fixing a concurrency; researcher-approved parallel run",
+  "method": "ONE REAL cell of the heaviest setting was run to completion; peak whole-GPU memory and utilisation were sampled with nvidia-smi every 2.5 s during it. No number here comes from a --quick smoke test.",
+  "measured_cell": {
+    "run_id": "kiba_coldtarget_f0_M2_graphdta_20261208002952_6c250bb_MEASURE",
+    "dataset": "kiba",
+    "regime": "coldtarget",
+    "fold": 0,
+    "setting": "M2_graphdta",
+    "params": {
+      "gin_hidden": 128,
+      "lr": 0.001,
+      "dropout": 0.2,
+      "n_gin_layers": 5
+    },
+    "params_source": "measurement",
+    "n_train_pairs": 81089,
+    "n_test_pairs": 23653
+  },
+  "measured": {
+    "train_seconds": 132.08,
+    "epochs_run": 16,
+    "best_epoch": 1,
+    "seconds_per_epoch": 8.26,
+    "torch_max_allocated_gb": 0.43,
+    "torch_max_reserved_gb": 0.912,
+    "nvidia_smi_peak_total_gpu_mem_gb": 1.646,
+    "nvidia_smi_peak_util_pct": 73,
+    "nvidia_smi_samples": 40,
+    "host_peak_working_set_gb": 1.961,
+    "inference_seconds_per_2048_pairs": 0.097
+  },
+  "headroom": {
+    "gpu_total_gb": 12.0,
+    "processes_by_vram": 6,
+    "host_ram_total_gb": 16.0,
+    "processes_by_host_ram": 6
+  },
+  "decision": {
+    "max_parallel_runs": 2,
+    "where": "src/config.yaml runtime.max_parallel_runs (overridable with --parallel)",
+    "why": "VRAM and host RAM would allow more, but ONE process already drives the GPU to 73% utilisation, so the binding constraint is kernel/feeder throughput, not memory. 2 is the conservative default the instruction asked for; raising it needs no code change. Expected speedup is therefore ~1.5-2x, not 4x; the realised figure must be measured on the first full block and reported, not predicted.",
+    "not_yet_measured": "the end-to-end speedup at 2 workers (needs a full block; reporting it before measuring it would be a fabricated number)"
+  },
+  "caveat": "with cudnn.benchmark=True results are not bit-wise reproducible; each run records parallel.workers in its config.json so the conditions are known."
+}
