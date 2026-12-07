@@ -1,0 +1,31 @@
+# Data: raw releases live in D:\ResearchSystem\datasets\ and are never committed.
+data/raw/
+data/processed/
+datasets/
+# Split manifests ARE artefacts and ARE committed (design 4.4) -- do not ignore them:
+!data/splits/
+!data/splits/*.json
+!data/splits/MANIFEST.sha256
+
+# Feature / graph / identity caches: reproducible from the raw data, large.
+cache/
+
+# Run outputs: metrics.json / config.json / predictions.parquet are the record of
+# record, but they are heavy and are archived separately, not committed.
+runs/
+results/all_runs.parquet
+results/figures/
+
+# Checkpoints and other binaries
+*.pt
+*.ckpt
+*.pth
+*.npy
+*.db
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+tmp/

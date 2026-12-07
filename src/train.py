@@ -1,0 +1,525 @@
+"""
+train.py -- trains / fits ONE (dataset x regime x fold x setting) cell and writes one
+run directory.
+
+Implements design.md:
+  * 5.1  the fixed order of operations: the manifest is loaded first (never created),
+         then every data-dependent transform is fitted on the training subset only,
+         then encoding, then training with early stopping on the validation subset,
+         and the test subset is touched exactly once at the end
+  * 6    fixed (not tuned) training settings: batch 256, Adam, max 150 epochs,
+         early stopping patience 15 on validation MSE, bf16 AMP
+  * 9.6  the run directory: config.json, env.json, metrics.json, predictions.parquet,
+         train_log.csv, stdout.log, ci_validation.json, split_audit.json and (fold 1
+         only) best.pt; run-id carries the git commit; the runner refuses to start on
+         a dirty working tree
+  * 8.2  for the A5 regimes the SAME trained model is evaluated on `test` (entities
+         seen) and `test_unseen` (entities unseen), which is what makes the
+         novelty / diversity decomposition confound-free
+
+CLI:
+    python train.py --dataset davis --regime colddrug --fold 1 --setting M1_deepdta
+    python train.py ... --quick            # 1 epoch on a small subsample (smoke test)
+    python train.py ... --params-json '{"n_filters":64,...}'
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+import utils
+from utils import CFG, repo_path, write_json
+
+import data as datamod
+import metrics as M
+from models import ANALYTIC_SETTINGS, NEURAL_SETTINGS, TREE_SETTINGS
+from models.baselines import (
+    constant_predictor,
+    fit_forest,
+    nn_copy_predict,
+    rf_default_params,
+)
+from models.deepdta import DeepDTA
+from models.graphdta import GraphDTA
+from models.mlp import FeatureMLP
+
+ALL_SETTINGS = NEURAL_SETTINGS + TREE_SETTINGS + ANALYTIC_SETTINGS
+QUICK_PAIRS = 1500
+QUICK_EPOCHS = 1
+
+
+# ============================================================== neural plumbing
+class DeviceTensors:
+    """Entity-indexed tensors kept on the GPU; batches are gathered by index.
+
+    This replaces a torch DataLoader on purpose: the entity tables are at most a few
+    MB (442 x 1200 int tokens, 2111 x 2048 bits), so there is nothing to stream and
+    Windows worker spawn would be pure overhead (researcher-profile DataLoader note).
+    """
+
+    def __init__(self, enc: datamod.EncodedData, device, need: tuple[str, ...]):
+        import torch
+
+        self.device = device
+        self.enc = enc
+        b = enc.bundle
+        self.drug_of_pair = torch.as_tensor(b.drug_idx, device=device)
+        self.target_of_pair = torch.as_tensor(b.target_idx, device=device)
+        self.y = torch.as_tensor(b.y.astype(np.float32), device=device)
+        self.drug_tokens = (
+            torch.as_tensor(enc.drug_tokens, device=device)
+            if "drug_tokens" in need else None
+        )
+        self.prot_tokens = (
+            torch.as_tensor(enc.prot_tokens, device=device)
+            if "prot_tokens" in need else None
+        )
+        self.ecfp = None
+        self.aac = None
+        if "features" in need:
+            self.ecfp = torch.as_tensor(enc.ecfp.astype(np.float32), device=device)
+            self.aac = torch.as_tensor(enc.aac_scaled.astype(np.float32), device=device)
+        self.graphs = enc.graphs
+
+    def batch(self, pair_idx_np: np.ndarray, setting: str) -> dict:
+        import torch
+
+        idx = torch.as_tensor(pair_idx_np, device=self.device)
+        d = self.drug_of_pair[idx]
+        t = self.target_of_pair[idx]
+        out = {"y": self.y[idx]}
+        if setting == "M1_deepdta":
+            out["drug_tokens"] = self.drug_tokens[d]
+            out["prot_tokens"] = self.prot_tokens[t]
+        elif setting == "M2_graphdta":
+            from torch_geometric.data import Batch
+
+            dl = [self.graphs[i] for i in d.detach().cpu().numpy()]
+            out["graph_batch"] = Batch.from_data_list(dl).to(self.device)
+            out["prot_tokens"] = self.prot_tokens[t]
+        elif setting == "M3_mlp":
+            out["features"] = torch.cat([self.ecfp[d], self.aac[t]], dim=1)
+        elif setting == "C2_ligand_only":
+            out["features"] = self.ecfp[d]
+        elif setting == "C3_target_only":
+            out["features"] = self.aac[t]
+        else:
+            raise KeyError(setting)
+        return out
+
+
+def build_model(setting: str, enc: datamod.EncodedData, params: dict):
+    embed = int(CFG["training"]["embed_dim"])
+    n_smi = len(enc.vocabs["smiles"])
+    n_prot = len(enc.vocabs["protein"])
+    if setting == "M1_deepdta":
+        return DeepDTA(n_smi, n_prot, n_filters=params["n_filters"],
+                       filter_width=params["filter_width"], dropout=params["dropout"],
+                       embed_dim=embed)
+    if setting == "M2_graphdta":
+        return GraphDTA(n_prot, node_dim=datamod.GRAPH_NODE_DIM,
+                        gin_hidden=params["gin_hidden"],
+                        n_gin_layers=params["n_gin_layers"],
+                        dropout=params["dropout"], embed_dim=embed)
+    if setting in ("M3_mlp", "C2_ligand_only", "C3_target_only"):
+        dims = {"M3_mlp": enc.ecfp.shape[1] + enc.aac_scaled.shape[1],
+                "C2_ligand_only": enc.ecfp.shape[1],
+                "C3_target_only": enc.aac_scaled.shape[1]}[setting]
+        return FeatureMLP(dims, hidden=params["hidden"], n_layers=params["n_layers"],
+                          dropout=params["dropout"], setting=setting)
+    raise KeyError(setting)
+
+
+def default_params(setting: str) -> dict:
+    if setting == "M1_deepdta":
+        return DeepDTA.default_params()
+    if setting == "M2_graphdta":
+        return GraphDTA.default_params()
+    if setting in ("M3_mlp", "C2_ligand_only", "C3_target_only"):
+        return FeatureMLP.default_params(setting)
+    if setting in TREE_SETTINGS:
+        return rf_default_params()
+    return {}
+
+
+def _predict(model, dt: DeviceTensors, pair_idx: np.ndarray, setting: str,
+             batch_size: int, amp_dtype) -> np.ndarray:
+    import torch
+
+    model.eval()
+    out = np.empty(pair_idx.size, dtype=np.float64)
+    pos = 0
+    with torch.no_grad():
+        for bidx in datamod.iterate_batches(pair_idx, batch_size, shuffle=False):
+            batch = dt.batch(bidx, setting)
+            with torch.autocast("cuda", dtype=amp_dtype, enabled=dt.device.type == "cuda"):
+                pred = model(batch)
+            out[pos:pos + bidx.size] = pred.float().detach().cpu().numpy()
+            pos += bidx.size
+    return out
+
+
+def train_neural(
+    setting: str, enc: datamod.EncodedData, fold: datamod.Fold, params: dict,
+    seed: int, quick: bool, log, logfile_rows: list,
+    max_epochs: int | None = None, patience: int | None = None,
+) -> dict:
+    import torch
+
+    tcfg = CFG["training"]
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    amp_dtype = getattr(torch, tcfg["amp_dtype"])
+    torch.backends.cudnn.benchmark = bool(tcfg["cudnn_benchmark"])
+
+    model = build_model(setting, enc, params).to(device)
+    need = tuple(getattr(model, "needs", ("features",)))
+    dt = DeviceTensors(enc, device, need)
+    opt = torch.optim.Adam(model.parameters(), lr=float(params["lr"]))
+    lossf = torch.nn.MSELoss()
+    bs = int(tcfg["batch_size"])
+    max_ep = int(max_epochs if max_epochs is not None else tcfg["max_epochs"])
+    pat = int(patience if patience is not None else tcfg["early_stopping_patience"])
+    if quick:
+        max_ep, pat = QUICK_EPOCHS, 1
+
+    rng = np.random.default_rng(seed)
+    best = {"val_mse": float("inf"), "epoch": -1, "state": None}
+    t0 = time.perf_counter()
+    bad = 0
+    for ep in range(1, max_ep + 1):
+        model.train()
+        tot, n = 0.0, 0
+        ep0 = time.perf_counter()
+        for bidx in datamod.iterate_batches(fold.train, bs, shuffle=True, rng=rng):
+            batch = dt.batch(bidx, setting)
+            opt.zero_grad(set_to_none=True)
+            with torch.autocast("cuda", dtype=amp_dtype, enabled=device.type == "cuda"):
+                pred = model(batch)
+                loss = lossf(pred.float(), batch["y"])
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(),
+                                           float(tcfg["grad_clip_norm"]))
+            opt.step()
+            tot += float(loss.detach()) * bidx.size
+            n += bidx.size
+        train_mse = tot / max(n, 1)
+        val_pred = _predict(model, dt, fold.val, setting, bs, amp_dtype)
+        val_mse = float(np.mean((val_pred - enc.bundle.y[fold.val].astype(np.float64)) ** 2))
+        logfile_rows.append({
+            "epoch": ep, "train_mse": round(train_mse, 6), "val_mse": round(val_mse, 6),
+            "lr": float(params["lr"]), "seconds": round(time.perf_counter() - ep0, 3),
+        })
+        improved = val_mse < best["val_mse"] - 1e-9
+        if improved:
+            best = {"val_mse": val_mse, "epoch": ep,
+                    "state": {k: v.detach().clone() for k, v in model.state_dict().items()}}
+            bad = 0
+        else:
+            bad += 1
+        if ep % 5 == 0 or ep == 1 or improved:
+            log.info("epoch %3d train_mse %.4f val_mse %.4f%s", ep, train_mse, val_mse,
+                     "  *" if improved else "")
+        if bad >= pat:
+            log.info("early stopping at epoch %d (best epoch %d)", ep, best["epoch"])
+            break
+
+    if best["state"] is not None:
+        model.load_state_dict(best["state"])
+    train_seconds = time.perf_counter() - t0
+
+    preds = {"test": _predict(model, dt, fold.test, setting, bs, amp_dtype)}
+    if fold.test_unseen is not None:
+        preds["test_unseen"] = _predict(model, dt, fold.test_unseen, setting, bs, amp_dtype)
+    infer_t0 = time.perf_counter()
+    _ = _predict(model, dt, fold.test[: min(2048, fold.test.size)], setting, bs, amp_dtype)
+    infer_seconds = time.perf_counter() - infer_t0
+
+    return {
+        "model": model,
+        "preds": preds,
+        "cost": {
+            "n_parameters": utils.count_parameters(model),
+            "train_seconds": round(train_seconds, 2),
+            "epochs_run": len(logfile_rows),
+            "best_epoch": best["epoch"],
+            "best_val_mse": best["val_mse"],
+            "inference_seconds_per_2048_pairs": round(infer_seconds, 3),
+            "device": str(device),
+            **utils.gpu_mem_report(),
+            **utils.host_ram_report(),
+        },
+    }
+
+
+# ================================================================ tree / analytic
+def fit_tree(setting: str, enc, fold, params: dict, seed: int, log) -> dict:
+    view = "ecfp" if setting == "C1a_rf_ecfp" else "ecfp_aac"
+    Xtr = datamod.pair_feature_matrix(enc, fold.train, view).astype(np.float32)
+    ytr = enc.bundle.y[fold.train].astype(np.float64)
+    t0 = time.perf_counter()
+    model, info = fit_forest(Xtr, ytr, params, seed)
+    train_seconds = time.perf_counter() - t0
+    log.info("%s fitted in %.1f s on X%s (fallback=%s)", setting, train_seconds,
+             Xtr.shape, info["fallback_used"])
+    preds = {}
+    for name, idx in (("test", fold.test), ("test_unseen", fold.test_unseen)):
+        if idx is None:
+            continue
+        X = datamod.pair_feature_matrix(enc, idx, view).astype(np.float32)
+        preds[name] = model.predict(X).astype(np.float64)
+    n_nodes = None
+    try:
+        n_nodes = int(sum(t.tree_.node_count for t in model.estimators_))
+    except Exception:
+        pass
+    return {
+        "model": None,
+        "preds": preds,
+        "cost": {
+            "train_seconds": round(train_seconds, 2),
+            "n_train_rows": int(Xtr.shape[0]),
+            "n_features": int(Xtr.shape[1]),
+            "n_tree_nodes": n_nodes,
+            "device": "cpu",
+            "learner_info": info,
+            **utils.host_ram_report(),
+        },
+    }
+
+
+def run_analytic(setting: str, enc, fold, log) -> dict:
+    y = enc.bundle.y.astype(np.float64)
+    preds, info = {}, {}
+    t0 = time.perf_counter()
+    if setting == "Z1_constant":
+        for name, idx in (("test", fold.test), ("test_unseen", fold.test_unseen)):
+            if idx is None:
+                continue
+            preds[name], info = constant_predictor(y[fold.train], idx.size)
+    elif setting == "Z2_nn_copy":
+        base = fold.regime.replace("a5-", "")
+        side = "target" if base == "coldtarget" else "drug"
+        b = enc.bundle
+        if side == "drug":
+            sim = datamod.drug_group_tanimoto(b)
+            pos = datamod.group_positions(b, "drug")
+        else:
+            sim = datamod.target_group_identity(
+                b, CFG["evaluation"].get("identity_convention", "alnlen"))
+            pos = datamod.group_positions(b, "target")
+        preds["test"], info = nn_copy_predict(enc, fold, side, sim, pos)
+        if fold.test_unseen is not None:
+            preds["test_unseen"], _ = nn_copy_predict(enc, fold, side, sim, pos,
+                                                      test_idx=fold.test_unseen)
+    else:
+        raise KeyError(setting)
+    log.info("%s computed in %.2f s", setting, time.perf_counter() - t0)
+    return {"model": None, "preds": preds,
+            "cost": {"train_seconds": round(time.perf_counter() - t0, 3),
+                     "device": "cpu", "baseline_info": info}}
+
+
+# ========================================================================= runner
+def _subsample_fold(fold: datamod.Fold, n: int, seed: int) -> datamod.Fold:
+    rng = np.random.default_rng(seed)
+
+    def take(a):
+        if a is None:
+            return None
+        k = min(n, a.size)
+        return np.sort(rng.choice(a, size=k, replace=False))
+
+    fold.train = take(fold.train)
+    fold.val = take(fold.val)
+    fold.test = take(fold.test)
+    fold.test_unseen = take(fold.test_unseen)
+    return fold
+
+
+def run_one(
+    dataset: str,
+    regime: str,
+    fold_id: int,
+    setting: str,
+    params: dict | None = None,
+    quick: bool = False,
+    allow_dirty: bool = False,
+    run_root: Path | None = None,
+    splits_dir: Path | None = None,
+    processed_dir: Path | None = None,
+    tag: str | None = None,
+    save_checkpoint: bool | None = None,
+) -> dict:
+    if setting not in ALL_SETTINGS:
+        raise KeyError(f"unknown setting {setting!r}; known: {ALL_SETTINGS}")
+    git = utils.require_clean_repo(allow_dirty)          # design 9.6 git gate
+    datamod.verify_manifest_checksums(splits_dir)        # design 4.4 checksum gate
+    # design 9.6 seed formula, with the manifests' zero-based fold ids
+    seed = utils.seed_for(fold_id, setting)
+    utils.set_seed(seed)
+
+    run_id = utils.make_run_id(dataset, regime, fold_id, setting, git["commit7"])
+    if tag:
+        run_id = f"{run_id}_{tag}"
+    if quick:
+        run_id = f"{run_id}_QUICK"
+    run_dir = utils.create_run_dir(run_id, run_root)
+    log = utils.get_logger(f"run.{run_id}", run_dir / "stdout.log")
+    log.info("run-id %s", run_id)
+    log.info("seed %d (= 1000 * fold + setting_index)", seed)
+
+    # --- step 1-3 of design 5.1: data and the pre-built manifest
+    bundle = datamod.load_bundle(dataset, processed_dir)
+    fold = datamod.load_fold(dataset, regime, fold_id, splits_dir)
+    if regime.startswith("a5-") and not CFG["a5"]["evaluate_parent_cold_test"]:
+        fold.test_unseen = None     # config.yaml switch, see a5_control.py docstring
+    split_audit = datamod.assert_fold_is_leak_free(bundle, fold)
+    if quick:
+        fold = _subsample_fold(fold, QUICK_PAIRS, seed)
+        log.info("QUICK mode: subsampled to n_train=%d n_val=%d n_test=%d",
+                 fold.train.size, fold.val.size, fold.test.size)
+    log.info("fold %s", fold.summary())
+
+    # --- step 4-5: fit every data-dependent transform on TRAIN ONLY, then encode
+    enc = datamod.prepare_fold_features(
+        bundle, fold, need_graphs=(setting == "M2_graphdta"), log=log
+    )
+    params = dict(params or default_params(setting))
+    log.info("params %s", params)
+
+    # --- step 6: train
+    timings: dict = {}
+    train_rows: list[dict] = []
+    with utils.timer("fit_seconds", timings, log):
+        if setting in NEURAL_SETTINGS:
+            res = train_neural(setting, enc, fold, params, seed, quick, log, train_rows)
+        elif setting in TREE_SETTINGS:
+            res = fit_tree(setting, enc, fold, params, seed, log)
+        else:
+            res = run_analytic(setting, enc, fold, log)
+
+    # --- step 7: the test subset is touched exactly once, here
+    y_all = bundle.y.astype(np.float64)
+    metrics_out: dict = {}
+    ci_val: dict = {}
+    pred_rows = []
+    for split_name, pred in res["preds"].items():
+        idx = fold.test if split_name == "test" else fold.test_unseen
+        yv = y_all[idx]
+        metrics_out[split_name] = M.all_metrics(
+            yv, pred,
+            drug_ids=bundle.drug_ids[idx],
+            target_ids=bundle.target_ids[idx],
+            is_censored=bundle.is_censored[idx] if bundle.cfg["has_censored"] else None,
+        )
+        ci_val[split_name] = M.validate_ci_implementation(
+            yv, pred,
+            n_sub=int(CFG["evaluation"]["ci_validation_subsample"]),
+            seed=int(CFG["evaluation"]["ci_validation_seed"]),
+        )
+        for p_, d_, t_, yy, pp, cc in zip(idx, bundle.drug_ids[idx],
+                                          bundle.target_ids[idx], yv, pred,
+                                          bundle.is_censored[idx]):
+            pred_rows.append({"split": split_name, "pair_id": int(p_), "drug_id": str(d_),
+                              "target_id": str(t_), "y": float(yy), "y_pred": float(pp),
+                              "is_censored": bool(cc)})
+        log.info("[%s] MSE %.4f  CI %.4f  Pearson %.4f  Spearman %.4f  tau-b %.4f",
+                 split_name, metrics_out[split_name]["global"]["mse"],
+                 metrics_out[split_name]["global"]["ci"],
+                 metrics_out[split_name]["global"]["pearson"],
+                 metrics_out[split_name]["global"]["spearman"],
+                 metrics_out[split_name]["global"]["kendall_tau_b"])
+
+    # --- design 9.6: the nine run artefacts
+    import polars as pl
+
+    pl.DataFrame(pred_rows).write_parquet(run_dir / "predictions.parquet",
+                                          compression="zstd")
+    write_json(run_dir / "config.json", {
+        "run_id": run_id,
+        "dataset": dataset,
+        "regime": regime,
+        "fold": fold_id,
+        "setting": setting,
+        "setting_index": utils.seed_for(0, setting),
+        "seed": seed,
+        "params": params,
+        "fixed_training": dict(CFG["training"]),
+        "quick_mode": bool(quick),
+        "git": git,
+        "manifest": {"path": fold.manifest_path, "sha256": fold.manifest_sha256},
+        "fold_summary": fold.summary(),
+        "data_provenance": enc.provenance,
+        "design_ref": "design.md 5.1, 6, 9.6",
+    })
+    write_json(run_dir / "env.json", utils.env_report())
+    write_json(run_dir / "metrics.json", {
+        "run_id": run_id, "dataset": dataset, "regime": regime, "fold": fold_id,
+        "setting": setting, "cost": res["cost"], "timings": timings,
+        "splits": {k: int(v.size) for k, v in
+                   (("train", fold.train), ("val", fold.val), ("test", fold.test))},
+        # the measured truncation cost travels with every run: these numbers are
+        # quoted in the paper's limitations section (design 3(c))
+        "truncation": enc.provenance["truncation"],
+        "label_dtype": str(bundle.y.dtype),
+        "manifest": {"path": fold.manifest_path, "sha256": fold.manifest_sha256},
+        "fold_info": fold.info,
+        "metrics": metrics_out,
+    })
+    write_json(run_dir / "ci_validation.json", {
+        "design_ref": "design.md 1.3 -- O(n log n) vs brute-force O(n^2)",
+        "splits": ci_val,
+    })
+    write_json(run_dir / "split_audit.json", split_audit)
+    with open(run_dir / "train_log.csv", "w", newline="", encoding="utf-8") as fh:
+        w = csv.DictWriter(fh, fieldnames=["epoch", "train_mse", "val_mse", "lr", "seconds"])
+        w.writeheader()
+        for r in train_rows:
+            w.writerow(r)
+    # design 9.6: a checkpoint only for the FIRST fold of each cell (folds are
+    # zero-based in the manifests produced by data_splits.py)
+    keep_ckpt = save_checkpoint if save_checkpoint is not None else (fold_id == 0)
+    if keep_ckpt and res.get("model") is not None and not quick:
+        import torch
+
+        torch.save(res["model"].state_dict(), run_dir / "best.pt")
+
+    log.info("run complete -> %s", run_dir)
+    return {"run_id": run_id, "run_dir": str(run_dir), "metrics": metrics_out}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Train one cell (design 5.1/6/9.6).")
+    ap.add_argument("--dataset", required=True, choices=["davis", "kiba"])
+    ap.add_argument("--regime", required=True)
+    ap.add_argument("--fold", type=int, required=True)
+    ap.add_argument("--setting", required=True, choices=list(ALL_SETTINGS))
+    ap.add_argument("--params-json", default=None,
+                    help="resolved hyperparameters; default = published centre")
+    ap.add_argument("--quick", action="store_true", help="smoke test: 1 epoch, subsample")
+    ap.add_argument("--allow-dirty", action="store_true",
+                    help="DEBUG ONLY -- stamps dirty=true into config.json")
+    ap.add_argument("--run-root", type=Path, default=None)
+    ap.add_argument("--splits-dir", type=Path, default=None)
+    ap.add_argument("--processed-dir", type=Path, default=None)
+    ap.add_argument("--tag", default=None)
+    a = ap.parse_args(argv)
+    out = run_one(
+        a.dataset, a.regime, a.fold, a.setting,
+        params=json.loads(a.params_json) if a.params_json else None,
+        quick=a.quick, allow_dirty=a.allow_dirty, run_root=a.run_root,
+        splits_dir=a.splits_dir, processed_dir=a.processed_dir, tag=a.tag,
+    )
+    print(json.dumps({k: v for k, v in out.items() if k != "metrics"}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,305 @@
+{
+  "manifest": "davis_ctrl-C2_k3.json",
+  "dataset": "davis",
+  "regime": "A5-ctrl-C2",
+  "note": "subset-of-dataset control; coverage checks N/A",
+  "folds": [
+    {
+      "fold": 0,
+      "pair_disjoint_train_test": true,
+      "pair_disjoint_train_val": true,
+      "pair_disjoint_val_test": true,
+      "no_duplicate_indices": true,
+      "n_train": 14082,
+      "n_val": 2347,
+      "n_test": 4107,
+      "n_total": 20536,
+      "frac_train": 0.685723,
+      "frac_val": 0.114287,
+      "frac_test": 0.19999,
+      "nominal_pct": {
+        "test": 20.0,
+        "val": 11.4286,
+        "train": 68.5714
+      },
+      "deviation_pp": {
+        "test": -0.001,
+        "val": 0.0001,
+        "train": 0.0009
+      },
+      "within_tolerance_2pp": true,
+      "covers_dataset": null,
+      "union_equals_dataset": null,
+      "entity_counts": {
+        "train_drug_groups": 68,
+        "val_drug_groups": 68,
+        "test_drug_groups": 68,
+        "train_target_groups": 265,
+        "val_target_groups": 265,
+        "test_target_groups": 265,
+        "train_drug_ids": 68,
+        "test_drug_ids": 68,
+        "train_target_ids": 302,
+        "test_target_ids": 302
+      },
+      "drug_group_overlap_test_vs_trainval": {
+        "n_overlap": 68,
+        "clean": false,
+        "examples": [
+          "10074640",
+          "10113978",
+          "10127622",
+          "10138260",
+          "10184653"
+        ]
+      },
+      "drug_id_overlap_test_vs_trainval": {
+        "n_overlap": 68,
+        "clean": false,
+        "examples": [
+          "10074640",
+          "10113978",
+          "10127622",
+          "10138260",
+          "10184653"
+        ]
+      },
+      "target_group_overlap_test_vs_trainval": {
+        "n_overlap": 265,
+        "clean": false,
+        "examples": [
+          "AAK1",
+          "ABL2",
+          "ACVR1",
+          "ACVR1B",
+          "ACVR2B"
+        ]
+      },
+      "target_id_overlap_test_vs_trainval": {
+        "n_overlap": 302,
+        "clean": false,
+        "examples": [
+          "AAK1",
+          "ABL2",
+          "ACVR1",
+          "ACVR1B",
+          "ACVR2B"
+        ]
+      },
+      "COLD_CONDITION_HOLDS": null,
+      "y_train": {
+        "mean": 5.445786,
+        "std": 0.886525,
+        "censored_frac": 0.701037
+      },
+      "y_val": {
+        "mean": 5.444159,
+        "std": 0.879276,
+        "censored_frac": 0.699617
+      },
+      "y_test": {
+        "mean": 5.417374,
+        "std": 0.843358,
+        "censored_frac": 0.710738
+      }
+    },
+    {
+      "fold": 1,
+      "pair_disjoint_train_test": true,
+      "pair_disjoint_train_val": true,
+      "pair_disjoint_val_test": true,
+      "no_duplicate_indices": true,
+      "n_train": 14082,
+      "n_val": 2347,
+      "n_test": 4107,
+      "n_total": 20536,
+      "frac_train": 0.685723,
+      "frac_val": 0.114287,
+      "frac_test": 0.19999,
+      "nominal_pct": {
+        "test": 20.0,
+        "val": 11.4286,
+        "train": 68.5714
+      },
+      "deviation_pp": {
+        "test": -0.001,
+        "val": 0.0001,
+        "train": 0.0009
+      },
+      "within_tolerance_2pp": true,
+      "covers_dataset": null,
+      "union_equals_dataset": null,
+      "entity_counts": {
+        "train_drug_groups": 68,
+        "val_drug_groups": 68,
+        "test_drug_groups": 68,
+        "train_target_groups": 266,
+        "val_target_groups": 266,
+        "test_target_groups": 266,
+        "train_drug_ids": 68,
+        "test_drug_ids": 68,
+        "train_target_ids": 302,
+        "test_target_ids": 302
+      },
+      "drug_group_overlap_test_vs_trainval": {
+        "n_overlap": 68,
+        "clean": false,
+        "examples": [
+          "10074640",
+          "10113978",
+          "10127622",
+          "10138260",
+          "10184653"
+        ]
+      },
+      "drug_id_overlap_test_vs_trainval": {
+        "n_overlap": 68,
+        "clean": false,
+        "examples": [
+          "10074640",
+          "10113978",
+          "10127622",
+          "10138260",
+          "10184653"
+        ]
+      },
+      "target_group_overlap_test_vs_trainval": {
+        "n_overlap": 266,
+        "clean": false,
+        "examples": [
+          "AAK1",
+          "ABL2",
+          "ACVR1",
+          "ACVR1B",
+          "ACVR2A"
+        ]
+      },
+      "target_id_overlap_test_vs_trainval": {
+        "n_overlap": 302,
+        "clean": false,
+        "examples": [
+          "AAK1",
+          "ABL2",
+          "ACVR1",
+          "ACVR1B",
+          "ACVR2A"
+        ]
+      },
+      "COLD_CONDITION_HOLDS": null,
+      "y_train": {
+        "mean": 5.434673,
+        "std": 0.873227,
+        "censored_frac": 0.706079
+      },
+      "y_val": {
+        "mean": 5.447623,
+        "std": 0.910029,
+        "censored_frac": 0.705156
+      },
+      "y_test": {
+        "mean": 5.432681,
+        "std": 0.867137,
+        "censored_frac": 0.709277
+      }
+    },
+    {
+      "fold": 2,
+      "pair_disjoint_train_test": true,
+      "pair_disjoint_train_val": true,
+      "pair_disjoint_val_test": true,
+      "no_duplicate_indices": true,
+      "n_train": 14128,
+      "n_val": 2355,
+      "n_test": 4121,
+      "n_total": 20604,
+      "frac_train": 0.685692,
+      "frac_val": 0.114298,
+      "frac_test": 0.20001,
+      "nominal_pct": {
+        "test": 20.0,
+        "val": 11.4286,
+        "train": 68.5714
+      },
+      "deviation_pp": {
+        "test": 0.001,
+        "val": 0.0012,
+        "train": -0.0022
+      },
+      "within_tolerance_2pp": true,
+      "covers_dataset": null,
+      "union_equals_dataset": null,
+      "entity_counts": {
+        "train_drug_groups": 68,
+        "val_drug_groups": 68,
+        "test_drug_groups": 68,
+        "train_target_groups": 266,
+        "val_target_groups": 266,
+        "test_target_groups": 266,
+        "train_drug_ids": 68,
+        "test_drug_ids": 68,
+        "train_target_ids": 303,
+        "test_target_ids": 303
+      },
+      "drug_group_overlap_test_vs_trainval": {
+        "n_overlap": 68,
+        "clean": false,
+        "examples": [
+          "10074640",
+          "10113978",
+          "10127622",
+          "10138260",
+          "10184653"
+        ]
+      },
+      "drug_id_overlap_test_vs_trainval": {
+        "n_overlap": 68,
+        "clean": false,
+        "examples": [
+          "10074640",
+          "10113978",
+          "10127622",
+          "10138260",
+          "10184653"
+        ]
+      },
+      "target_group_overlap_test_vs_trainval": {
+        "n_overlap": 266,
+        "clean": false,
+        "examples": [
+          "AAK1",
+          "ABL2",
+          "ACVR1B",
+          "ACVR2A",
+          "ADCK3"
+        ]
+      },
+      "target_id_overlap_test_vs_trainval": {
+        "n_overlap": 303,
+        "clean": false,
+        "examples": [
+          "AAK1",
+          "ABL2",
+          "ACVR1B",
+          "ACVR2A",
+          "ADCK3"
+        ]
+      },
+      "COLD_CONDITION_HOLDS": null,
+      "y_train": {
+        "mean": 5.441426,
+        "std": 0.880452,
+        "censored_frac": 0.69932
+      },
+      "y_val": {
+        "mean": 5.476292,
+        "std": 0.91186,
+        "censored_frac": 0.678132
+      },
+      "y_test": {
+        "mean": 5.439055,
+        "std": 0.885138,
+        "censored_frac": 0.699587
+      }
+    }
+  ]
+}

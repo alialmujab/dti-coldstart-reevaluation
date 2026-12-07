@@ -1,0 +1,223 @@
+"""
+run_all.py -- the runner for the whole experiment grid (design.md 9.2 and 12).
+
+Blocks, in the order design 12 prescribes (names are the --blocks arguments):
+
+  preflight  git gate + the metric unit tests + data presence + VERIFICATION of
+             data/splits/MANIFEST.sha256 against the manifests on disk
+  hpo        equal-budget tuning, B = 12 per cell, re-tuned per regime (design 6)
+  cheap      main grid for the cheap settings first -- M3, C1a, C1b, C2, C3, Z1, Z2
+             across every cell, so the pipeline is validated before any expensive run
+             (design 12, hand-off 5)
+  davis_deep main grid, Davis, M1 + M2                        (hand-off 7)
+  kiba_deep  main grid, KIBA,  M1 + M2                        (hand-off 8)
+  a5         the matched-size / matched-diversity control      (hand-off 9)
+  r6         the calibration replication on the published folds (hand-off 10)
+  aggregate  results/all_runs.parquet, per_fold.csv, main_table.csv (design 9.6)
+
+THIS RUNNER NEVER CREATES A SPLIT. The manifests in `data/splits/` are produced once
+by `src/data_splits.py` (dataset-curator) and are read-only here; the preflight block
+verifies every one of them against `data/splits/MANIFEST.sha256` and refuses to start
+on any mismatch. A second split generator would silently break the "folds identical
+across all settings" guarantee on which every paired statistic of design 7 depends,
+which is why there is exactly one.
+
+Properties:
+  * RESUMABLE -- a cell whose metrics.json already exists is skipped, so an
+    interrupted overnight batch can simply be restarted;
+  * one cell failure does not abort the grid; failures are collected in
+    results/run_all_status.json and re-tried on the next invocation;
+  * the git gate runs ONCE at the start: every run in the batch is attributed to the
+    same commit (design 9.6).
+
+Full grid (design 9.2): 180 main-grid runs (150 GPU + 30 CPU) + 504 HPO trials
+(432 on the 6 scoped settings + 72 CPU-only for C1b) + 24 A5 runs + 4 R6 runs,
+about 25 GPU hours with the CPU forests running concurrently.
+
+CLI:
+    python run_all.py --dry-run                   # print the plan, run nothing
+    python run_all.py --blocks preflight cheap    # one block at a time
+    python run_all.py                             # everything, resumable
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+import traceback
+from pathlib import Path
+
+import utils
+from utils import CFG, repo_path, write_json
+
+import aggregate as agg
+import data as datamod
+
+CHEAP = ["M3_mlp", "C1a_rf_ecfp", "C1b_rf_ecfp_aac", "C2_ligand_only",
+         "C3_target_only", "Z1_constant", "Z2_nn_copy"]
+DEEP = ["M1_deepdta", "M2_graphdta"]
+NO_HPO = ["Z1_constant", "Z2_nn_copy"]
+BLOCKS = ["preflight", "hpo", "cheap", "davis_deep", "kiba_deep",
+          "a5", "r6", "aggregate"]
+
+
+def plan_main_grid(datasets, settings, regimes, splits_dir=None) -> list[tuple]:
+    """Enumerate cells from the FOLD IDS PRESENT IN THE MANIFESTS (zero-based)."""
+    cells = []
+    for ds in datasets:
+        for regime in regimes:
+            for fold in datamod.fold_ids(ds, regime, splits_dir):
+                for setting in settings:
+                    cells.append((ds, regime, fold, setting))
+    return cells
+
+
+def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
+              processed_dir=None, run_root=None):
+    import train as trainmod
+
+    done = agg.completed_cells(run_root)
+    for (ds, regime, fold, setting) in cells:
+        key = (ds, regime, fold, setting)
+        if key in done and not quick:
+            log.info("skip (done): %s", key)
+            status["skipped"].append(list(key))
+            continue
+        params = None
+        if setting not in NO_HPO and hpo:
+            cell = f"{ds}_{regime}_{setting}"
+            if cell in hpo:
+                params = hpo[cell]["best_params"]
+            else:
+                log.warning("no HPO entry for %s -- using published defaults "
+                            "(design 6 equal-budget guarantee NOT satisfied)", cell)
+        t0 = time.perf_counter()
+        try:
+            res = trainmod.run_one(ds, regime, fold, setting, params=params,
+                                   quick=quick, allow_dirty=allow_dirty,
+                                   run_root=run_root, splits_dir=splits_dir,
+                                   processed_dir=processed_dir)
+            status["completed"].append({"cell": list(key), "run_id": res["run_id"],
+                                        "seconds": round(time.perf_counter() - t0, 1)})
+        except SystemExit:
+            raise
+        except Exception as exc:
+            log.error("FAILED %s: %r", key, exc)
+            status["failed"].append({"cell": list(key), "error": repr(exc),
+                                     "traceback": traceback.format_exc()[-2000:]})
+        write_json(repo_path("results") / "run_all_status.json", status)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="Run the full grid (design 9.2 / 12).")
+    ap.add_argument("--blocks", nargs="+", default=BLOCKS, choices=BLOCKS)
+    ap.add_argument("--datasets", nargs="+", default=["davis", "kiba"])
+    ap.add_argument("--regimes", nargs="+", default=CFG["runtime"]["regimes"])
+    ap.add_argument("--quick", action="store_true",
+                    help="smoke test: 1 epoch on a subsample, runs tagged _QUICK")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--allow-dirty", action="store_true")
+    ap.add_argument("--splits-dir", type=Path, default=None)
+    ap.add_argument("--processed-dir", type=Path, default=None)
+    ap.add_argument("--run-root", type=Path, default=None)
+    a = ap.parse_args(argv)
+
+    log = utils.get_logger("run_all", repo_path("runs") / "run_all.log")
+    status = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "blocks": a.blocks,
+              "completed": [], "failed": [], "skipped": []}
+
+    if a.dry_run:
+        for name, settings in (("cheap", CHEAP), ("deep", DEEP)):
+            cells = plan_main_grid(a.datasets, settings, a.regimes, a.splits_dir)
+            log.info("%s block: %d runs", name, len(cells))
+        log.info("HPO cells: %d (7 tunable settings x %d datasets x %d regimes), "
+                 "%d trials each", 7 * len(a.datasets) * len(a.regimes),
+                 len(a.datasets), len(a.regimes), CFG["tuning"]["n_trials"])
+        log.info("A5: 4 settings x %d datasets x 2 controls x %d folds = %d runs",
+                 len(a.datasets), CFG["splits"]["a5_folds"],
+                 4 * len(a.datasets) * 2 * int(CFG["splits"]["a5_folds"]))
+        log.info("R6: 2 settings x %d datasets = %d runs", len(a.datasets),
+                 2 * len(a.datasets))
+        return 0
+
+    git = utils.require_clean_repo(a.allow_dirty)      # design 9.6, once per batch
+    log.info("git commit %s (dirty=%s)", git["commit7"], git["dirty"])
+
+    if "preflight" in a.blocks:
+        import subprocess
+
+        # split manifests: read-only, checksum-verified, never regenerated
+        rep = datamod.verify_manifest_checksums(a.splits_dir)
+        log.info("split manifests verified against MANIFEST.sha256: %d files, all_ok=%s",
+                 rep["n_files_checked"], rep["all_ok"])
+        write_json(repo_path("results") / "manifest_verification.json", rep)
+
+        log.info("preflight: unit tests")
+        tests_dir = Path(__file__).resolve().parent.parent / "tests"
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", str(tests_dir)],
+                           capture_output=True, text=True)
+        if r.returncode != 0 and "No module named pytest" in (r.stderr or ""):
+            r = subprocess.run([sys.executable, str(tests_dir / "run_checks.py")],
+                               capture_output=True, text=True)
+        log.info(r.stdout[-4000:] or r.stderr[-4000:])
+        if r.returncode != 0:
+            raise SystemExit("ABORT: unit tests failed -- fix before running the grid")
+        for ds in a.datasets:
+            datamod.load_bundle(ds, a.processed_dir)
+        log.info("preflight OK")
+
+    if "hpo" in a.blocks:
+        import tune
+
+        tune.main(["--datasets", *a.datasets, "--regimes", *a.regimes]
+                  + (["--quick"] if a.quick else [])
+                  + (["--allow-dirty"] if a.allow_dirty else [])
+                  + (["--splits-dir", str(a.splits_dir)] if a.splits_dir else []))
+
+    sel = repo_path("results") / "hpo_selected.json"
+    hpo = utils.read_json(sel) if sel.is_file() else None
+    if hpo is None:
+        log.warning("results/hpo_selected.json missing -- runs will use the published "
+                    "default hyperparameters. Acceptable for a smoke test ONLY.")
+
+    if "cheap" in a.blocks:
+        run_cells(plan_main_grid(a.datasets, CHEAP, a.regimes, a.splits_dir),
+                  hpo, a.quick, a.allow_dirty, status, log, a.splits_dir,
+                  a.processed_dir, a.run_root)
+    if "davis_deep" in a.blocks and "davis" in a.datasets:
+        run_cells(plan_main_grid(["davis"], DEEP, a.regimes, a.splits_dir),
+                  hpo, a.quick, a.allow_dirty, status, log, a.splits_dir,
+                  a.processed_dir, a.run_root)
+    if "kiba_deep" in a.blocks and "kiba" in a.datasets:
+        run_cells(plan_main_grid(["kiba"], DEEP, a.regimes, a.splits_dir),
+                  hpo, a.quick, a.allow_dirty, status, log, a.splits_dir,
+                  a.processed_dir, a.run_root)
+
+    if "a5" in a.blocks:
+        import a5_control
+
+        a5_control.run_block(a.datasets, a5_control.A5_SETTINGS, a5_control.A5_REGIMES,
+                             a.quick, a.allow_dirty, hpo, a.splits_dir,
+                             a.processed_dir, a.run_root)
+        a5_control.decompose(a.run_root, splits_dir=a.splits_dir)
+
+    if "r6" in a.blocks:
+        import calibrate_r6
+
+        calibrate_r6.main(["--datasets", *a.datasets]
+                          + (["--quick"] if a.quick else [])
+                          + (["--allow-dirty"] if a.allow_dirty else []))
+
+    if "aggregate" in a.blocks:
+        agg.main(["--run-root", str(a.run_root)] if a.run_root else [])
+
+    status["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    write_json(repo_path("results") / "run_all_status.json", status)
+    log.info("done: %d completed, %d skipped, %d failed",
+             len(status["completed"]), len(status["skipped"]), len(status["failed"]))
+    return 1 if status["failed"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

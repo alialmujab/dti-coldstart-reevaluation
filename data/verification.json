@@ -1,0 +1,700 @@
+{
+  "tool": "data_prep.py",
+  "verification": {
+    "davis": {
+      "raw_files": {
+        "DeepDTA-data-README.md": {
+          "bytes": 3454,
+          "sha256": "d9e9dc9091e5915e520b394eb1950726c8073421ac8d443b6382fcc4534283a3"
+        },
+        "drug-drug_similarities_2D.txt": {
+          "bytes": 26892,
+          "sha256": "c2045f98063a2974d51b875ccc4563f2e7b9c938d161ba2a72692c7e923fdcc1"
+        },
+        "drug-target_interaction_affinities_Kd__Davis_et_al.2011v1.txt": {
+          "bytes": 164306,
+          "sha256": "e2c3d003d49aff61f70be24feafd8d084b0df9404d919338088855828e252d88"
+        },
+        "folds/test_fold_setting1.txt": {
+          "bytes": 33252,
+          "sha256": "c97589fa2fae318b01870854af0ab6fdd155dd38524cc6ac1d0319418ac6d568"
+        },
+        "folds/train_fold_setting1.txt": {
+          "bytes": 166040,
+          "sha256": "bb7a63b2178c40a4e2417bc701b95511407787fa5eabb6a43a695fe6bd722f56"
+        },
+        "ligands_can.txt": {
+          "bytes": 5306,
+          "sha256": "141094d99510a52091d2ea1b05be7c1f66b2c5fcaeeeb261eaf4cbf2128bde6d"
+        },
+        "ligands_iso.txt": {
+          "bytes": 5452,
+          "sha256": "58b3cd168ed12962eb856e4e4e5dab1abbd42d6c0912eed2b9987bf578c7fafd"
+        },
+        "proteins.txt": {
+          "bytes": 355211,
+          "sha256": "187cedeee10cd3b58af915a2861a5ed0c4ff42a2d728f4dea5e0b47e3d75b291"
+        },
+        "Y": {
+          "bytes": 240605,
+          "sha256": "9855c4f234ec6dd18295b0e0cd6ee54214cafa908c6eb1d447b47d454fc0294a"
+        }
+      },
+      "matrix_shape": [
+        68,
+        442
+      ],
+      "n_drugs_in_ligand_file": 68,
+      "n_targets_in_protein_file": 442,
+      "matrix_file": "drug-target_interaction_affinities_Kd__Davis_et_al.2011v1.txt",
+      "observed_pairs": 30056,
+      "possible_pairs": 30056,
+      "density_pct": 100.0,
+      "matrix_complete": true,
+      "n_nan_cells": 0,
+      "label": "pKd = -log10(Kd/1e9)",
+      "raw_label": "Kd (nM)",
+      "raw_min": 0.016,
+      "raw_max": 10000.0,
+      "n_raw_at_10000nM": 20931,
+      "n_censored": 20931,
+      "y_min": 5.0,
+      "y_max": 10.795880017344075,
+      "y_mean": 5.451534684025271,
+      "y_std": 0.8947020281290498,
+      "n_distinct_y": 456,
+      "n_smiles_parse_failures": 0,
+      "duplicate_drug_groups": {
+        "n_unique_inchikeys": 68,
+        "n_drug_ids": 68,
+        "n_groups_with_gt1": 0,
+        "n_drug_ids_in_dup_groups": 0,
+        "groups": {}
+      },
+      "duplicate_target_groups": {
+        "n_unique_sequences": 379,
+        "n_target_ids": 442,
+        "n_groups_with_gt1": 18,
+        "n_target_ids_in_dup_groups": 81,
+        "groups": {
+          "ABL1(E255K)": [
+            "ABL1(E255K)",
+            "ABL1(F317I)",
+            "ABL1(F317I)p",
+            "ABL1(F317L)",
+            "ABL1(F317L)p",
+            "ABL1(H396P)",
+            "ABL1(H396P)p",
+            "ABL1(M351T)",
+            "ABL1(Q252H)",
+            "ABL1(Q252H)p",
+            "ABL1(T315I)",
+            "ABL1(T315I)p",
+            "ABL1(Y253F)",
+            "ABL1",
+            "ABL1p"
+          ],
+          "BRAF": [
+            "BRAF",
+            "BRAF(V600E)"
+          ],
+          "CDK4-cyclinD1": [
+            "CDK4-cyclinD1",
+            "CDK4-cyclinD3"
+          ],
+          "EGFR": [
+            "EGFR",
+            "EGFR(E746A750del)",
+            "EGFR(G719C)",
+            "EGFR(G719S)",
+            "EGFR(L747E749del)",
+            "EGFR(L747S752del)",
+            "EGFR(L747T751del)",
+            "EGFR(L858R)",
+            "EGFR(L858RT790M)",
+            "EGFR(L861Q)",
+            "EGFR(S752I759del)",
+            "EGFR(T790M)"
+          ],
+          "FGFR3": [
+            "FGFR3",
+            "FGFR3(G697C)"
+          ],
+          "FLT3": [
+            "FLT3",
+            "FLT3(D835H)",
+            "FLT3(D835Y)",
+            "FLT3(ITD)",
+            "FLT3(K663Q)",
+            "FLT3(N841I)",
+            "FLT3(R834Q)"
+          ],
+          "JAK1(JH1domain-catalytic)": [
+            "JAK1(JH1domain-catalytic)",
+            "JAK1(JH2domain-pseudokinase)"
+          ],
+          "KIT": [
+            "KIT",
+            "KIT(A829P)",
+            "KIT(D816H)",
+            "KIT(D816V)",
+            "KIT(L576P)",
+            "KIT(V559D)",
+            "KIT(V559D-T670I)",
+            "KIT(V559D-V654A)"
+          ],
+          "LRRK2": [
+            "LRRK2",
+            "LRRK2(G2019S)"
+          ],
+          "MET": [
+            "MET",
+            "MET(M1250T)",
+            "MET(Y1235D)"
+          ],
+          "PIK3CA": [
+            "PIK3CA",
+            "PIK3CA(C420R)",
+            "PIK3CA(E542K)",
+            "PIK3CA(E545A)",
+            "PIK3CA(E545K)",
+            "PIK3CA(H1047L)",
+            "PIK3CA(H1047Y)",
+            "PIK3CA(I800L)",
+            "PIK3CA(M1043I)",
+            "PIK3CA(Q546K)"
+          ],
+          "RET": [
+            "RET",
+            "RET(M918T)",
+            "RET(V804L)",
+            "RET(V804M)"
+          ],
+          "RPS6KA4(KinDom.1-N-terminal)": [
+            "RPS6KA4(KinDom.1-N-terminal)",
+            "RPS6KA4(KinDom.2-C-terminal)"
+          ],
+          "RPS6KA5(KinDom.1-N-terminal)": [
+            "RPS6KA5(KinDom.1-N-terminal)",
+            "RPS6KA5(KinDom.2-C-terminal)"
+          ],
+          "RSK1(KinDom.1-N-terminal)": [
+            "RSK1(KinDom.1-N-terminal)",
+            "RSK1(KinDom.2-C-terminal)"
+          ],
+          "RSK3(KinDom.1-N-terminal)": [
+            "RSK3(KinDom.1-N-terminal)",
+            "RSK3(KinDom.2-C-terminal)"
+          ],
+          "RSK4(KinDom.1-N-terminal)": [
+            "RSK4(KinDom.1-N-terminal)",
+            "RSK4(KinDom.2-C-terminal)"
+          ],
+          "TYK2(JH1domain-catalytic)": [
+            "TYK2(JH1domain-catalytic)",
+            "TYK2(JH2domain-pseudokinase)"
+          ]
+        }
+      },
+      "duplicate_pair_rows": 0,
+      "protein_length": {
+        "n": 442,
+        "min": 244.0,
+        "p25": 488.75,
+        "median": 707.0,
+        "mean": 788.947963800905,
+        "p75": 1015.0,
+        "p90": 1253.0000000000007,
+        "p95": 1389.6,
+        "p99": 2024.9499999999998,
+        "max": 2549.0
+      },
+      "smiles_length_canonical": {
+        "n": 68,
+        "min": 32.0,
+        "p25": 45.0,
+        "median": 53.0,
+        "mean": 54.1764705882353,
+        "p75": 61.25,
+        "p90": 69.30000000000001,
+        "p95": 71.65,
+        "p99": 78.99,
+        "max": 81.0
+      },
+      "smiles_length_as_distributed": {
+        "n": 68,
+        "min": 39.0,
+        "p25": 53.75,
+        "median": 60.5,
+        "mean": 62.779411764705884,
+        "p75": 72.0,
+        "p90": 79.30000000000001,
+        "p95": 83.94999999999999,
+        "p99": 88.64999999999999,
+        "max": 92.0
+      },
+      "truncation_check": {
+        "protein_trunc_len_design": 1200,
+        "pct_targets_longer_than_trunc": 13.801,
+        "n_targets_longer_than_trunc": 61,
+        "mean_residues_lost_per_truncated_target": 260.56,
+        "smiles_trunc_len_design": 85,
+        "pct_drugs_canonical_smiles_longer_than_trunc": 0.0,
+        "pct_drugs_distributed_smiles_longer_than_trunc": 4.412
+      },
+      "protein_alphabet": {
+        "A": 22244,
+        "C": 7533,
+        "D": 17489,
+        "E": 25389,
+        "F": 12543,
+        "G": 22297,
+        "H": 9714,
+        "I": 16653,
+        "K": 21302,
+        "L": 34482,
+        "M": 8199,
+        "N": 13545,
+        "P": 21345,
+        "Q": 15187,
+        "R": 20049,
+        "S": 27494,
+        "T": 17395,
+        "V": 20989,
+        "W": 4251,
+        "X": 2,
+        "Y": 10613
+      },
+      "non_standard_residues": [
+        "X"
+      ],
+      "pairs_per_drug": {
+        "n": 68,
+        "min": 442.0,
+        "p25": 442.0,
+        "median": 442.0,
+        "mean": 442.0,
+        "p75": 442.0,
+        "p90": 442.0,
+        "p95": 442.0,
+        "p99": 442.0,
+        "max": 442.0
+      },
+      "pairs_per_target": {
+        "n": 442,
+        "min": 68.0,
+        "p25": 68.0,
+        "median": 68.0,
+        "mean": 68.0,
+        "p75": 68.0,
+        "p90": 68.0,
+        "p95": 68.0,
+        "p99": 68.0,
+        "max": 68.0
+      },
+      "n_drugs_with_zero_pairs": 0,
+      "n_targets_with_zero_pairs": 0,
+      "published_folds": {
+        "present": true,
+        "n_test": 5010,
+        "n_train_folds": 5,
+        "train_fold_sizes": [
+          5010,
+          5009,
+          5009,
+          5009,
+          5009
+        ],
+        "total_indices": 30056,
+        "indices_unique": true,
+        "covers_all_observed_pairs": true,
+        "max_index": 30055
+      },
+      "pickle_agreement": {
+        "loaded": true,
+        "shape": [
+          68,
+          442
+        ],
+        "same_shape": true,
+        "same_nan_mask": true,
+        "same_values": true
+      },
+      "V1": {
+        "expected_pairs": 30056,
+        "actual_pairs": 30056,
+        "pairs_match": true,
+        "expected_drugs": 68,
+        "actual_drugs": 68,
+        "drugs_match": true,
+        "expected_targets": 442,
+        "actual_targets": 442,
+        "targets_match": true,
+        "density_pct": 100.0,
+        "matrix_complete": true
+      },
+      "V2": {
+        "expected_pairs_at_pKd5": 20931,
+        "actual_pairs_at_pKd5": 20931,
+        "match": true
+      },
+      "parquet": {
+        "davis_pairs.parquet": 114521,
+        "davis_drugs.parquet": 8474,
+        "davis_targets.parquet": 146691
+      }
+    },
+    "kiba": {
+      "raw_files": {
+        "DeepDTA-data-README.md": {
+          "bytes": 3454,
+          "sha256": "d9e9dc9091e5915e520b394eb1950726c8073421ac8d443b6382fcc4534283a3"
+        },
+        "folds/test_fold_setting1.txt": {
+          "bytes": 139047,
+          "sha256": "92801eec2caddf950235c6c6a46d999d2eeeaa6d35cbeffd68c72a5cf54b208d"
+        },
+        "folds/train_fold_setting1.txt": {
+          "bytes": 695885,
+          "sha256": "da74eeeb2c3e7d52a2fd6daac0dc105bba097c222337230eec69d9fd7e1c301e"
+        },
+        "kiba_binding_affinity_v2.txt": {
+          "bytes": 2864308,
+          "sha256": "0b062d3f51e80b63acda95bcc6364cacafa744d1dcd2d97293ccc878540b5732"
+        },
+        "ligands_can.txt": {
+          "bytes": 165908,
+          "sha256": "a95797abaf31b17bd2471dbf3e3476f588d5a79797903cc156528f66e55c963b"
+        },
+        "ligands_iso.txt": {
+          "bytes": 169771,
+          "sha256": "b141f83ca38af4bf53c6bb70cd466e8bdf4fd175d52102ebc41f15a986df9012"
+        },
+        "proteins.txt": {
+          "bytes": 170137,
+          "sha256": "2ba9dbc2959d88b0740aaf28828c4c611c2dbd1c2019547eb2ec1c3daa192604"
+        },
+        "Y": {
+          "bytes": 3867510,
+          "sha256": "53857b84218ba3d60293c70ab79e2abd83d615d06218c73c150f6dfb4c7134a6"
+        }
+      },
+      "matrix_shape": [
+        2111,
+        229
+      ],
+      "n_drugs_in_ligand_file": 2111,
+      "n_targets_in_protein_file": 229,
+      "matrix_file": "kiba_binding_affinity_v2.txt",
+      "observed_pairs": 118254,
+      "possible_pairs": 483419,
+      "density_pct": 24.462,
+      "matrix_complete": false,
+      "n_nan_cells": 365165,
+      "label": "KIBA score as distributed (kiba_binding_affinity_v2.txt)",
+      "raw_label": "KIBA score (transformed, v2)",
+      "raw_min": 0.0,
+      "raw_max": 17.200179498,
+      "n_censored": 0,
+      "y_min": 0.0,
+      "y_max": 17.200179498,
+      "y_mean": 11.719934769945,
+      "y_std": 0.8369430910528587,
+      "n_distinct_y": 2884,
+      "n_smiles_parse_failures": 0,
+      "duplicate_drug_groups": {
+        "n_unique_inchikeys": 2068,
+        "n_drug_ids": 2111,
+        "n_groups_with_gt1": 32,
+        "n_drug_ids_in_dup_groups": 75,
+        "groups": {
+          "CHEMBL206955": [
+            "CHEMBL206955",
+            "CHEMBL382638"
+          ],
+          "CHEMBL207584": [
+            "CHEMBL207584",
+            "CHEMBL208292"
+          ],
+          "CHEMBL207687": [
+            "CHEMBL207687",
+            "CHEMBL208118"
+          ],
+          "CHEMBL1974935": [
+            "CHEMBL1974935",
+            "CHEMBL383541"
+          ],
+          "CHEMBL1981047": [
+            "CHEMBL1981047",
+            "CHEMBL402548"
+          ],
+          "CHEMBL1994526": [
+            "CHEMBL1994526",
+            "CHEMBL559147"
+          ],
+          "CHEMBL2002649": [
+            "CHEMBL2002649",
+            "CHEMBL258805"
+          ],
+          "CHEMBL2002702": [
+            "CHEMBL2002702",
+            "CHEMBL276711"
+          ],
+          "CHEMBL1240544": [
+            "CHEMBL1240544",
+            "CHEMBL1241579"
+          ],
+          "CHEMBL1241678": [
+            "CHEMBL1241678",
+            "CHEMBL1241768"
+          ],
+          "CHEMBL1242378": [
+            "CHEMBL1242378",
+            "CHEMBL1242468"
+          ],
+          "CHEMBL1242380": [
+            "CHEMBL1242380",
+            "CHEMBL1242381"
+          ],
+          "CHEMBL1242657": [
+            "CHEMBL1242657",
+            "CHEMBL1242658"
+          ],
+          "CHEMBL1242748": [
+            "CHEMBL1242748",
+            "CHEMBL1242749"
+          ],
+          "CHEMBL1966035": [
+            "CHEMBL1966035",
+            "CHEMBL466496"
+          ],
+          "CHEMBL1987756": [
+            "CHEMBL1987756",
+            "CHEMBL104264"
+          ],
+          "CHEMBL1978567": [
+            "CHEMBL1978567",
+            "CHEMBL1998110"
+          ],
+          "CHEMBL1996176": [
+            "CHEMBL1996176",
+            "CHEMBL86755"
+          ],
+          "CHEMBL360847": [
+            "CHEMBL360847",
+            "CHEMBL432130"
+          ],
+          "CHEMBL383264": [
+            "CHEMBL383264",
+            "CHEMBL1981133"
+          ],
+          "CHEMBL574737": [
+            "CHEMBL574737",
+            "CHEMBL338049",
+            "CHEMBL339799"
+          ],
+          "CHEMBL1956071": [
+            "CHEMBL1956071",
+            "CHEMBL1870106"
+          ],
+          "CHEMBL2338334": [
+            "CHEMBL2338334",
+            "CHEMBL2338335"
+          ],
+          "CHEMBL416056": [
+            "CHEMBL416056",
+            "CHEMBL94678"
+          ],
+          "CHEMBL112235": [
+            "CHEMBL112235",
+            "CHEMBL334869",
+            "CHEMBL335940",
+            "CHEMBL336603",
+            "CHEMBL338966",
+            "CHEMBL406901",
+            "CHEMBL434237",
+            "CHEMBL435191"
+          ],
+          "CHEMBL130181": [
+            "CHEMBL130181",
+            "CHEMBL338155"
+          ],
+          "CHEMBL132533": [
+            "CHEMBL132533",
+            "CHEMBL133209",
+            "CHEMBL135491",
+            "CHEMBL135492",
+            "CHEMBL135970",
+            "CHEMBL433855"
+          ],
+          "CHEMBL135881": [
+            "CHEMBL135881",
+            "CHEMBL336626"
+          ],
+          "CHEMBL288273": [
+            "CHEMBL288273",
+            "CHEMBL288949"
+          ],
+          "CHEMBL334461": [
+            "CHEMBL334461",
+            "CHEMBL405405"
+          ],
+          "CHEMBL1949788": [
+            "CHEMBL1949788",
+            "CHEMBL1949789"
+          ],
+          "CHEMBL1651523": [
+            "CHEMBL1651523",
+            "CHEMBL1668419"
+          ]
+        }
+      },
+      "duplicate_target_groups": {
+        "n_unique_sequences": 229,
+        "n_target_ids": 229,
+        "n_groups_with_gt1": 0,
+        "n_target_ids_in_dup_groups": 0,
+        "groups": {}
+      },
+      "duplicate_pair_rows": 0,
+      "protein_length": {
+        "n": 229,
+        "min": 215.0,
+        "p25": 451.0,
+        "median": 620.0,
+        "mean": 728.9563318777292,
+        "p75": 890.0,
+        "p90": 1200.4,
+        "p95": 1365.4,
+        "p99": 2476.6,
+        "max": 4128.0
+      },
+      "smiles_length_canonical": {
+        "n": 2111,
+        "min": 14.0,
+        "p25": 39.0,
+        "median": 46.0,
+        "mean": 49.80246328754145,
+        "p75": 56.0,
+        "p90": 67.0,
+        "p95": 78.0,
+        "p99": 133.9000000000001,
+        "max": 532.0
+      },
+      "smiles_length_as_distributed": {
+        "n": 2111,
+        "min": 20.0,
+        "p25": 46.0,
+        "median": 54.0,
+        "mean": 58.06158218853624,
+        "p75": 65.0,
+        "p90": 77.0,
+        "p95": 90.0,
+        "p99": 150.80000000000018,
+        "max": 590.0
+      },
+      "truncation_check": {
+        "protein_trunc_len_design": 1000,
+        "pct_targets_longer_than_trunc": 19.214,
+        "n_targets_longer_than_trunc": 44,
+        "mean_residues_lost_per_truncated_target": 377.27,
+        "smiles_trunc_len_design": 100,
+        "pct_drugs_canonical_smiles_longer_than_trunc": 2.084,
+        "pct_drugs_distributed_smiles_longer_than_trunc": 2.7
+      },
+      "protein_alphabet": {
+        "A": 10429,
+        "C": 3479,
+        "D": 8648,
+        "E": 12143,
+        "F": 6267,
+        "G": 10584,
+        "H": 4658,
+        "I": 8110,
+        "K": 10226,
+        "L": 16750,
+        "M": 4032,
+        "N": 6245,
+        "P": 10005,
+        "Q": 7224,
+        "R": 9597,
+        "S": 12644,
+        "T": 8270,
+        "V": 10258,
+        "W": 2130,
+        "Y": 5232
+      },
+      "non_standard_residues": [],
+      "pairs_per_drug": {
+        "n": 2111,
+        "min": 11.0,
+        "p25": 14.0,
+        "median": 30.0,
+        "mean": 56.01800094741829,
+        "p75": 96.0,
+        "p90": 134.0,
+        "p95": 138.0,
+        "p99": 152.9000000000001,
+        "max": 166.0
+      },
+      "pairs_per_target": {
+        "n": 229,
+        "min": 11.0,
+        "p25": 173.0,
+        "median": 567.0,
+        "mean": 516.3930131004366,
+        "p75": 774.0,
+        "p90": 981.6000000000001,
+        "p95": 1068.1999999999998,
+        "p99": 1209.84,
+        "max": 1452.0
+      },
+      "n_drugs_with_zero_pairs": 0,
+      "n_targets_with_zero_pairs": 0,
+      "published_folds": {
+        "present": true,
+        "n_test": 19709,
+        "n_train_folds": 5,
+        "train_fold_sizes": [
+          19709,
+          19709,
+          19709,
+          19709,
+          19709
+        ],
+        "total_indices": 118254,
+        "indices_unique": true,
+        "covers_all_observed_pairs": true,
+        "max_index": 118253
+      },
+      "pickle_agreement": {
+        "loaded": true,
+        "shape": [
+          2111,
+          229
+        ],
+        "same_shape": true,
+        "same_nan_mask": true,
+        "same_values": true
+      },
+      "V1": {
+        "expected_pairs": 118254,
+        "actual_pairs": 118254,
+        "pairs_match": true,
+        "expected_drugs": 2111,
+        "actual_drugs": 2111,
+        "drugs_match": true,
+        "expected_targets": 229,
+        "actual_targets": 229,
+        "targets_match": true,
+        "density_pct": 24.462,
+        "matrix_complete": false
+      },
+      "parquet": {
+        "kiba_pairs.parquet": 557547,
+        "kiba_drugs.parquet": 101627,
+        "kiba_targets.parquet": 95362
+      }
+    }
+  }
+}

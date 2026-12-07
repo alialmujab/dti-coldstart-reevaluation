@@ -1,0 +1,36 @@
+{
+  "davis_y": {
+    "min": 5.0,
+    "max": 10.795880017344075,
+    "mean": 5.451534684025271,
+    "std": 0.8947020281290498,
+    "n_censored": 20931
+  },
+  "kiba_y": {
+    "min": 0.0,
+    "max": 17.200179498,
+    "mean": 11.719934769945,
+    "std": 0.8369430910528587,
+    "n_censored": 0
+  },
+  "davis_protlen": {
+    "median": 707.0,
+    "max": 2549,
+    "pct_truncated": 13.8
+  },
+  "kiba_protlen": {
+    "median": 620.0,
+    "max": 4128,
+    "pct_truncated": 19.21
+  },
+  "davis_smileslen": {
+    "median": 53.0,
+    "max": 81,
+    "pct_truncated": 0.0
+  },
+  "kiba_smileslen": {
+    "median": 46.0,
+    "max": 532,
+    "pct_truncated": 2.084
+  }
+}

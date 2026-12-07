@@ -1,0 +1,156 @@
+{
+  "env": {
+    "python": "3.12.10",
+    "numpy": "2.5.5",
+    "polars": "2.2.0",
+    "scikit_learn": "1.9.1",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "master_seed": 20261205,
+    "generator": "src/data_splits.py"
+  },
+  "manifests": {
+    "davis_random_k5.json": {
+      "regime": "random",
+      "folds": 5,
+      "test_fold_sizes": [
+        6012,
+        6011,
+        6011,
+        6011,
+        6011
+      ],
+      "sum_test_sizes": 30056,
+      "partition_ok": true,
+      "ALL_CHECKS_PASS": true
+    },
+    "davis_colddrug_k5.json": {
+      "regime": "cold-drug",
+      "folds": 5,
+      "test_fold_sizes": [
+        6188,
+        6188,
+        6188,
+        5746,
+        5746
+      ],
+      "sum_test_sizes": 30056,
+      "partition_ok": true,
+      "ALL_CHECKS_PASS": true
+    },
+    "davis_coldtarget_k5.json": {
+      "regime": "cold-target",
+      "folds": 5,
+      "test_fold_sizes": [
+        6052,
+        6052,
+        5984,
+        5984,
+        5984
+      ],
+      "sum_test_sizes": 30056,
+      "partition_ok": true,
+      "ALL_CHECKS_PASS": true
+    },
+    "davis_ctrl-C1_k3.json": {
+      "regime": "A5-ctrl-C1",
+      "folds": 3,
+      "train_pair_counts": [
+        13942,
+        13942,
+        13942
+      ],
+      "parent_train_pair_counts": [
+        20332,
+        20332,
+        20332
+      ]
+    },
+    "davis_ctrl-C2_k3.json": {
+      "regime": "A5-ctrl-C2",
+      "folds": 3,
+      "train_pair_counts": [
+        14082,
+        14082,
+        14128
+      ],
+      "parent_train_pair_counts": [
+        20536,
+        20536,
+        20604
+      ]
+    },
+    "kiba_random_k5.json": {
+      "regime": "random",
+      "folds": 5,
+      "test_fold_sizes": [
+        23651,
+        23651,
+        23651,
+        23651,
+        23650
+      ],
+      "sum_test_sizes": 118254,
+      "partition_ok": true,
+      "ALL_CHECKS_PASS": true
+    },
+    "kiba_colddrug_k5.json": {
+      "regime": "cold-drug",
+      "folds": 5,
+      "test_fold_sizes": [
+        23645,
+        23655,
+        23655,
+        23655,
+        23644
+      ],
+      "sum_test_sizes": 118254,
+      "partition_ok": true,
+      "ALL_CHECKS_PASS": true
+    },
+    "kiba_coldtarget_k5.json": {
+      "regime": "cold-target",
+      "folds": 5,
+      "test_fold_sizes": [
+        23653,
+        23642,
+        23653,
+        23653,
+        23653
+      ],
+      "sum_test_sizes": 118254,
+      "partition_ok": true,
+      "ALL_CHECKS_PASS": true
+    },
+    "kiba_ctrl-C1_k3.json": {
+      "regime": "A5-ctrl-C1",
+      "folds": 3,
+      "train_pair_counts": [
+        55603,
+        55596,
+        55596
+      ],
+      "parent_train_pair_counts": [
+        81087,
+        81077,
+        81077
+      ]
+    },
+    "kiba_ctrl-C2_k3.json": {
+      "regime": "A5-ctrl-C2",
+      "folds": 3,
+      "train_pair_counts": [
+        55604,
+        55610,
+        55603
+      ],
+      "parent_train_pair_counts": [
+        81089,
+        81097,
+        81088
+      ]
+    }
+  },
+  "summary": {
+    "ALL_MAIN_MANIFESTS_PASS": true
+  }
+}
