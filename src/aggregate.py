@@ -107,6 +107,11 @@ def _row_from(run_dir: Path, meta: dict, split: str, block: dict) -> dict:
     row["val_noise_floor_mse"] = (vref.get("noise_floor") or {}).get("mse_floor")
     row["beats_constant_on_val"] = cost.get("beats_constant_on_val")
     row["best_epoch_is_first"] = cost.get("best_epoch_is_first")
+    row["train_mse_still_falling"] = cost.get("train_mse_still_falling")
+    # design 8.4.1: the quarantine flag decided at run time
+    row["training_failure"] = bool(cost.get("training_failure"))
+    row["training_failure_reasons"] = ";".join(
+        cost.get("training_failure_reasons") or [])
     # re-audit RM-9: the magnitude of the checkpoint-selection mismatch
     sel = cost.get("selection_sensitivity") or {}
     row["mse_last_epoch"] = sel.get("test_mse_last_epoch")
@@ -240,8 +245,27 @@ def cell_is_done(done: dict, key: tuple, git_commit: str | None = None,
     return True
 
 
+def quarantine(df: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """design 8.4.1 (revision 4): split off the training failures.
+
+    A cell that does not beat `mean(y_train)` on its own validation set -- or whose
+    best epoch is the first while its training loss was still falling -- is reported
+    as a TRAINING FAILURE, not as a model. It leaves the main table and every A5
+    decomposition, and is re-run under the design 6.5 epoch floor.
+    """
+    if df.is_empty() or "training_failure" not in df.columns:
+        return df, df.head(0)
+    ok = df.filter(~pl.col("training_failure").fill_null(False))
+    bad = df.filter(pl.col("training_failure").fill_null(False))
+    return ok, bad
+
+
 def main_table(df: pl.DataFrame) -> pl.DataFrame:
-    """mean +- SD over folds (design 1/7: the paper's main table skeleton)."""
+    """mean +- SD over folds (design 1/7: the paper's main table skeleton).
+
+    Training failures (design 8.4.1) are excluded here, not averaged in.
+    """
+    df, _ = quarantine(df)
     if df.is_empty():
         return df
     keys = ["dataset", "regime", "arm", "setting", "split", "quick", "params_source"]
@@ -367,8 +391,15 @@ def check_table_integrity(df: pl.DataFrame, splits_dir: Path | None = None,
                                  "beats_constant_on_val", "best_epoch_is_first"]
                                 ).to_dicts()
 
+    ok, failed = quarantine(df)
     rep = {"n_rows": df.height, "commits": commits, "n_commits": len(commits),
            "incomplete_cells": incomplete,
+           # design 8.4.1: quarantined rows, named, with their reasons
+           "n_training_failures": int(failed.height),
+           "training_failures": (failed.select(
+               ["run_id", "dataset", "regime", "setting", "arm", "fold", "val_mse",
+                "val_const_floor_mse", "training_failure_reasons"]).to_dicts()
+               if failed.height else []),
            "params_source_per_setting": per_setting,
            "n_dirty_rows": int(dirty_rows.height),
            "dirty_run_ids": dirty_rows["run_id"].to_list(),
@@ -406,6 +437,12 @@ def main(argv=None) -> int:
     integrity = check_table_integrity(df, a.splits_dir, a.allow_dirty_rows)
     integrity["duplicates"] = duplicate_report(a.run_root, a.include_quick)
     integrity["provenance"] = run_provenance(a.run_root)
+    if integrity["n_training_failures"]:
+        _, failed = quarantine(df)
+        failed.write_csv(res / "training_failures.csv")
+        print(f"design 8.4.1: {integrity['n_training_failures']} run(s) are TRAINING "
+              f"FAILURES and are excluded from main_table.csv -- see "
+              f"{res / 'training_failures.csv'}")
     (res / "aggregate_integrity.json").write_text(
         json.dumps(integrity, indent=2, default=str), encoding="utf-8")
     if integrity["incomplete_cells"]:

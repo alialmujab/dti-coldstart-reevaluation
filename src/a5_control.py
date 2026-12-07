@@ -233,19 +233,20 @@ def build_fold(bundle, control: str, k: int, a5cfg: dict, splits_dir: Path | Non
             f"val_set={a5cfg['val_set']!r}: revision 2/3 support only "
             "'inherit_parent_cold_val', which is what keeps the COLD and WARM "
             "validation sets identical (design 8.5.2).")
-    if a5cfg["match_distinct_entities"] != "exact":
-        # re-audit RM-4: `"allow_extra"` and `"off"` were ACCEPTED and changed nothing
-        # (validation theatre). Whether `allow_extra` should be implemented (it is the
-        # mechanism behind the § 8.2.4 item 4 / R9(b) fallback) or deleted from
-        # § 8.5.2 is an open ruling for `experiment-designer`; until that ruling, a
-        # non-default value must not be silently ignored.
-        raise NotImplementedError(
-            f"match_distinct_entities={a5cfg['match_distinct_entities']!r} is not "
-            "implemented. Only 'exact' is. Whether 'allow_extra' gets implemented or "
-            "removed from design 8.5.2 is pending experiment-designer's ruling "
-            "(re-audit RM-4); until then this raises instead of being ignored. The "
-            "zero-cost pair-count fallback is reachable today via "
-            "match_train_pairs='exact_by_extra_entities'.")
+    if "tolerance_pp" in a5cfg:
+        raise KeyError(
+            "tolerance_pp was removed by design.md revision 4 (E8): it is section "
+            "4.2's pair-fraction tolerance and A5 performs no pair-fraction "
+            "balancing. Delete it from configs/a5.json.")
+    if "match_distinct_entities" in a5cfg:
+        # design revision 4, E8: the key is DELETED from the design and from
+        # configs/a5.json -- it was an unimplemented duplicate of
+        # match_train_pairs="exact_by_extra_entities", which is implemented. Refusing
+        # it loudly stops a stale config from promising a knob that does not exist.
+        raise KeyError(
+            "match_distinct_entities was removed by design.md revision 4 (E8); use "
+            "match_train_pairs='exact_by_extra_entities' instead and delete the key "
+            "from configs/a5.json")
     if a5cfg["match_other_side_coverage"] not in ("exact", "off"):
         raise KeyError(a5cfg["match_other_side_coverage"])
     if a5cfg["filler_selection"] != "coverage_then_lpt_degree":
@@ -869,11 +870,58 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     resid = abs(nu + delta - T_E)
                     ref = M.reference_levels(b.y[E], cells[E], b.y[
                         np.asarray(fentry["arms"]["warm"]["train_pairs"], dtype=np.int64)])
+                    # design 8.4.2 (revision 4, E7): nu_share is SUPPRESSED unless
+                    # every arm beats the constant predictor on E(k). In the
+                    # verification runs the COLD arm scored 1.1684 against a floor of
+                    # 1.1032, so the published nu_share = 0.8696 was the difference
+                    # between a model that fails to beat the mean and one that does --
+                    # a training-failure artefact, not a novelty effect.
+                    # ---- design 8.4.2 (revision 4): nu_share is published ONLY if all
+                    # four conditions hold. Condition 3 needs src/stats.py, which does
+                    # not exist, so nu_share is null in every table, figure and draft
+                    # until it does.
+                    floor_E = ref["const_predictor_mse"]
+                    beats = {"cold": m_cold < floor_E, "warm": m_warm < floor_E,
+                             "full": m_full < floor_E}
+                    all_beat = all(beats.values())
+                    quarantined = [a for a, r in (("cold", cold), ("warm", warm),
+                                                  ("full", full))
+                                   if bool(r.get("training_failure"))]
+                    stats_available = (repo_path("") / "src" / "stats.py").is_file()
+                    unmet = []
+                    if not all_beat:
+                        unmet.append(
+                            "(1) arm(s) " + ",".join(a for a, v in beats.items() if not v)
+                            + f" do not strictly beat the constant predictor on E(k) "
+                              f"(floor {floor_E:.6f})")
+                    if quarantined:
+                        unmet.append("(2) arm(s) " + ",".join(quarantined)
+                                     + " are quarantined by design 8.4.1")
+                    if not stats_available:
+                        unmet.append("(3) the bootstrap CI on T_E is unavailable: "
+                                     "src/stats.py is not written yet")
+                    if not resid < tol:
+                        unmet.append(f"(4) identity_residual {resid:.3e} >= {tol:.0e}")
+                    if abs(T_E) <= 1e-6:
+                        unmet.append("T_E is not bounded away from 0 (design 8.2.2)")
+                    nu_share = None if unmet else nu / T_E
+                    suppressed = None if not unmet else " ; ".join(unmet)
+                    if unmet:
+                        log.info("nu_share suppressed for %s/%s/f%d/%s: %s",
+                                 ds, control, k, setting, suppressed)
                     rows.append({
                         "dataset": ds, "control": control, "fold": k, "setting": setting,
                         "mse_cold_E": m_cold, "mse_warm_E": m_warm, "mse_full_E": m_full,
                         "T_E": T_E, "nu": nu, "delta": delta,
-                        "nu_share": (nu / T_E if abs(T_E) > 1e-6 else None),
+                        "nu_share": nu_share,
+                        "nu_share_suppressed_reason": suppressed,
+                        # design 8.5.5 columns (revision 4)
+                        "arm_beats_constant_on_E_cold": beats["cold"],
+                        "arm_beats_constant_on_E_warm": beats["warm"],
+                        "arm_beats_constant_on_E_full": beats["full"],
+                        "all_arms_beat_constant_on_E": all_beat,
+                        "const_floor_E": floor_E,
+                        "arms_quarantined_8_4_1": ";".join(quarantined),
                         "identity_residual": resid,
                         "n_eval": int(E.size),
                         "matched_train_pairs": int(fentry["matched_train_pair_count"]),

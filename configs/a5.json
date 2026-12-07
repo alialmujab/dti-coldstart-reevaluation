@@ -10,7 +10,6 @@
   "eval_pairs_max": null,
   "eval_pairs_min": 500,
   "val_set": "inherit_parent_cold_val",
-  "match_distinct_entities": "exact",
   "match_other_side_coverage": "exact",
   "match_train_pairs": "subsample_both_arms",
   "cold_arm_reuse_tolerance_frac": 0.005,
@@ -19,8 +18,7 @@
   "settings": ["M1", "M2", "M3", "C1"],
   "stratify_subsample_on": ["entity", "y_bin"],
   "assert_identity": true,
-  "_removed_tolerance_pp": "re-audit RM-4: `tolerance_pp` was listed in design 8.5.2 but is not an A5 parameter at all -- it belongs to section 4.2's pair-fraction balancing, which A5 does not perform. It was read zero times, so it is removed rather than left as an unread key. If the design wants it back it must say what A5 would do with it.",
-  "_pending_designer_ruling_match_distinct_entities": "re-audit RM-4: only 'exact' is implemented. 'allow_extra' is the mechanism behind design 8.2.4 item 4 / R9(b); implementing or deleting it is experiment-designer's call. Until then a non-default value RAISES instead of being silently ignored.",
+  "_removed_keys": "design.md revision 4, E8 (confirming audit RM-4) deleted BOTH `tolerance_pp` (it is section 4.2's pair-fraction tolerance; A5 does no pair-fraction balancing, and it was read zero times) and `match_distinct_entities` (an unimplemented duplicate of match_train_pairs='exact_by_extra_entities', which IS implemented). a5_control.py raises if either key reappears, so a stale config cannot promise a knob that does not exist.",
 
   "_ml_engineer_additions": "The three keys below are implementation bindings, not design parameters; they exist so that nothing is hard-coded in a5_control.py either.",
   "settings_map": {

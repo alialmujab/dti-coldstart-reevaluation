@@ -31,11 +31,13 @@ CONTROLS = ["C1", "C2"]
 # zero times, so it was removed rather than left as an unread key.
 DESIGN_KEYS = [
     "master_seed", "n_folds", "controls", "parent_random_manifest", "eval_set_source",
-    "eval_pairs_max", "eval_pairs_min", "val_set", "match_distinct_entities",
+    "eval_pairs_max", "eval_pairs_min", "val_set",
     "match_other_side_coverage", "match_train_pairs", "cold_arm_reuse_tolerance_frac",
     "warm_seen_fraction", "filler_selection", "settings", "stratify_subsample_on",
     "assert_identity",
 ]
+# deleted by design.md revision 4 E8 / audit RM-4; a5_control raises if they return
+REMOVED_KEYS = ["tolerance_pp", "match_distinct_entities"]
 FLAGS = [
     "PAIR_COUNT_MATCH_COLD_WARM_EXACT", "ENTITY_COUNT_MATCH_COLD_WARM_EXACT",
     "OTHER_SIDE_COVERAGE_MATCH_EXACT", "VAL_SET_IDENTICAL", "EVAL_SET_IDENTICAL",
@@ -81,11 +83,9 @@ def test_every_a5_parameter_is_actually_consulted(a5cfg):
                      ("filler_selection", "random"),
                      ("warm_seen_fraction", 2.0),
                      ("match_other_side_coverage", "nonsense"),
-                     # re-audit RM-4: the LEGAL non-default values must raise too,
-                     # because accepting them silently changed nothing
+                     # design revision 4 E8: a deleted key must not come back silently
                      ("match_distinct_entities", "allow_extra"),
-                     ("match_distinct_entities", "off"),
-                     ("match_distinct_entities", "nonsense")):
+                     ("tolerance_pp", 2.0)):
         cfg = copy.deepcopy(a5cfg)
         cfg[key] = bad
         with pytest.raises((NotImplementedError, ValueError, KeyError)):

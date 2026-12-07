@@ -110,7 +110,10 @@ def tune_cell(
 
     train_idx = fold.train
     sub_info = {"subsampled": False, "n_train_used": int(train_idx.size)}
-    if dataset == "kiba":
+    # design 6.4 E4 (revision 4): the KIBA trial subsample is cancelled (1.0), because
+    # selecting on a different training-set size than the final run uses is a wrong
+    # objective, not a cheaper one.
+    if dataset == "kiba" and float(CFG["tuning"]["kiba_train_subsample"]) < 1.0:
         train_idx = kiba_train_subsample(bundle, fold.train)
         sub_info = {"subsampled": True, "fraction": CFG["tuning"]["kiba_train_subsample"],
                     "seed": CFG["tuning"]["subsample_seed"],
@@ -127,14 +130,15 @@ def tune_cell(
 
     tfold = copy(fold)
     tfold.train = train_idx
-    tfold.test_unseen = None
 
     max_ep = max(1, int(round(float(CFG["tuning"]["epoch_fraction"])
                               * int(CFG["training"]["max_epochs"]))))
     patience = int(CFG["tuning"]["patience"])
+    min_ep = int(CFG["training"].get("min_epochs_before_early_stop", 0))
     if quick:
-        max_ep, patience = 1, 1
+        max_ep, patience, min_ep = 1, 1, 0
     y_val = bundle.y[fold.val].astype(np.float64)
+    epochs_consumed = {"total": 0}
 
     def objective(trial) -> float:
         params = search_space(setting, trial, dataset)
@@ -142,8 +146,20 @@ def tune_cell(
         utils.set_seed(seed)
         if setting in NEURAL_SETTINGS:
             rows: list[dict] = []
+
+            def report(ep: int, val_mse: float) -> None:
+                # design 6.4: ASHA prunes only trials already losing to their peers at
+                # the same epoch count, and never before `min_resource` epochs, so the
+                # epoch-1 pathology cannot drive a pruning decision.
+                trial.report(float(val_mse), step=ep)
+                if trial.should_prune():
+                    epochs_consumed["total"] += ep
+                    raise optuna.TrialPruned()
+
             res = trainmod.train_neural(setting, enc, tfold, params, seed, False, log,
-                                        rows, max_epochs=max_ep, patience=patience)
+                                        rows, max_epochs=max_ep, patience=patience,
+                                        min_epochs=min_ep, report_cb=report)
+            epochs_consumed["total"] += int(res["cost"]["epochs_run"])
             return float(res["cost"]["best_val_mse"])
         view = "ecfp" if setting == "C1a_rf_ecfp" else "ecfp_aac"
         Xtr = datamod.pair_feature_matrix(enc, tfold.train, view).astype(np.float32)
@@ -153,12 +169,19 @@ def tune_cell(
 
     storage = f"sqlite:///{(out_dir / 'study.db').as_posix()}"
     sampler = optuna.samplers.TPESampler(seed=int(CFG["tuning"]["sampler_seed"]))
+    pcfg = CFG["tuning"].get("pruner") or {}
+    if str(pcfg.get("name", "")).lower() == "asha":
+        pruner = optuna.pruners.SuccessiveHalvingPruner(
+            min_resource=int(pcfg.get("min_resource", 30)),
+            reduction_factor=int(pcfg.get("reduction_factor", 3)))
+    else:
+        pruner = optuna.pruners.NopPruner()
     # the SQLite study is a shared file: a second process touching the same cell would
     # corrupt it, so creation/resumption is serialised by a lock (cells themselves are
     # independent, so different cells never contend)
     with utils.file_lock(out_dir / "study.db"):
         study = optuna.create_study(
-            study_name=cell, direction="minimize", sampler=sampler,
+            study_name=cell, direction="minimize", sampler=sampler, pruner=pruner,
             storage=storage, load_if_exists=True,
         )
     done = len([t for t in study.trials
@@ -185,8 +208,18 @@ def tune_cell(
         "tuning_data": sub_info,
         "max_epochs_per_trial": max_ep,
         "patience": patience,
+        "min_epochs_before_early_stop": min_ep,
+        "pruner": pcfg,
+        # design 6.4 item 4: the Methods must publish trials completed, trials pruned
+        # and epochs consumed per cell, so a reviewer can verify that no setting
+        # received a larger ALLOWANCE even though consumed epochs differ
+        "n_trials_pruned": len([t for t in study.trials
+                                if t.state == optuna.trial.TrialState.PRUNED]),
+        "n_trials_failed": len([t for t in study.trials
+                                if t.state == optuna.trial.TrialState.FAIL]),
+        "epochs_consumed_this_invocation": int(epochs_consumed["total"]),
         "storage": storage,
-        "design_ref": "design.md 6",
+        "design_ref": "design.md 6, 6.4, 6.5 (revision 4)",
         "quick_mode": bool(quick),
     }
     write_json(out_dir / "selected.json", result)

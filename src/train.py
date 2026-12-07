@@ -172,6 +172,7 @@ def train_neural(
     setting: str, enc: datamod.EncodedData, fold: datamod.Fold, params: dict,
     seed: int, quick: bool, log, logfile_rows: list,
     max_epochs: int | None = None, patience: int | None = None,
+    min_epochs: int | None = None, report_cb=None,
 ) -> dict:
     import torch
 
@@ -188,8 +189,11 @@ def train_neural(
     bs = int(tcfg["batch_size"])
     max_ep = int(max_epochs if max_epochs is not None else tcfg["max_epochs"])
     pat = int(patience if patience is not None else tcfg["early_stopping_patience"])
+    # design 6.5 (revision 4): the patience counter may not start before this epoch
+    min_ep = int(min_epochs if min_epochs is not None
+                 else tcfg.get("min_epochs_before_early_stop", 0))
     if quick:
-        max_ep, pat = QUICK_EPOCHS, 1
+        max_ep, pat, min_ep = QUICK_EPOCHS, 1, 0
 
     rng = np.random.default_rng(seed)
     best = {"val_mse": float("inf"), "epoch": -1, "state": None}
@@ -228,8 +232,12 @@ def train_neural(
         if ep % 5 == 0 or ep == 1 or improved:
             log.info("epoch %3d train_mse %.4f val_mse %.4f%s", ep, train_mse, val_mse,
                      "  *" if improved else "")
-        if bad >= pat:
-            log.info("early stopping at epoch %d (best epoch %d)", ep, best["epoch"])
+        if report_cb is not None:
+            # ASHA pruning (design 6.4): the callback may raise to stop this trial
+            report_cb(ep, val_mse)
+        if bad >= pat and ep >= min_ep:
+            log.info("early stopping at epoch %d (best epoch %d, epoch floor %d)",
+                     ep, best["epoch"], min_ep)
             break
 
     # re-audit RM-9: the WARM arm is early-stopped on a COLD validation set while
@@ -263,6 +271,20 @@ def train_neural(
             "best_epoch": best["epoch"],
             "best_val_mse": best["val_mse"],
             "val_mse": best["val_mse"],
+            "max_epochs": max_ep,
+            "patience": pat,
+            "min_epochs_before_early_stop": min_ep,   # design 6.5
+            # design 8.4.1: a cell that stopped with its TRAINING loss still falling,
+            # or whose training loss never beat the constant predictor on the data it
+            # was fitting, is an unconverged optimisation -- not a cold-start finding
+            "train_mse_first": (float(logfile_rows[0]["train_mse"])
+                                if logfile_rows else None),
+            "train_mse_last": (float(logfile_rows[-1]["train_mse"])
+                               if logfile_rows else None),
+            "train_mse_still_falling": (
+                bool(float(logfile_rows[-1]["train_mse"])
+                     < float(logfile_rows[max(0, len(logfile_rows) - 6)]["train_mse"]))
+                if len(logfile_rows) >= 3 else None),
             "selection_sensitivity": {
                 "val_mse_last_epoch": last_val_mse,
                 "test_mse_last_epoch": test_mse_last,
@@ -460,6 +482,25 @@ def run_one(
     if res["cost"]["best_epoch_is_first"]:
         log.warning("best epoch is 1: the validation curve never improved after the "
                     "first epoch (re-audit RM-8)")
+
+    # design 8.4.1 (revision 4): the training-failure quarantine, as a FLAG that
+    # excludes the row rather than a warning. A cell is a training failure when it
+    # does not strictly beat mean(y_train) on its own VALIDATION set, or when its best
+    # epoch is the first one while the TRAINING loss was still falling (the measured
+    # KIBA GraphDTA pathology: val minimum at epoch 1, training MSE 4.53 -> 0.943 and
+    # still descending, i.e. an unconverged optimisation the stopping rule produced).
+    tf_reasons = []
+    if res["cost"]["beats_constant_on_val"] is False:
+        tf_reasons.append("does_not_beat_constant_predictor_on_val")
+    if (res["cost"].get("best_epoch_is_first")
+            and res["cost"].get("train_mse_still_falling")):
+        tf_reasons.append("best_epoch_is_first_while_training_loss_still_falling")
+    res["cost"]["training_failure"] = bool(tf_reasons)
+    res["cost"]["training_failure_reasons"] = tf_reasons
+    res["cost"]["training_failure_design_ref"] = "design.md 8.4.1 (revision 4)"
+    if tf_reasons:
+        log.error("TRAINING FAILURE (design 8.4.1): %s -- this run is quarantined out "
+                  "of the main table and out of every A5 decomposition", tf_reasons)
 
     # --- step 7: the test subset is touched exactly once, here
     y_all = bundle.y.astype(np.float64)

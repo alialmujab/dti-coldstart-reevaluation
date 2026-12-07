@@ -73,6 +73,13 @@ training:                    # design 6, "Fixed (not tuned)"
   optimizer: adam
   max_epochs: 150
   early_stopping_patience: 15
+  # design 6.5 (revision 4): the patience counter may only start once this many epochs
+  # are complete. Without the floor, patience 15 counted from a spurious epoch-1
+  # validation minimum killed a real KIBA GraphDTA cell at epoch 16 while its training
+  # MSE was still falling steeply and had not yet beaten the constant predictor on the
+  # data it was fitting -- an unconverged optimisation that the stopping rule itself
+  # manufactured. Applied identically to trials and final runs, every setting.
+  min_epochs_before_early_stop: 30
   amp_dtype: bfloat16        # researcher-profile: RTX 4070 bf16 AMP
   cudnn_benchmark: true      # design 9.6 (determinism stated honestly)
   num_workers: 0             # tensors live in RAM; Windows worker spawn is pure overhead
@@ -81,13 +88,23 @@ training:                    # design 6, "Fixed (not tuned)"
   embed_dim: 128             # DeepDTA/GraphDTA character embedding width (not tuned)
   seed_formula: "1000 * fold + setting_index"   # design 9.6
 
-tuning:                      # design 6
+tuning:                      # design 6, revised by design 6.4 (revision 4)
   n_trials: 12               # B = 12, identical for every setting. No exceptions.
   sampler: TPE
   sampler_seed: 20261205
-  epoch_fraction: 0.25       # trial cost cap: 25 % of max epochs
-  patience: 5
-  kiba_train_subsample: 0.40 # fixed stratified subsample of the training subset
+  # design 6.4 E2: a 38-epoch trial ranked configurations on a quantity that is not
+  # the one the final run reports (a real KIBA random cell optimised at epoch 98), so
+  # the trial allowance is now the final-run allowance and ASHA -- not a cap -- buys
+  # the time back by pruning only trials already losing to their peers.
+  epoch_fraction: 1.0        # => 150 epochs, identical to the final run
+  patience: 15               # identical to the final run
+  pruner:
+    name: asha               # optuna SuccessiveHalvingPruner
+    min_resource: 30         # == training.min_epochs_before_early_stop
+    reduction_factor: 3      # rungs at 30 / 90 / 150
+  # design 6.4 E4: trim 2 cancelled -- a 40 % subsample would select an optimum that
+  # belongs to a different training-set size than the final run uses.
+  kiba_train_subsample: 1.0
   subsample_seed: 777
 
 evaluation:
