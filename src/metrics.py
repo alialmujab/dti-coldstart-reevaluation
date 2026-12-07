@@ -28,6 +28,13 @@ r_m^2 follows the algebraic form quoted in design.md 1.5:
     r_m2 = r2 * (1 - sqrt(|r2 - r0_2|)),  r0_2 = correlation without intercept,
 i.e. the formulation used by the Davis/KIBA literature (Roy et al. / DeepDTA
 `emetrics`), reproduced here so our r_m^2 column is comparable to published ones.
+
+DISCLOSED DEPARTURE (audit m5): design 1.5 writes `sqrt(r2 - r0_2)` without the
+absolute value. The `abs` is kept because it is what the DeepDTA/Roy reference
+implementation does -- which is the whole point of the column, comparability to
+published r_m^2 -- and because the argument is negative whenever a model's
+through-origin fit beats its with-intercept fit, where the bare formula would return
+NaN. The paper must carry this as a footnote; the quantity is otherwise identical.
 """
 
 from __future__ import annotations

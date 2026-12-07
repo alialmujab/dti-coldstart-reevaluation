@@ -1,0 +1,279 @@
+"""
+test_pipeline_gates.py -- coverage for the surfaces the audit found untested
+(MAJOR-6, MAJOR-1, MAJOR-2, C3) plus the two analytic baselines.
+
+Covered here:
+  * aggregate.py: the mandatory `reference_levels` refusal, deduplication, the
+    quick/params-source mixing refusal, the duplicate report, run provenance and the
+    provenance-aware resume key
+  * run_all.resolve_params: the design 6 HPO gate (missing cell, short budget, quick
+    study) and the explicit --allow-untuned escape
+  * the git gate of utils.require_clean_repo
+  * Z1_constant and Z2_nn_copy, including the self-exclusion of the nearest-neighbour
+    copier and its fallback-to-train-mean rate
+  * a5_control._stratified_subsample's promise that every entity survives
+  * run_all.plan_main_grid against the manifests' fold ids
+"""
+
+import json
+
+import numpy as np
+import polars as pl
+import pytest
+
+import a5_control as A5
+import aggregate as agg
+import data as datamod
+import metrics as M
+import run_all
+import utils
+from models.baselines import constant_predictor, nn_copy_predict
+
+
+# --------------------------------------------------------------------- aggregate
+def _write_run(root, run_id, dataset="davis", regime="random", fold=0,
+               setting="M3_mlp", arm=None, mse=0.5, with_refs=True,
+               quick=False, params_source="hpo", commit="a" * 40, params=None):
+    d = root / run_id
+    d.mkdir(parents=True, exist_ok=True)
+    block = {"global": {"n": 3, "mse": mse, "ci": 0.7, "pearson": 0.5, "spearman": 0.5,
+                        "kendall_tau_b": 0.4, "rm2": 0.3,
+                        "ci_components": {"Z": 3, "tied_pred": 0,
+                                          "n_pairs_tied_label": 0}}}
+    if with_refs:
+        block["reference_levels"] = {
+            "const_predictor_mse": 0.8, "const_predictor_best_mse": 0.8,
+            "noise_floor": {"mse_floor": 0.03, "n_pairs_in_multi_cells": 1},
+            "ci_ceiling": {"ci_ceiling": 0.99}}
+    (d / "metrics.json").write_text(json.dumps({
+        "run_id": run_id, "dataset": dataset, "regime": regime, "fold": fold,
+        "setting": setting, "arm": arm, "params_source": params_source,
+        "quick_mode": quick, "metrics": {"test": block},
+        "cost": {"train_seconds": 1.0}}), encoding="utf-8")
+    (d / "config.json").write_text(json.dumps({
+        "run_id": run_id, "params": params or {"hidden": 512},
+        "git": {"commit": commit, "dirty": False},
+        "manifest": {"sha256": "m" * 64}, "env": {"timestamp": "2026-01-01T00:00:00"}}),
+        encoding="utf-8")
+    pl.DataFrame({"split": ["test"] * 3, "pair_id": [0, 1, 2], "drug_id": ["d"] * 3,
+                  "target_id": ["t"] * 3, "y": [5.0, 6.0, 7.0],
+                  "y_pred": [5.1, 6.1, 7.1], "is_censored": [False] * 3}
+                 ).write_parquet(d / "predictions.parquet")
+    return d
+
+
+def test_aggregate_refuses_a_run_without_reference_levels(tmp_path):
+    """design 11.0 is structural: no MSE may be aggregated without its floors."""
+    root = tmp_path / "runs"
+    _write_run(root, "r1", with_refs=False)
+    with pytest.raises(SystemExit):
+        agg.collect_runs(root)
+
+
+def test_aggregate_deduplicates_a_cell_run_twice(tmp_path):
+    """audit MAJOR-1: two metrics.json for one cell must not become two folds."""
+    root = tmp_path / "runs"
+    _write_run(root, "davis_random_f0_M3_mlp_20261201000000_aaaaaaa", mse=0.50)
+    _write_run(root, "davis_random_f0_M3_mlp_20261202000000_aaaaaaa", mse=0.42)
+    df = agg.collect_runs(root)
+    assert df.height == 1
+    assert df["mse"][0] == pytest.approx(0.42)          # the later run wins
+    rep = agg.duplicate_report(root)
+    assert rep["n_duplicate_cells"] == 1
+    assert len(rep["duplicates"][0]["run_ids"]) == 2
+
+
+def test_aggregate_refuses_to_mix_quick_with_full(tmp_path):
+    root = tmp_path / "runs"
+    _write_run(root, "r_full", fold=0, mse=0.4)
+    _write_run(root, "r_quick_QUICK", fold=1, mse=9.9, quick=True)
+    df = agg.collect_runs(root, include_quick=True)
+    assert set(df["quick"].to_list()) == {False, True}
+    with pytest.raises(SystemExit):
+        agg.check_table_integrity(df)
+
+
+def test_aggregate_refuses_to_mix_params_sources(tmp_path):
+    root = tmp_path / "runs"
+    _write_run(root, "r_hpo", fold=0, params_source="hpo")
+    _write_run(root, "r_def", fold=1, params_source="default")
+    df = agg.collect_runs(root)
+    with pytest.raises(SystemExit):
+        agg.check_table_integrity(df)
+
+
+def test_main_table_carries_the_mandatory_columns_and_the_quick_flag(tmp_path):
+    root = tmp_path / "runs"
+    for f in range(5):
+        _write_run(root, f"r{f}", fold=f, mse=0.5 + 0.01 * f)
+    df = agg.collect_runs(root)
+    mt = agg.main_table(df)
+    for col in ("quick", "params_source", "const_floor_mse_mean",
+                "noise_floor_mse_mean", "ci_ceiling_mean", "n_folds", "folds",
+                "n_commits", "run_ids"):
+        assert col in mt.columns, col
+    assert mt["n_folds"][0] == 5
+    rep = agg.check_table_integrity(df)      # 5 folds == the manifest's fold count
+    assert rep["incomplete_cells"] == []
+
+
+def test_integrity_flags_an_incomplete_cell(tmp_path):
+    root = tmp_path / "runs"
+    _write_run(root, "only_one_fold", fold=0)
+    rep = agg.check_table_integrity(agg.collect_runs(root))
+    assert rep["incomplete_cells"] and rep["incomplete_cells"][0]["expected"] == 5
+
+
+def test_resume_key_is_provenance_aware(tmp_path):
+    """audit MAJOR-2: a run made at another commit / with other params is not done."""
+    root = tmp_path / "runs"
+    _write_run(root, "r1", commit="a" * 40, params={"hidden": 512})
+    done = agg.completed_cells(root)
+    key = ("davis", "random", 0, "M3_mlp", None)
+    assert agg.cell_is_done(done, key)
+    assert agg.cell_is_done(done, key, git_commit="a" * 40)
+    assert not agg.cell_is_done(done, key, git_commit="b" * 40)
+    assert not agg.cell_is_done(done, key, params_hash="deadbeef")
+    assert not agg.cell_is_done(done, ("davis", "random", 1, "M3_mlp", None))
+    prov = agg.run_provenance(root)
+    assert prov["commits"] == ["a" * 40] and prov["n_runs"] == 1
+
+
+def test_measurement_runs_are_never_aggregated(tmp_path):
+    root = tmp_path / "runs"
+    _write_run(root, "kiba_coldtarget_f0_M2_graphdta_20261208_x_MEASURE")
+    assert agg.collect_runs(root, include_quick=True).is_empty()
+
+
+# ------------------------------------------------------------------- the HPO gate
+def test_resolve_params_aborts_without_an_hpo_entry():
+    with pytest.raises(SystemExit):
+        run_all.resolve_params("davis", "random", "M3_mlp", None, False)
+    with pytest.raises(SystemExit):
+        run_all.resolve_params("davis", "random", "M3_mlp", {}, False)
+
+
+def test_resolve_params_aborts_on_a_short_or_quick_study():
+    hpo = {"davis_random_M3_mlp": {"best_params": {"hidden": 512},
+                                   "budget_equal": False, "n_trials_complete": 7,
+                                   "n_trials_target": 12}}
+    with pytest.raises(SystemExit):
+        run_all.resolve_params("davis", "random", "M3_mlp", hpo, False)
+    hpo["davis_random_M3_mlp"].update(budget_equal=True, quick_mode=True)
+    with pytest.raises(SystemExit):
+        run_all.resolve_params("davis", "random", "M3_mlp", hpo, False)
+
+
+def test_resolve_params_returns_the_tuned_config_when_the_cell_is_sound():
+    hpo = {"davis_random_M3_mlp": {"best_params": {"hidden": 1024},
+                                   "budget_equal": True, "quick_mode": False}}
+    params, src = run_all.resolve_params("davis", "random", "M3_mlp", hpo, False)
+    assert params == {"hidden": 1024} and src == "hpo"
+
+
+def test_analytic_settings_need_no_hpo_and_allow_untuned_is_explicit():
+    params, src = run_all.resolve_params("davis", "random", "Z1_constant", None, False)
+    assert params is None and src == "default"
+    params, src = run_all.resolve_params("davis", "random", "M3_mlp", None, True)
+    assert params is None and src == "default"
+
+
+def test_plan_main_grid_uses_the_manifest_fold_ids():
+    cells = run_all.plan_main_grid(["davis"], ["M3_mlp"], ["random", "colddrug"])
+    assert len(cells) == 10
+    assert sorted({c[2] for c in cells}) == [0, 1, 2, 3, 4]
+
+
+# --------------------------------------------------------------------- the git gate
+def test_git_gate_blocks_a_dirty_tree(monkeypatch):
+    monkeypatch.setattr(utils, "git_is_dirty", lambda: (True, " M src/train.py"))
+    monkeypatch.setattr(utils, "git_commit", lambda: "c" * 40)
+    with pytest.raises(SystemExit):
+        utils.require_clean_repo(False)
+    stamp = utils.require_clean_repo(True)        # the documented debug override
+    assert stamp["dirty"] is True and stamp["commit7"] == "c" * 7
+    monkeypatch.setattr(utils, "git_is_dirty", lambda: (False, ""))
+    assert utils.require_clean_repo(False)["dirty"] is False
+
+
+def test_run_id_puts_the_arm_after_the_fold():
+    """design 9.6 (audit MAJOR-11)."""
+    rid = utils.make_run_id("davis", "a5-C1", 0, "M2_graphdta", "abc1234", "warm")
+    assert rid.startswith("davis_a5-C1_f0_warm_M2_graphdta_")
+    assert utils.make_run_id("davis", "random", 2, "M3_mlp", "abc1234").startswith(
+        "davis_random_f2_M3_mlp_")
+
+
+# ---------------------------------------------------------- the analytic baselines
+def test_constant_predictor_is_the_training_mean():
+    y_tr = np.array([5.0, 6.0, 10.0])
+    pred, info = constant_predictor(y_tr, 4)
+    assert pred.shape == (4,) and np.allclose(pred, 7.0)
+    assert info["train_mean"] == pytest.approx(7.0)
+
+
+def test_nn_copy_excludes_the_query_entity_and_reports_its_fallback_rate():
+    """design 8.3: `y_hat(d,t) = y(d*, t)` with d* the most similar TRAINING drug that
+    has an observed training pair with t, and d* != d."""
+    b = datamod.load_bundle("davis")
+    fold = datamod.load_fold("davis", "colddrug", 0)
+    enc_like = type("E", (), {"bundle": b})()
+    sim = datamod.drug_group_tanimoto(b)
+    pos = datamod.group_positions(b, "drug")
+    pred, info = nn_copy_predict(enc_like, fold, "drug", sim, pos)
+    assert pred.shape == fold.test.shape and np.isfinite(pred).all()
+    assert info["n_fallback_to_train_mean"] == 0      # Davis matrix is complete
+    assert 0.0 <= info["median_nn_similarity"] <= 1.0
+    # every prediction must come from TRAINING labels of the same target group (the
+    # copier averages the training labels of the chosen (drug_group, target_group)
+    # cell, so it lies inside their range), never from the held-out pair itself
+    lo, hi = {}, {}
+    for t, y in zip(b.target_groups[fold.train], b.y[fold.train]):
+        lo[t] = min(lo.get(t, np.inf), float(y))
+        hi[t] = max(hi.get(t, -np.inf), float(y))
+    for i, p in enumerate(pred[:300]):
+        t = b.target_groups[fold.test[i]]
+        assert lo[t] - 1e-9 <= float(p) <= hi[t] + 1e-9
+    # the copier never sees a cold-split test drug in training
+    assert not (set(b.drug_groups[fold.test]) & set(b.drug_groups[fold.train]))
+
+
+def test_nn_copy_target_side_needs_the_identity_matrix():
+    b = datamod.load_bundle("davis")
+    fold = datamod.load_fold("davis", "coldtarget", 0)
+    enc_like = type("E", (), {"bundle": b})()
+    ident = datamod.target_group_identity(b)
+    pos = datamod.group_positions(b, "target")
+    pred, info = nn_copy_predict(enc_like, fold, "target", ident, pos)
+    assert info["similarity"].startswith("global-alignment identity")
+    assert np.isfinite(pred).all()
+
+
+# ------------------------------------------------------------------- A5 subsampling
+def test_stratified_subsample_keeps_every_entity():
+    """audit MAJOR-6: `stratify_subsample_on = ["entity", "y_bin"]` promises that every
+    entity present in the pool survives the subsample to N*."""
+    b = datamod.load_bundle("davis")
+    fold = datamod.load_fold("davis", "colddrug", 0)
+    pool = fold.train
+    target = 19067
+    sub = A5._stratified_subsample(pool, target, [b.drug_groups, b.target_groups],
+                                   b.y, 10, 123, ["entity", "y_bin"])
+    assert sub.size == target
+    assert set(b.drug_groups[sub].tolist()) == set(b.drug_groups[pool].tolist())
+    assert set(b.target_groups[sub].tolist()) == set(b.target_groups[pool].tolist())
+    assert np.isin(sub, pool).all()
+    # the y-bin histogram is approximately preserved
+    bins = A5._y_bins(b.y, 10)
+    h_pool = np.bincount(bins[pool], minlength=11) / pool.size
+    h_sub = np.bincount(bins[sub], minlength=11) / sub.size
+    assert float(np.max(np.abs(h_pool - h_sub))) < 0.02
+
+
+def test_metrics_reference_levels_used_by_the_pipeline_is_the_within_set_floor():
+    """The per-run path must use the design 2.5.2 bound, not the full-opt variant."""
+    y = np.array([5.0, 5.5, 6.0, 6.0])
+    cells = np.array(["A", "A", "B", "B"])
+    ref = M.reference_levels(y, cells, y_train=y)
+    expected = float(np.mean((y - np.array([5.25, 5.25, 6.0, 6.0])) ** 2))
+    assert ref["noise_floor"]["mse_floor"] == pytest.approx(expected)

@@ -121,7 +121,13 @@ def seed_for(fold: int, setting: str) -> int:
 
 
 def set_seed(seed: int) -> None:
-    """Seed every library we use. cudnn.benchmark stays on (design 9.6)."""
+    """Seed every library we use. cudnn.benchmark stays on (design 9.6).
+
+    § 9.6 also names "the DataLoader generator": there is no torch DataLoader in this
+    pipeline (`data.iterate_batches` walks index batches with a local
+    `np.random.Generator`, seeded from this same seed in `train.train_neural`), so the
+    equivalent object is seeded -- the clause is satisfied, not skipped.
+    """
     random.seed(seed)
     os.environ["PYTHONHASHSEED"] = str(seed)
     try:
@@ -194,10 +200,14 @@ def env_report() -> dict:
 
 
 # ------------------------------------------------------------------- run directories
-def make_run_id(dataset: str, regime: str, fold: int, setting: str, git7: str) -> str:
-    """design 9.6: {dataset}_{regime}_f{fold}_{setting}_{YYYYMMDDHHMMSS}_{git7}."""
+def make_run_id(dataset: str, regime: str, fold: int, setting: str, git7: str,
+                arm: str | None = None) -> str:
+    """design 9.6: `{dataset}_{regime}_f{fold}_{setting}_{YYYYMMDDHHMMSS}_{git7}`, and
+    for A5 runs the `_{arm}` field is inserted **after the fold**, giving
+    `davis_a5-C1_f0_warm_M2_graphdta_...` -- the layout § 9.6 prescribes."""
     ts = datetime.now().strftime("%Y%m%d%H%M%S")
-    return f"{dataset}_{regime}_f{fold}_{setting}_{ts}_{git7}"
+    mid = f"f{fold}" if arm is None else f"f{fold}_{arm}"
+    return f"{dataset}_{regime}_{mid}_{setting}_{ts}_{git7}"
 
 
 def create_run_dir(run_id: str, root: Path | None = None) -> Path:
@@ -246,6 +256,49 @@ def sha256_file(path: Path | str) -> str:
 
 
 # ------------------------------------------------------------------------- logging
+@contextmanager
+def file_lock(target: Path | str, timeout_s: float = 1800.0, poll_s: float = 0.25):
+    """Cross-process exclusive lock for one shared artefact (`<target>.lock`).
+
+    Needed because parallel runs share the molecular-graph cache, the ECFP/AAC caches
+    and the Optuna SQLite storage: two processes writing the same file corrupt it
+    silently. `O_CREAT | O_EXCL` is atomic on NTFS; a stale lock older than
+    `timeout_s` is broken with a warning so a killed process cannot block the batch
+    forever.
+    """
+    lock = Path(str(target) + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    fd = None
+    while True:
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, f"{os.getpid()} {datetime.now().isoformat()}".encode())
+            break
+        except FileExistsError:
+            age = time.time() - lock.stat().st_mtime if lock.exists() else 0.0
+            if age > timeout_s:
+                logging.getLogger("utils").warning(
+                    "breaking stale lock %s (age %.0f s)", lock, age)
+                try:
+                    lock.unlink()
+                except OSError:
+                    pass
+                continue
+            if time.time() - t0 > timeout_s:
+                raise TimeoutError(f"could not acquire {lock} within {timeout_s} s")
+            time.sleep(poll_s)
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+        try:
+            lock.unlink()
+        except OSError:
+            pass
+
+
 def get_logger(name: str, logfile: Path | None = None) -> logging.Logger:
     log = logging.getLogger(name)
     log.setLevel(logging.INFO)

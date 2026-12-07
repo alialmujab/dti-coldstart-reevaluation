@@ -84,24 +84,33 @@ def dataset_level(bundle) -> dict:
         m = ~bundle.is_censored
         gmeans = {c: float(v) for c, v in zip(
             uniq, np.bincount(inv, weights=y, minlength=uniq.size) / counts)}
-        f_sub = M.mse_floor(y[m], cells[m])                        # literal 2.5.2
-        f_all = M.mse_floor(y[m], cells[m], ref_means=gmeans)      # whole-cell means
+        # design 2.5.2 (revision 3, item D1/D2): y_bar_c is computed WITHIN the
+        # evaluated set S, always and with no exception -- that is what makes
+        # MSE_floor(S) a bound. The whole-dataset variant is a different quantity,
+        # is always >= the bound, is NOT a bound, and is named separately.
+        f_sub = M.mse_floor(y[m], cells[m])                        # the bound
+        f_all = M.mse_floor(y[m], cells[m], ref_means=gmeans)      # full-opt reference
+        assert f_sub["mse_floor"] <= f_all["mse_floor"] + 1e-12, \
+            "MSE_floor must never exceed MSE_floor^(full-opt) (design 2.5.2)"
         out["noncensored"] = {
             "n_pairs": int(m.sum()),
+            "mse_floor": f_sub["mse_floor"],                 # 0.07124 -- THE published one
+            "mse_floor_full_opt": f_all["mse_floor"],        # 0.08413 -- A6 reference only
             "mse_floor_cellmeans_from_subset": f_sub["mse_floor"],
             "mse_floor_cellmeans_from_whole_dataset": f_all["mse_floor"],
-            "mse_floor": f_all["mse_floor"],
             "const_predictor_mse": float(np.var(y[m])),
             "ci_ceiling": M.ci_ceiling(y[m], cells[m])["ci_ceiling"],
-            "which_matches_design_2_5_3": "mse_floor_cellmeans_from_whole_dataset",
-            "note": "design 2.5.3 quotes 0.08413 for the Davis non-censored subset; "
-                    "that value is reproduced ONLY with the cell means taken over the "
-                    "whole dataset, i.e. the floor of a single function that must also "
-                    "fit the censored members of the same cell -- which is the actual "
-                    "constraint on our models, since one model is scored on the whole "
-                    "fold. Applying the formula of 2.5.2 literally to the subset "
-                    "(means from S) gives the smaller 0.07124. Both are reported; the "
-                    "paper must say which it prints.",
+            "published_bound": "mse_floor (means from S, design 2.5.2 rev 3)",
+            "note": "`mse_floor` (0.07124) is the ceiling the paper prints for the A6 "
+                    "non-censored row: y_bar_c is computed inside the evaluated subset, "
+                    "so no function of (SMILES, sequence) can score below it on that "
+                    "subset. `mse_floor_full_opt` (0.08413) uses cell means from the "
+                    "WHOLE dataset and is the error of a model emitting the "
+                    "dataset-optimal constant per cell while graded only on the subset: "
+                    "it is a REFERENCE, it is always >= the bound, it is NOT a lower "
+                    "bound and it must never be called irreducible (design 2.5.2, "
+                    "revision 3 item D2). Revision 2 of this script published the "
+                    "full-opt value under the canonical key; that is fixed here.",
         }
     return out
 
@@ -208,7 +217,10 @@ def main(argv=None) -> int:
                  ds, dl["n_cells"], dl["mse_floor_all_pairs"],
                  dl["ci_ceiling_all_pairs"], dl["floor_pct_of_const_predictor"])
         if "noncensored" in dl:
-            log.info("   non-censored MSE_floor=%.5f", dl["noncensored"]["mse_floor"])
+            log.info("   non-censored MSE_floor=%.5f (bound)  "
+                     "MSE_floor^(full-opt)=%.5f (reference, NOT a bound)",
+                     dl["noncensored"]["mse_floor"],
+                     dl["noncensored"]["mse_floor_full_opt"])
         report["per_fold"] += per_fold(b, a.regimes, a.splits_dir, log)
         try:
             report["random_split_straddling"][ds] = straddling_pairs(b, a.splits_dir)

@@ -1,6 +1,9 @@
 # Data: raw releases live in D:\ResearchSystem\datasets\ and are never committed.
 data/raw/
 data/processed/
+# ... but the checksum file that pins what the runs actually read IS committed
+# (audit MAJOR-9): the manifests are pure integer indices into these parquets.
+!data/processed/MANIFEST.sha256
 datasets/
 # Split manifests ARE artefacts and ARE committed (design 4.4) -- do not ignore them:
 !data/splits/

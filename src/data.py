@@ -137,7 +137,6 @@ class Fold:
     train: np.ndarray
     val: np.ndarray
     test: np.ndarray
-    test_unseen: np.ndarray | None
     manifest_path: str
     manifest_sha256: str
     info: dict
@@ -153,8 +152,6 @@ class Fold:
             "manifest": self.manifest_path,
             "manifest_sha256": self.manifest_sha256,
         }
-        if self.test_unseen is not None:
-            d["n_test_unseen"] = int(self.test_unseen.size)
         return d
 
 
@@ -195,6 +192,74 @@ def read_manifest(dataset: str, regime: str, splits_dir: Path | None = None) -> 
             f"loaded by any run (design 8.5.4).\nreason: {man.get('SUPERSEDED_REASON')}"
         )
     return man
+
+
+PROCESSED_FILES = [
+    "{ds}_pairs.parquet", "{ds}_drugs.parquet", "{ds}_targets.parquet",
+    "{ds}_drug_tanimoto_ecfp4.npy", "{ds}_target_identity_alnlen.npy",
+    "{ds}_target_identity_minlen.npy",
+]
+
+
+def processed_checksum_path(processed_dir: Path | None = None) -> Path:
+    return Path(processed_dir or repo_path("processed")) / "MANIFEST.sha256"
+
+
+def write_processed_checksums(processed_dir: Path | None = None,
+                              datasets=("davis", "kiba")) -> Path:
+    """Pin the files the manifests index into (audit MAJOR-9).
+
+    The split manifests are pure integer pair indices into
+    `data/processed/{ds}_pairs.parquet`, and `Z2_nn_copy` reads the similarity
+    matrices. The raw release is SHA-256-pinned in `data/verification.json`, but the
+    pinning stopped one step short of what the runs actually read: if `data_prep.py`
+    were re-run and the row order changed by one, every manifest would silently point
+    at different pairs. This file closes that gap and is verified in every run.
+    """
+    pdir = Path(processed_dir or repo_path("processed"))
+    lines = []
+    for ds in datasets:
+        for pat in PROCESSED_FILES:
+            p = pdir / pat.format(ds=ds)
+            if p.is_file():
+                lines.append(f"{sha256_file(p)}  {p.name}")
+    out = processed_checksum_path(pdir)
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out
+
+
+def verify_processed_checksums(processed_dir: Path | None = None) -> dict:
+    """Hard gate: the processed data must be byte-identical to what was pinned."""
+    pdir = Path(processed_dir or repo_path("processed"))
+    cs = processed_checksum_path(pdir)
+    if not cs.is_file():
+        raise SystemExit(
+            f"ABORT: {cs} missing. Create it once with "
+            "`python -c \"import data; data.write_processed_checksums()\"` so every run "
+            "can prove it read the same processed data (audit MAJOR-9).")
+    rows, bad, missing = [], [], []
+    for line in cs.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        digest, name = line.split()[0], line.split()[-1]
+        p = pdir / name
+        if not p.is_file():
+            missing.append(name)
+            continue
+        actual = sha256_file(p)
+        rows.append({"file": name, "ok": actual.lower() == digest.lower(),
+                     "sha256": actual})
+        if not rows[-1]["ok"]:
+            bad.append(name)
+    rep = {"checksum_file": str(cs), "n_files_checked": len(rows),
+           "mismatched": bad, "missing": missing,
+           "digests": {r["file"]: r["sha256"] for r in rows},
+           "all_ok": not bad and not missing}
+    if not rep["all_ok"]:
+        raise SystemExit("ABORT: processed-data checksum verification failed: "
+                         f"mismatched={bad} missing={missing}")
+    return rep
 
 
 def verify_manifest_checksums(splits_dir: Path | None = None) -> dict:
@@ -294,7 +359,6 @@ def load_fold(dataset: str, regime: str, fold: int,
             train=np.asarray(armd["train_pairs"], dtype=np.int64),
             val=np.asarray(entry["val_pairs"], dtype=np.int64),
             test=np.asarray(entry["eval_pairs"], dtype=np.int64),
-            test_unseen=None,
             manifest_path=str(p), manifest_sha256=sha256_file(p), info=info,
         )
 
@@ -309,7 +373,6 @@ def load_fold(dataset: str, regime: str, fold: int,
         train=np.asarray(entry["train_pairs"], dtype=np.int64),
         val=np.asarray(entry["val_pairs"], dtype=np.int64),
         test=np.asarray(entry["test_pairs"], dtype=np.int64),
-        test_unseen=None,
         manifest_path=str(p),
         manifest_sha256=sha256_file(p),
         info=info,
@@ -440,6 +503,17 @@ def ecfp_matrix(bundle: Bundle, use_cache: bool = True) -> np.ndarray:
         m = np.load(cache)
         if m.shape == (bundle.n_drugs, nb):
             return m
+    if use_cache:                      # parallel runs share this file
+        with utils.file_lock(cache):
+            if cache.is_file():
+                m = np.load(cache)
+                if m.shape == (bundle.n_drugs, nb):
+                    return m
+            return _build_ecfp(bundle, r, nb, cache)
+    return _build_ecfp(bundle, r, nb, None)
+
+
+def _build_ecfp(bundle: Bundle, r: int, nb: int, cache: Path | None) -> np.ndarray:
     from rdkit import Chem, RDLogger
     from rdkit.Chem import rdFingerprintGenerator
 
@@ -452,7 +526,8 @@ def ecfp_matrix(bundle: Bundle, use_cache: bool = True) -> np.ndarray:
             raise ValueError(f"{bundle.name}: drug {i} SMILES unparsable: {smi!r}")
         fp = gen.GetFingerprintAsNumPy(mol)
         out[i] = fp.astype(np.uint8)
-    np.save(cache, out)
+    if cache is not None:
+        np.save(cache, out)
     return out
 
 
@@ -463,6 +538,24 @@ def aac_matrix(bundle: Bundle, use_cache: bool = True) -> np.ndarray:
         m = np.load(cache)
         if m.shape == (bundle.n_targets, len(AA_ORDER)):
             return m
+    lock = utils.file_lock(cache) if use_cache else _nullcontext()
+    with lock:
+        if use_cache and cache.is_file():
+            m = np.load(cache)
+            if m.shape == (bundle.n_targets, len(AA_ORDER)):
+                return m
+        return _build_aac(bundle, cache if use_cache else None)
+
+
+class _nullcontext:
+    def __enter__(self):
+        return None
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _build_aac(bundle: Bundle, cache: Path | None) -> np.ndarray:
     out = np.zeros((bundle.n_targets, len(AA_ORDER)), dtype=np.float32)
     idx = {c: j for j, c in enumerate(AA_ORDER)}
     for i, seq in enumerate(bundle.sequences):
@@ -473,7 +566,8 @@ def aac_matrix(bundle: Bundle, use_cache: bool = True) -> np.ndarray:
                 counts[j] += 1.0        # non-standard residues (e.g. 'X') are ignored
         s = counts.sum()
         out[i] = (counts / s if s > 0 else counts).astype(np.float32)
-    np.save(cache, out)
+    if cache is not None:
+        np.save(cache, out)
     return out
 
 
@@ -595,10 +689,33 @@ def build_graph_cache(bundle: Bundle, use_cache: bool = True, log=None) -> list:
     from torch_geometric.data import Data
 
     cache = _cache_dir() / f"graphs_{bundle.name}_v1.pt"
-    if use_cache and cache.is_file():
+
+    def _load():
         obj = torch.load(cache, weights_only=False)
         if obj.get("n_drugs") == bundle.n_drugs and obj.get("node_dim") == GRAPH_NODE_DIM:
             return obj["graphs"]
+        return None
+
+    if use_cache and cache.is_file():
+        got = _load()
+        if got is not None:
+            return got
+    if use_cache:
+        # HARD requirement of design 9.3-4 and a shared file: parallel runs must not
+        # both write it (`run_all --parallel` also prebuilds it before fanning out).
+        with utils.file_lock(cache):
+            if cache.is_file():
+                got = _load()
+                if got is not None:
+                    return got
+            return _build_graphs(bundle, cache, log)
+    return _build_graphs(bundle, None, log)
+
+
+def _build_graphs(bundle: Bundle, cache: Path | None, log=None) -> list:
+    import torch
+    from torch_geometric.data import Data
+
     from rdkit import Chem, RDLogger
 
     RDLogger.DisableLog("rdApp.*")
@@ -618,10 +735,11 @@ def build_graph_cache(bundle: Bundle, use_cache: bool = True, log=None) -> list:
             dst.append(a)
         edge_index = torch.tensor([src, dst], dtype=torch.long)
         graphs.append(Data(x=x, edge_index=edge_index))
-    torch.save({"graphs": graphs, "n_drugs": bundle.n_drugs,
-                "node_dim": GRAPH_NODE_DIM, "dataset": bundle.name}, cache)
-    if log:
-        log.info("graph cache written: %s (%d molecules)", cache, len(graphs))
+    if cache is not None:
+        torch.save({"graphs": graphs, "n_drugs": bundle.n_drugs,
+                    "node_dim": GRAPH_NODE_DIM, "dataset": bundle.name}, cache)
+        if log:
+            log.info("graph cache written: %s (%d molecules)", cache, len(graphs))
     return graphs
 
 

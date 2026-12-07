@@ -172,50 +172,13 @@ def build_cold(df: pl.DataFrame, group_col: str, seed: int):
     return folds, method
 
 
-def build_ctrl(df: pl.DataFrame, cold_folds: list[dict], group_col: str,
-               parent_name: str, seed: int) -> list[dict]:
-    """A5 matched-size / matched-diversity random control (design 8.2)."""
-    groups = df[group_col].to_numpy()
-    rng = np.random.default_rng(seed)
-    out = []
-    for k in range(min(N_CTRL_FOLDS, len(cold_folds))):
-        f = cold_folds[k]
-        train_groups = set(groups[f["train_pairs"]].tolist())
-        pool = np.flatnonzero(np.isin(groups, list(train_groups)))
-        perm = rng.permutation(pool)
-        n_te = int(round(0.2 * len(perm)))
-        n_va = int(round(NOMINAL["val"] * len(perm)))
-        test = perm[:n_te]
-        val = perm[n_te:n_te + n_va]
-        train = perm[n_te + n_va:]
-        # Honest bookkeeping of the size match.  design.md section 8.2 claims the
-        # ctrl training-pair count is "matched exactly on Davis"; with the recipe it
-        # states (pool = parent TRAIN pairs, then hold out a random 20 % as test)
-        # that is arithmetically impossible: the ctrl train set is ~68.6 % of the
-        # parent train set because test+val must come out of the same pool.
-        # Nothing is fudged here -- the achieved ratio is recorded and flagged.
-        target_n = len(f["train_pairs"])
-        out.append({
-            "fold": k,
-            "parent_cold_manifest": parent_name,
-            "parent_cold_fold": k,
-            "parent_train_pair_count": int(target_n),
-            "pool_pair_count": int(len(pool)),
-            "ctrl_train_pair_count": int(len(train)),
-            "train_pair_count_ratio_ctrl_over_parent": round(len(train) / target_n, 4),
-            "SIZE_MATCH_EXACT": bool(len(train) == target_n),
-            "size_match_note": ("ctrl train set is a strict subset of the parent cold "
-                                "fold's train pairs; exact pair-count matching is not "
-                                "achievable with the design 8.2 recipe -- see report"),
-            "subsample_seed": int(seed),
-            "train_pairs": np.sort(train),
-            "val_pairs": np.sort(val),
-            "test_pairs": np.sort(test),
-        })
-    return out
+# `build_ctrl` was removed on 2026-12-08 (audit MAJOR-3). It implemented the
+# revision-1 A5 recipe that design.md revision 2 proved unsound (SIZE_MATCH_EXACT
+# false, ratio 0.6857) and emitted manifests without the SUPERSEDED_BY key the loader
+# relies on. The A5 manifests are built by `src/a5_control.py --build` (design 8.5.1,
+# R10). The historical files remain on disk, stamped and refused by data.read_manifest.
 
 
-# ------------------------------------------------------------------------- auditing
 def audit_fold(df: pl.DataFrame, f: dict, regime: str, n_dataset: int,
                full_coverage: bool) -> dict:
     tr, va, te = f["train_pairs"], f["val_pairs"], f["test_pairs"]
@@ -286,8 +249,25 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--processed-dir", required=True, type=Path)
     ap.add_argument("--out-dir", required=True, type=Path)
+    ap.add_argument("--overwrite", action="store_true",
+                    help="required to rewrite manifests that already exist")
     args = ap.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Audit MAJOR-3 (added by ml-engineer, 2026-12-08): without this guard one
+    # accidental invocation silently rewrote all six main manifests AND re-created the
+    # four superseded ctrl-C* files without their SUPERSEDED_BY keys, then restamped
+    # MANIFEST.sha256 so the corruption passed the preflight gate. The A5 control
+    # manifests are now owned by src/a5_control.py (design R10 / 8.5.1), so this
+    # script no longer emits them at all.
+    existing = sorted(p.name for p in args.out_dir.glob("*.json"))
+    if existing and not args.overwrite:
+        raise SystemExit(
+            "ABORT: %d manifest file(s) already exist in %s (e.g. %s).\n"
+            "Split manifests are artefacts (design 4.4): rewriting them invalidates "
+            "every run that recorded their SHA-256. Pass --overwrite only if you "
+            "intend to rebuild the whole grid from scratch." % (
+                len(existing), args.out_dir, ", ".join(existing[:4])))
 
     env = {
         "python": sys.version.split()[0],
@@ -313,13 +293,6 @@ def main() -> int:
         regimes["colddrug"] = (cd, "GroupKFold(5), groups = drug_group, LPT bin packing", m1)
         ct, m2 = build_cold(df, "target_group", ds_seed + 22)
         regimes["coldtarget"] = (ct, "GroupKFold(5), groups = target_group, LPT bin packing", m2)
-
-        ctrl = {
-            "ctrl-C1": (build_ctrl(df, cd, "drug_group", f"{ds}_colddrug_k5.json",
-                                   ds_seed + 33), "A5 matched control for cold-drug"),
-            "ctrl-C2": (build_ctrl(df, ct, "target_group", f"{ds}_coldtarget_k5.json",
-                                   ds_seed + 44), "A5 matched control for cold-target"),
-        }
 
         regime_name = {"random": "random", "colddrug": "cold-drug",
                        "coldtarget": "cold-target"}
@@ -386,44 +359,10 @@ def main() -> int:
             print(f"[{ds}/{reg}] test sizes {test_sizes} sum={sum(test_sizes)}/{n} "
                   f"partition={partition_ok} checks_pass={clean and partition_ok}")
 
-        for key, (folds, desc) in ctrl.items():
-            fname = f"{ds}_{key}_k3.json"
-            audits = [audit_fold(df, f, "random", n, False) for f in folds]
-            manifest = {
-                "dataset": ds, "regime": f"A5-{key}", "n_folds": len(folds),
-                "n_pairs_dataset": n, "method": desc, "env": env,
-                "folds": [
-                    {
-                        "fold": f["fold"],
-                        "parent_cold_manifest": f["parent_cold_manifest"],
-                        "parent_cold_fold": f["parent_cold_fold"],
-                        "parent_train_pair_count": f["parent_train_pair_count"],
-                        "pool_pair_count": f["pool_pair_count"],
-                        "ctrl_train_pair_count": f["ctrl_train_pair_count"],
-                        "train_pair_count_ratio_ctrl_over_parent":
-                            f["train_pair_count_ratio_ctrl_over_parent"],
-                        "SIZE_MATCH_EXACT": f["SIZE_MATCH_EXACT"],
-                        "size_match_note": f["size_match_note"],
-                        "subsample_seed": f["subsample_seed"],
-                        "train_pairs": f["train_pairs"].tolist(),
-                        "val_pairs": f["val_pairs"].tolist(),
-                        "test_pairs": f["test_pairs"].tolist(),
-                    } for f in folds
-                ],
-            }
-            (args.out_dir / fname).write_text(json.dumps(manifest), encoding="utf-8")
-            (args.out_dir / fname.replace(".json", ".audit.json")).write_text(
-                json.dumps({"manifest": fname, "dataset": ds, "regime": f"A5-{key}",
-                            "note": "subset-of-dataset control; coverage checks N/A",
-                            "folds": audits}, indent=2), encoding="utf-8")
-            global_audit["manifests"][fname] = {
-                "regime": f"A5-{key}", "folds": len(folds),
-                "train_pair_counts": [len(f["train_pairs"]) for f in folds],
-                "parent_train_pair_counts": [f["parent_train_pair_count"] for f in folds],
-            }
-            print(f"[{ds}/A5-{key}] train sizes "
-                  f"{[len(f['train_pairs']) for f in folds]} "
-                  f"(parent {[f['parent_train_pair_count'] for f in folds]})")
+        # The four *_ctrl-C*_k3.json manifests used to be emitted here. They are
+        # SUPERSEDED (design 8.5.4) and the A5 manifests are now built by
+        # src/a5_control.py --build, which is authoritative for them (design R10).
+        # Re-emitting them here would un-supersede files the loader must refuse.
 
     global_audit["summary"]["ALL_MAIN_MANIFESTS_PASS"] = bool(all_clean)
     (args.out_dir.parent / "splits_audit.json").write_text(

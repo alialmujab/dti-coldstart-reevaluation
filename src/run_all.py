@@ -45,17 +45,29 @@ Full grid, as this runner enumerates it (verify with --dry-run):
   deep       2 settings x 2 datasets x 3 regimes x 5 folds =  60 GPU runs
   HPO        42 cells x 12 trials = 504 trials (36 cells / 432 trials in design 9.2;
              the 6 extra cells are the CPU-only C1b forests)
-  A5         48 WARM runs (4 settings x 2 datasets x 2 controls x 3 folds) + the
-             matched-COLD runs on the fold-cells whose deficit exceeds
-             `cold_arm_reuse_tolerance_frac` (design 8.2.5 expects 16 Davis runs;
-             `a5_control.py --dry-run` prints the number this code actually derives)
+  A5         48 WARM runs (4 settings x 2 datasets x 2 controls x 3 folds) + 24
+             matched-COLD runs (all 6 Davis fold-cells x 4 settings, design 8.2.5
+             revision 3); `a5_control.py --dry-run` derives both numbers from the
+             manifests rather than trusting this comment
   R6         2 settings x 2 datasets                        =   4 GPU runs
-i.e. 202 GPU runs, about 25.4 GPU hours (design 9.2 after revision 2), with roughly
+i.e. 202 GPU runs, about 25.4 GPU hours (design 9.2 after revision 3), with roughly
 19.5 CPU hours of forests running concurrently.
+
+Hyperparameters are never improvised: `resolve_params` ABORTS when a cell has no
+`results/hpo_selected.json` entry, when that entry was produced in `--quick` mode, or
+when its `budget_equal` is false (design 6; audit C3). `--allow-untuned` exists only
+for deliberately throw-away grids and stamps `params_source="default"` into every run.
+
+Parallelism (researcher-approved): `--parallel N` runs N cells as separate processes.
+Shared artefacts (graph cache, ECFP/AAC caches) are built once before the fan-out and
+are additionally file-locked; every run records `parallel.workers` in its config.json
+because with `cudnn.benchmark=True` results are not bit-wise reproducible. The default
+comes from `config.yaml runtime.max_parallel_runs` (conservative: 2).
 
 CLI:
     python run_all.py --dry-run                   # print the plan, run nothing
     python run_all.py --blocks preflight cheap    # one block at a time
+    python run_all.py --parallel 3                # concurrency from the CLI
     python run_all.py                             # everything, resumable
 """
 
@@ -92,31 +104,119 @@ def plan_main_grid(datasets, settings, regimes, splits_dir=None) -> list[tuple]:
     return cells
 
 
+def resolve_params(ds, regime, setting, hpo, allow_untuned: bool) -> tuple[dict | None, str]:
+    """design 6 / audit C3: a missing or short HPO cell ABORTS. There is no silent
+    default path, because a grid in which some settings are tuned over 12 Optuna
+    trials and others sit at the published centre of the search space is unpublishable
+    and indistinguishable from a tuned one after the fact.
+    """
+    if setting in NO_HPO:
+        return None, "default"          # Z1/Z2 have no hyperparameters at all
+    cell = f"{ds}_{regime}_{setting}"
+    if hpo is None or cell not in hpo:
+        if allow_untuned:
+            return None, "default"
+        raise SystemExit(
+            f"ABORT: no HPO entry for {cell}. design 6 requires an equal tuning "
+            "budget for every setting; running some cells tuned and others on the "
+            "published defaults invalidates the whole comparison.\n"
+            "Run `python src/tune.py` first, or pass --allow-untuned if you are "
+            "deliberately producing a throw-away grid.")
+    entry = hpo[cell]
+    if entry.get("quick_mode") and not allow_untuned:
+        raise SystemExit(f"ABORT: HPO cell {cell} was tuned in --quick mode; its "
+                         "best_params are not a real selection.")
+    if entry.get("budget_equal") is False and not allow_untuned:
+        raise SystemExit(
+            f"ABORT: HPO cell {cell} completed {entry.get('n_trials_complete')} of "
+            f"{entry.get('n_trials_target')} trials (budget_equal=false). design 6: "
+            "the decisive condition is not how many trials but that they are EQUAL.")
+    return entry["best_params"], "hpo"
+
+
+def _train_subprocess(payload: dict) -> dict:
+    """Run one cell in its own process (used when --parallel > 1)."""
+    import subprocess
+
+    cmd = [sys.executable, str(Path(__file__).resolve().parent / "train.py"),
+           "--dataset", payload["ds"], "--regime", payload["regime"],
+           "--fold", str(payload["fold"]), "--setting", payload["setting"],
+           "--params-source", payload["params_source"],
+           "--parallel-workers", str(payload["workers"])]
+    if payload["params"] is not None:
+        cmd += ["--params-json", json.dumps(payload["params"])]
+    for flag, key in (("--quick", "quick"), ("--allow-dirty", "allow_dirty")):
+        if payload.get(key):
+            cmd.append(flag)
+    for opt, key in (("--arm", "arm"), ("--run-root", "run_root"),
+                     ("--splits-dir", "splits_dir"), ("--processed-dir", "processed_dir")):
+        if payload.get(key):
+            cmd += [opt, str(payload[key])]
+    t0 = time.perf_counter()
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return {"returncode": r.returncode, "seconds": round(time.perf_counter() - t0, 1),
+            "stdout_tail": (r.stdout or "")[-1500:], "stderr_tail": (r.stderr or "")[-1500:]}
+
+
 def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
-              processed_dir=None, run_root=None):
+              processed_dir=None, run_root=None, allow_untuned=False, parallel=1):
     import train as trainmod
 
     done = agg.completed_cells(run_root)
+    todo = []
     for (ds, regime, fold, setting) in cells:
         key = (ds, regime, fold, setting, None)      # main-grid runs have no arm
-        if key in done and not quick:
+        if agg.cell_is_done(done, key) and not quick:
             log.info("skip (done): %s", key)
             status["skipped"].append(list(key))
             continue
-        params = None
-        if setting not in NO_HPO and hpo:
-            cell = f"{ds}_{regime}_{setting}"
-            if cell in hpo:
-                params = hpo[cell]["best_params"]
-            else:
-                log.warning("no HPO entry for %s -- using published defaults "
-                            "(design 6 equal-budget guarantee NOT satisfied)", cell)
+        params, src = resolve_params(ds, regime, setting, hpo, allow_untuned)
+        todo.append((key, params, src))
+
+    if parallel > 1 and todo:
+        # Shared artefacts are built ONCE, before fanning out: the molecular-graph
+        # cache is a hard requirement (design 9.3-4) and two processes writing it
+        # would corrupt it. The per-file locks in data.py are the second line.
+        import data as datamod
+
+        for ds in sorted({k[0] for k, _, _ in todo}):
+            if any(k[3] == "M2_graphdta" for k, _, _ in todo if k[0] == ds):
+                log.info("prebuilding the graph cache for %s before parallel fan-out", ds)
+                datamod.build_graph_cache(datamod.load_bundle(ds, processed_dir), log=log)
+            datamod.ecfp_matrix(datamod.load_bundle(ds, processed_dir))
+            datamod.aac_matrix(datamod.load_bundle(ds, processed_dir))
+        from concurrent.futures import ThreadPoolExecutor
+
+        log.info("running %d cells with %d concurrent worker processes", len(todo),
+                 parallel)
+        payloads = [{"ds": k[0], "regime": k[1], "fold": k[2], "setting": k[3],
+                     "arm": k[4], "params": p, "params_source": s, "quick": quick,
+                     "allow_dirty": allow_dirty, "run_root": run_root,
+                     "splits_dir": splits_dir, "processed_dir": processed_dir,
+                     "workers": parallel}
+                    for (k, p, s) in todo]
+        with ThreadPoolExecutor(max_workers=parallel) as pool:
+            for (k, _, _), res in zip(todo, pool.map(_train_subprocess, payloads)):
+                if res["returncode"] == 0:
+                    status["completed"].append({"cell": list(k), "seconds": res["seconds"],
+                                                "parallel": parallel})
+                else:
+                    log.error("FAILED %s (rc=%s): %s", k, res["returncode"],
+                              res["stderr_tail"] or res["stdout_tail"])
+                    status["failed"].append({"cell": list(k), "error": res["stderr_tail"],
+                                             "stdout": res["stdout_tail"]})
+                write_json(repo_path("results") / "run_all_status.json", status)
+        return
+
+    for (key, params, src) in todo:
+        ds, regime, fold, setting, _ = key
         t0 = time.perf_counter()
         try:
             res = trainmod.run_one(ds, regime, fold, setting, params=params,
                                    quick=quick, allow_dirty=allow_dirty,
                                    run_root=run_root, splits_dir=splits_dir,
-                                   processed_dir=processed_dir)
+                                   processed_dir=processed_dir, params_source=src,
+                                   parallel_workers=1)
             status["completed"].append({"cell": list(key), "run_id": res["run_id"],
                                         "seconds": round(time.perf_counter() - t0, 1)})
         except SystemExit:
@@ -140,10 +240,19 @@ def main(argv=None) -> int:
     ap.add_argument("--splits-dir", type=Path, default=None)
     ap.add_argument("--processed-dir", type=Path, default=None)
     ap.add_argument("--run-root", type=Path, default=None)
+    ap.add_argument("--allow-untuned", action="store_true",
+                    help="DELIBERATE throw-away grid: skip the design 6 HPO gate")
+    ap.add_argument("--allow-mixed-commits", action="store_true",
+                    help="permit resuming into runs made at a different commit")
+    ap.add_argument("--parallel", type=int,
+                    default=int(CFG["runtime"].get("max_parallel_runs", 1)),
+                    help="concurrent worker processes (config.yaml "
+                         "runtime.max_parallel_runs; conservative default 2)")
     a = ap.parse_args(argv)
 
     log = utils.get_logger("run_all", repo_path("runs") / "run_all.log")
     status = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "blocks": a.blocks,
+              "parallel": a.parallel, "allow_untuned": a.allow_untuned,
               "completed": [], "failed": [], "skipped": []}
 
     if a.dry_run:
@@ -172,12 +281,28 @@ def main(argv=None) -> int:
         log.info("R6: 2 settings x %d datasets = %d runs", len(a.datasets),
                  2 * len(a.datasets))
         total += 2 * len(a.datasets)
-        log.info("TOTAL planned runs (GPU + CPU): %d; design 9.2 after revision 2 "
+        log.info("TOTAL planned runs (GPU + CPU): %d; design 9.2 after revision 3 "
                  "budgets 202 GPU runs ~ 25.4 GPU h + ~19.5 CPU h concurrent", total)
+        log.info("concurrency: %d worker process(es) (config.yaml "
+                 "runtime.max_parallel_runs)", a.parallel)
         return 0
 
     git = utils.require_clean_repo(a.allow_dirty)      # design 9.6, once per batch
     log.info("git commit %s (dirty=%s)", git["commit7"], git["dirty"])
+
+    # audit MAJOR-2: a 4-5 day batch must not silently mix two code generations
+    prov = agg.run_provenance(a.run_root)
+    other = sorted(c for c in prov["commits"] if c and c != git["commit"])
+    if other and not a.allow_mixed_commits:
+        raise SystemExit(
+            "ABORT: runs/ already contains runs from other commit(s) "
+            f"{[c[:7] for c in other]} while HEAD is {git['commit7']}. Resuming would "
+            "mix code generations inside one grid with nothing in main_table.csv to "
+            "show it. Either re-run those cells at HEAD, archive runs/, or pass "
+            "--allow-mixed-commits deliberately.")
+    if other:
+        log.warning("resuming across commits %s (--allow-mixed-commits)",
+                    [c[:7] for c in other])
 
     if "preflight" in a.blocks:
         import subprocess
@@ -186,7 +311,12 @@ def main(argv=None) -> int:
         rep = datamod.verify_manifest_checksums(a.splits_dir)
         log.info("split manifests verified against MANIFEST.sha256: %d files, all_ok=%s",
                  rep["n_files_checked"], rep["all_ok"])
-        write_json(repo_path("results") / "manifest_verification.json", rep)
+        # the processed parquets + similarity matrices every manifest indexes into
+        prep = datamod.verify_processed_checksums(a.processed_dir)
+        log.info("processed data verified: %d files, all_ok=%s",
+                 prep["n_files_checked"], prep["all_ok"])
+        write_json(repo_path("results") / "manifest_verification.json",
+                   {"splits": rep, "processed": prep})
 
         log.info("preflight: unit tests")
         tests_dir = Path(__file__).resolve().parent.parent / "tests"
@@ -218,22 +348,28 @@ def main(argv=None) -> int:
 
     sel = repo_path("results") / "hpo_selected.json"
     hpo = utils.read_json(sel) if sel.is_file() else None
-    if hpo is None:
-        log.warning("results/hpo_selected.json missing -- runs will use the published "
-                    "default hyperparameters. Acceptable for a smoke test ONLY.")
+    train_blocks = [b for b in ("cheap", "davis_deep", "kiba_deep", "a5") if b in a.blocks]
+    if hpo is None and train_blocks and not a.allow_untuned:
+        raise SystemExit(
+            "ABORT: results/hpo_selected.json does not exist, so no cell can be "
+            f"trained with a tuned configuration, yet blocks {train_blocks} were "
+            "requested. design 6 requires an equal tuning budget for every setting "
+            "(see resolve_params). Run `--blocks hpo` first, or pass --allow-untuned "
+            "for a deliberately throw-away grid.")
 
+    kw = dict(allow_untuned=a.allow_untuned, parallel=a.parallel)
     if "cheap" in a.blocks:
         run_cells(plan_main_grid(a.datasets, CHEAP, a.regimes, a.splits_dir),
                   hpo, a.quick, a.allow_dirty, status, log, a.splits_dir,
-                  a.processed_dir, a.run_root)
+                  a.processed_dir, a.run_root, **kw)
     if "davis_deep" in a.blocks and "davis" in a.datasets:
         run_cells(plan_main_grid(["davis"], DEEP, a.regimes, a.splits_dir),
                   hpo, a.quick, a.allow_dirty, status, log, a.splits_dir,
-                  a.processed_dir, a.run_root)
+                  a.processed_dir, a.run_root, **kw)
     if "kiba_deep" in a.blocks and "kiba" in a.datasets:
         run_cells(plan_main_grid(["kiba"], DEEP, a.regimes, a.splits_dir),
                   hpo, a.quick, a.allow_dirty, status, log, a.splits_dir,
-                  a.processed_dir, a.run_root)
+                  a.processed_dir, a.run_root, **kw)
 
     if "a5_manifests" in a.blocks:
         import a5_control
@@ -250,7 +386,8 @@ def main(argv=None) -> int:
 
         a5cfg = a5_control.load_a5_config()
         a5_control.run_block(a5cfg, a.datasets, a.quick, a.allow_dirty, hpo,
-                             a.splits_dir, a.processed_dir, a.run_root)
+                             a.splits_dir, a.processed_dir, a.run_root,
+                             allow_untuned=a.allow_untuned, parallel=a.parallel)
         a5_control.decompose(a5cfg, a.datasets, a.run_root, a.splits_dir)
 
     if "r6" in a.blocks:

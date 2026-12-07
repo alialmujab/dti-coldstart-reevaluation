@@ -135,8 +135,7 @@ def _stratified_subsample(
     if need <= 0:
         return np.sort(protected)
     if "y_bin" in stratify_on and rest.size:
-        bins = _y_bins(y[pool], n_bins)[np.searchsorted(np.sort(pool), rest)] \
-            if False else _y_bins(y, n_bins)[rest]
+        bins = _y_bins(y, n_bins)[rest]        # global bin edges, so folds are comparable
         take: list[np.ndarray] = []
         uniq, counts = np.unique(bins, return_counts=True)
         quota = np.floor(counts / rest.size * need).astype(int)
@@ -221,12 +220,30 @@ def build_fold(bundle, control: str, k: int, a5cfg: dict, splits_dir: Path | Non
         "subsample_warm": int(a5cfg["master_seed"]) + 47 * k,
     }
 
-    # --- E(k)
+    # --- every configurable switch is honoured or refused LOUDLY (audit MAJOR-4):
+    #     a parameter that is silently ignored would let the paper report a match it
+    #     never performed.
     if a5cfg["eval_set_source"] != "intersect_random_test":
         raise NotImplementedError(
             f"eval_set_source={a5cfg['eval_set_source']!r} is specified in design "
             "8.5.2 but costs a trained FULL arm per cell, which is NOT budgeted "
             "(design 10 R9c). Refusing silently to spend it.")
+    if a5cfg["val_set"] != "inherit_parent_cold_val":
+        raise NotImplementedError(
+            f"val_set={a5cfg['val_set']!r}: revision 2/3 support only "
+            "'inherit_parent_cold_val', which is what keeps the COLD and WARM "
+            "validation sets identical (design 8.5.2).")
+    if a5cfg["match_distinct_entities"] not in ("exact", "allow_extra", "off"):
+        raise KeyError(a5cfg["match_distinct_entities"])
+    if a5cfg["match_other_side_coverage"] not in ("exact", "off"):
+        raise KeyError(a5cfg["match_other_side_coverage"])
+    if a5cfg["filler_selection"] != "coverage_then_lpt_degree":
+        raise NotImplementedError(
+            f"filler_selection={a5cfg['filler_selection']!r} is not implemented; "
+            "only 'coverage_then_lpt_degree' is (design 8.5.2).")
+    wsf = a5cfg["warm_seen_fraction"]
+    if not (wsf == "all" or (isinstance(wsf, (int, float)) and 0.0 < float(wsf) <= 1.0)):
+        raise ValueError(f"warm_seen_fraction={wsf!r} must be 'all' or a float in (0,1]")
     E = np.intersect1d(cold.test, rnd.test)
     if a5cfg.get("eval_pairs_max"):
         cap = int(a5cfg["eval_pairs_max"])
@@ -241,9 +258,29 @@ def build_fold(bundle, control: str, k: int, a5cfg: dict, splits_dir: Path | Non
     V = cold.val
     U_te = np.unique(g[cold.test])
     U_tr = np.unique(g[cold.train])
-    S = np.setdiff1d(cold.test, E)
+    S_full = np.setdiff1d(cold.test, E)
+    # design 8.2.3 / 8.5.2 `warm_seen_fraction`: by default every pair of an evaluated
+    # entity other than E(k) is eligible for WARM training ("all"); a float f
+    # subsamples each evaluated entity's own pairs to f of its observed degree, which
+    # is the stricter density match § 8.2.3 says a reviewer may ask for.
+    seeds["warm_seen_fraction"] = int(a5cfg["master_seed"]) + 59 * k
+    if wsf == "all":
+        S = S_full
+        wsf_applied = None
+    else:
+        rng_w = np.random.default_rng(seeds["warm_seen_fraction"])
+        keep = []
+        for e in U_te:
+            own = S_full[g[S_full] == e]
+            deg = int((g == e).sum())
+            take = min(own.size, max(1, int(round(float(wsf) * deg))))
+            keep.append(rng_w.choice(own, size=take, replace=False) if own.size else own)
+        S = np.sort(np.concatenate(keep)) if keep else S_full
+        wsf_applied = float(wsf)
     n_fill = int(U_tr.size - U_te.size)
     other_cold = set(o[cold.train].tolist())
+    if a5cfg["match_other_side_coverage"] == "off":
+        other_cold = set()                      # debug only, per design 8.5.2
 
     # --- WARM pool and capacity
     fillers, finfo = _select_fillers(bundle, control, U_tr, U_te, S, n_fill,
@@ -280,15 +317,19 @@ def build_fold(bundle, control: str, k: int, a5cfg: dict, splits_dir: Path | Non
 
     # --- arms
     keys_c = [g, o]
-    cold_train = _stratified_subsample(cold.train, n_star, keys_c, y,
-                                       int(a5cfg["n_y_bins"]), seeds["subsample_cold"],
-                                       a5cfg["stratify_subsample_on"])
+    reuse_cold = deficit_frac <= float(a5cfg["cold_arm_reuse_tolerance_frac"])
+    if reuse_cold:
+        # m9: do not compute a subsample that is then thrown away, and do not record
+        # a seed that influenced nothing
+        cold_train = np.sort(cold.train)
+        seeds.pop("subsample_cold", None)
+    else:
+        cold_train = _stratified_subsample(
+            cold.train, n_star, keys_c, y, int(a5cfg["n_y_bins"]),
+            seeds["subsample_cold"], a5cfg["stratify_subsample_on"])
     warm_train = _stratified_subsample(warm_pool, n_star, keys_c, y,
                                        int(a5cfg["n_y_bins"]), seeds["subsample_warm"],
                                        a5cfg["stratify_subsample_on"])
-    reuse_cold = deficit_frac <= float(a5cfg["cold_arm_reuse_tolerance_frac"])
-    if reuse_cold:
-        cold_train = np.sort(cold.train)
 
     warm_seen_frac = {}
     if U_te.size:
@@ -322,6 +363,10 @@ def build_fold(bundle, control: str, k: int, a5cfg: dict, splits_dir: Path | Non
             "filler_entities": [str(e) for e in fillers],
             "seen_entities": [str(e) for e in U_te],
             "seen_fraction_per_entity": warm_seen_frac,
+            "warm_seen_fraction_config": wsf,
+            "warm_seen_fraction_applied": wsf_applied,
+            "n_eligible_pairs_S": int(S.size),
+            "n_eligible_pairs_S_before_warm_seen_fraction": int(S_full.size),
         },
         "full": {
             "source": "reuse_main_grid",
@@ -352,8 +397,14 @@ def build_fold(bundle, control: str, k: int, a5cfg: dict, splits_dir: Path | Non
         "OTHER_SIDE_COVERAGE_MATCH_EXACT":
             arms["cold"]["n_distinct_other_side_entities"]
             == arms["warm"]["n_distinct_other_side_entities"],
-        "VAL_SET_IDENTICAL": True,          # one V(k) is stored and used by both arms
-        "EVAL_SET_IDENTICAL": True,         # one E(k) is stored and used by all arms
+        # audit MAJOR-5: these two were hard-coded True and could not fail. They are
+        # now actually computed against the parent manifests, so they carry
+        # information and the honest-reporting rule of 8.5.3 means something.
+        "VAL_SET_IDENTICAL": bool(np.array_equal(np.sort(V), np.sort(cold.val))),
+        "EVAL_SET_IDENTICAL": bool(
+            set(E.tolist()) == set(np.intersect1d(cold.test, rnd.test).tolist())
+            if not a5cfg.get("eval_pairs_max")
+            else set(E.tolist()) <= set(np.intersect1d(cold.test, rnd.test).tolist())),
         "EVAL_DISJOINT_FROM_COLD_TRAIN": not (sE & set(cold_train.tolist())),
         "EVAL_DISJOINT_FROM_WARM_TRAIN": not (sE & set(warm_train.tolist())),
         "EVAL_DISJOINT_FROM_FULL_TRAIN": not (sE & set(rnd.train.tolist())),
@@ -553,7 +604,8 @@ def build_all(a5cfg: dict, datasets: list[str], splits_dir: Path | None, log,
 # -------------------------------------------------------------------------- runs
 def run_block(a5cfg: dict, datasets: list[str], quick: bool, allow_dirty: bool,
               hpo: dict | None, splits_dir: Path | None = None,
-              processed_dir: Path | None = None, run_root: Path | None = None) -> list:
+              processed_dir: Path | None = None, run_root: Path | None = None,
+              allow_untuned: bool = False, parallel: int = 1) -> list:
     import train as trainmod
 
     log = utils.get_logger("a5.run")
@@ -573,36 +625,78 @@ def run_block(a5cfg: dict, datasets: list[str], quick: bool, allow_dirty: bool,
                         "design 8.5.3 forbids running on such a manifest.")
                 arms = ["warm"] + (["cold"] if fentry["arms"]["cold"]["source"] == "train"
                                    else [])
-                for arm in arms:
-                    for setting in settings:
+                for setting in settings:
+                    # design 8.2.1 item 2 / 8.2.3: BOTH arms must carry the parent
+                    # cold regime's HPO configuration. "no new HPO" means REUSE, not
+                    # fall back: a hyperparameter difference between the arms is
+                    # loaded directly into nu and the identity nu+delta=T_E would
+                    # still hold, so nothing downstream could ever catch it
+                    # (audit C3 part 3).
+                    cell = f"{ds}_{parent_regime_key(control)}_{setting}"
+                    import run_all as _ra
+
+                    params, src = _ra.resolve_params(
+                        ds, parent_regime_key(control), setting, hpo, allow_untuned)
+                    if params is None and not allow_untuned:
+                        raise SystemExit(
+                            f"ABORT: A5 cell {cell} has no tuned configuration to "
+                            "reuse (design 8.2.1 item 2).")
+                    # the KIBA COLD arm is REUSED from the main grid: verify that the
+                    # already-finished run used exactly these parameters, otherwise
+                    # the two arms would differ invisibly
+                    if fentry["arms"]["cold"]["source"] == "reuse_main_grid":
+                        rec = done.get((ds, parent_regime_key(control), k, setting, None))
+                        if rec is None:
+                            raise SystemExit(
+                                f"ABORT: the COLD arm of {ds}/{control}/f{k}/{setting} "
+                                "is reused from the main grid, but that main-grid cold "
+                                "run does not exist yet. Run the main grid first.")
+                        root = Path(run_root or repo_path("runs"))
+                        reused = _params_of(root / rec["run_id"])
+                        if params is not None and reused != params:
+                            raise SystemExit(
+                                "ABORT: the reused main-grid COLD run "
+                                f"{rec['run_id']} was trained with {reused} while the "
+                                f"WARM arm would use {params}. design 8.2.3 requires "
+                                "identical hyperparameters across the arms.")
+                        if rec.get("params_source") not in (None, src):
+                            raise SystemExit(
+                                f"ABORT: reused COLD run {rec['run_id']} has "
+                                f"params_source={rec['params_source']!r} while the "
+                                f"WARM arm would be {src!r}.")
+                    for arm in arms:
                         key = (ds, regime, k, setting, arm)
-                        if key in done and not quick:
+                        if agg.cell_is_done(done, key) and not quick:
                             log.info("skip (done): %s", key)
                             continue
-                        params = None
-                        if hpo:
-                            cell = f"{ds}_{parent_regime_key(control)}_{setting}"
-                            params = hpo.get(cell, {}).get("best_params")
-                            if params is None:
-                                log.warning("no HPO entry for %s: A5 must reuse the "
-                                            "parent cold regime's configuration "
-                                            "(design 8.2.1 item 2)", cell)
                         res = trainmod.run_one(
                             ds, regime, k, setting, params=params, quick=quick,
                             allow_dirty=allow_dirty, run_root=run_root,
-                            splits_dir=splits_dir, processed_dir=processed_dir, arm=arm)
+                            splits_dir=splits_dir, processed_dir=processed_dir, arm=arm,
+                            params_source=src, parallel_workers=max(1, int(parallel)))
                         out.append(res)
     return out
 
 
 # ------------------------------------------------------------------- decomposition
+def _params_of(run_dir: Path) -> dict:
+    """The resolved hyperparameters of a finished run, from its config.json."""
+    cfg = json.loads((Path(run_dir) / "config.json").read_text(encoding="utf-8"))
+    return dict(cfg.get("params") or {})
+
+
 def _mse_on(run_dir: Path, pair_ids: np.ndarray, y_lookup: np.ndarray) -> float:
     """MSE restricted to `pair_ids`, read from a saved predictions.parquet."""
     p = Path(run_dir) / "predictions.parquet"
-    df = pl.read_parquet(p).filter(pl.col("pair_id").is_in(pair_ids.tolist()))
-    if df.height != pair_ids.size:
-        raise SystemExit(f"ABORT: {p} covers {df.height} of the {pair_ids.size} "
-                         "evaluation pairs -- the arms are not scored on the same set")
+    df = (pl.read_parquet(p)
+          .filter(pl.col("split") == "test")
+          .filter(pl.col("pair_id").is_in(pair_ids.tolist())))
+    got = set(df["pair_id"].to_list())
+    if got != set(pair_ids.tolist()) or df.height != pair_ids.size:
+        raise SystemExit(
+            f"ABORT: {p} covers {df.height} rows / {len(got)} distinct pair_ids of the "
+            f"{pair_ids.size} evaluation pairs -- the arms are not scored on the same "
+            "set (design 8.2.1 property 1)")
     y = df["y"].to_numpy().astype(np.float64)
     f = df["y_pred"].to_numpy().astype(np.float64)
     assert np.allclose(y, y_lookup[df["pair_id"].to_numpy()]), "label mismatch"
@@ -648,6 +742,12 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     cold_src = fentry["arms"]["cold"]["source"]
                     cold = (pick(regime, "cold") if cold_src == "train"
                             else pick(cold_regime))
+                    # design 8.2.2 reconciliation row: this MUST be the MSE on the
+                    # parent cold fold's FULL test block, so it is always taken from
+                    # the main-grid cold run -- never from the matched arm, whose only
+                    # evaluated set is E(k) itself (that bug made the column duplicate
+                    # mse_cold_E on every Davis row).
+                    cold_main = pick(cold_regime)
                     full = pick("random")
                     if not (warm and cold and full):
                         log.info("incomplete arms for %s/%s/f%d/%s -- row skipped "
@@ -658,6 +758,27 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     m_cold = _mse_on(root / cold["run_dir"], E, b.y)
                     m_warm = _mse_on(root / warm["run_dir"], E, b.y)
                     m_full = _mse_on(root / full["run_dir"], E, b.y)
+                    # design 8.2.3: the one row that makes nu interpretable is
+                    # "hyperparameters identical". A difference between the arms is
+                    # loaded straight into nu and the identity would still hold, so no
+                    # other assertion can catch it (audit C3 part 3).
+                    p_cold = _params_of(root / cold["run_dir"])
+                    p_warm = _params_of(root / warm["run_dir"])
+                    if p_cold != p_warm:
+                        raise SystemExit(
+                            "ABORT: the COLD and WARM arms of "
+                            f"{ds}/{control}/f{k}/{setting} were trained with "
+                            f"different hyperparameters.\ncold={p_cold}\nwarm={p_warm}\n"
+                            "design 8.2.3 requires them identical; nu would otherwise "
+                            "absorb a hyperparameter difference invisibly.")
+                    m_cold_full = (float(cold_main["mse"]) if cold_main else None)
+                    if (m_cold_full is not None and cold_src == "train"
+                            and abs(m_cold_full - m_cold) < 1e-12):
+                        raise SystemExit(
+                            "ABORT: the reconciliation column equals mse_cold_E to "
+                            f"machine precision for {ds}/{control}/f{k}/{setting}. The "
+                            "reconciliation value must come from the main-grid cold run "
+                            "scored on the FULL cold test block (design 8.2.2).")
                     T_E = m_cold - m_full
                     nu = m_cold - m_warm
                     delta = m_warm - m_full
@@ -674,7 +795,18 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                         "matched_train_pairs": int(fentry["matched_train_pair_count"]),
                         "deficit_frac": float(fentry["matching"]["deficit_frac"]),
                         "cold_arm_source": cold_src,
-                        "mse_cold_full_test": float(cold["mse"]),
+                        # reconciliation (design 8.2.2): always the main-grid cold run
+                        # on the FULL cold test block. On Davis that run is NOT the
+                        # matched arm (it trains on N_parent rather than N*), which the
+                        # table caption must state.
+                        "mse_cold_full_test": m_cold_full,
+                        "mse_cold_full_test_run_id": (cold_main["run_id"] if cold_main
+                                                      else None),
+                        "mse_cold_full_test_is_matched_arm": False,
+                        "eval_frac_of_cold_test": float(
+                            fentry["reconciliation"]["eval_frac_of_cold_test"]),
+                        "params_identical_cold_warm": True,
+                        "params_cold_warm": json.dumps(p_warm, sort_keys=True),
                         # design 11.0: the two mandatory reference columns, recomputed
                         # on E(k) because E(k) is a subset of the fold
                         "const_floor_mse_E": ref["const_predictor_mse"],

@@ -16,6 +16,7 @@ already on disk -- the resume mechanism for long unattended batches.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -26,6 +27,16 @@ from utils import CFG, repo_path
 
 FLAT_METRICS = ["n", "mse", "rmse", "mae", "ci", "kendall_tau_b", "pearson",
                 "spearman", "rm2", "r2", "r0_2", "pred_std", "y_mean", "pred_mean"]
+
+
+def _config_of(run_dir: Path) -> dict:
+    p = Path(run_dir) / "config.json"
+    if not p.is_file():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
 
 
 def _row_from(run_dir: Path, meta: dict, split: str, block: dict) -> dict:
@@ -39,8 +50,21 @@ def _row_from(run_dir: Path, meta: dict, split: str, block: dict) -> dict:
         "setting": meta["setting"],
         "arm": meta.get("arm"),            # design 8.2.1: cold / warm (A5 runs only)
         "split": split,
-        "quick": "_QUICK" in run_dir.name,
+        # audit MAJOR-1: the flag travels with the row into every table, so a smoke
+        # value can never masquerade as a result
+        "quick": bool("_QUICK" in run_dir.name or meta.get("quick_mode")),
+        "measurement": "_MEASURE" in run_dir.name,
+        "params_source": meta.get("params_source"),
+        "parallel_workers": meta.get("parallel_workers"),
     }
+    cfg = _config_of(run_dir)
+    git = cfg.get("git") or {}
+    row["git_commit"] = git.get("commit")
+    row["git_dirty"] = git.get("dirty")
+    row["manifest_sha256"] = (cfg.get("manifest") or {}).get("sha256")
+    row["params_hash"] = hashlib.sha256(
+        json.dumps(cfg.get("params") or {}, sort_keys=True).encode()).hexdigest()[:16]
+    row["started"] = (cfg.get("env") or {}).get("timestamp")
     # design 11.0: MANDATORY, not optional -- every MSE is printed next to the
     # constant-predictor MSE of the SAME evaluation set and the design 2.5 noise floor
     ref = block.get("reference_levels")
@@ -80,7 +104,18 @@ def _row_from(run_dir: Path, meta: dict, split: str, block: dict) -> dict:
     return row
 
 
-def collect_runs(run_root: Path | None = None, include_quick: bool = False) -> pl.DataFrame:
+CELL_KEYS = ["dataset", "regime", "fold", "setting", "arm", "split"]
+
+
+def collect_runs(run_root: Path | None = None, include_quick: bool = False,
+                 deduplicate: bool = True) -> pl.DataFrame:
+    """One row per (run, evaluated split).
+
+    audit MAJOR-1: if a cell was run twice (a crash-and-restart, a manual `train.py`,
+    a re-run after `--allow-dirty`) the naive glob would count both and compute
+    mean +- SD over the wrong `n`. With `deduplicate=True` the LATEST run of each cell
+    wins and the discarded run-ids are reported by `duplicate_report()`.
+    """
     root = Path(run_root or repo_path("runs"))
     rows = []
     for mpath in sorted(root.glob("*/metrics.json")):
@@ -88,32 +123,90 @@ def collect_runs(run_root: Path | None = None, include_quick: bool = False) -> p
             meta = json.loads(mpath.read_text(encoding="utf-8"))
         except Exception:
             continue
-        if not include_quick and "_QUICK" in mpath.parent.name:
+        name = mpath.parent.name
+        if "_MEASURE" in name:          # hardware-measurement runs are never results
+            continue
+        if not include_quick and "_QUICK" in name:
             continue
         for split, block in (meta.get("metrics", {}) or {}).items():
             rows.append(_row_from(mpath.parent, meta, split, block))
-    return pl.DataFrame(rows) if rows else pl.DataFrame()
+    df = pl.DataFrame(rows) if rows else pl.DataFrame()
+    if df.is_empty() or not deduplicate:
+        return df
+    return (df.sort(["run_id"])
+              .group_by(CELL_KEYS, maintain_order=True).last()
+              .sort(CELL_KEYS))
 
 
-def completed_cells(run_root: Path | None = None) -> set[tuple]:
-    """(dataset, regime, fold, setting, arm) tuples that already have a metrics.json.
+def duplicate_report(run_root: Path | None = None,
+                     include_quick: bool = False) -> dict:
+    raw = collect_runs(run_root, include_quick, deduplicate=False)
+    if raw.is_empty():
+        return {"n_duplicate_cells": 0, "duplicates": []}
+    dup = (raw.group_by(CELL_KEYS)
+              .agg(pl.col("run_id").sort().alias("run_ids"), pl.len().alias("n"))
+              .filter(pl.col("n") > 1))
+    return {"n_duplicate_cells": dup.height,
+            "duplicates": dup.to_dicts(),
+            "policy": "the lexicographically last run_id (= latest timestamp) is kept"}
 
-    `arm` is None for every non-A5 run, so the main grid uses 5-tuples ending in None.
+
+def run_provenance(run_root: Path | None = None) -> dict:
+    """Commits / manifest hashes / parameter sources present in runs/ (MAJOR-2)."""
+    df = collect_runs(run_root, include_quick=False)
+    if df.is_empty():
+        return {"commits": [], "manifest_sha256": [], "params_sources": [],
+                "n_runs": 0}
+    return {
+        "commits": sorted({c for c in df["git_commit"].to_list() if c}),
+        "manifest_sha256": sorted({m for m in df["manifest_sha256"].to_list() if m}),
+        "params_sources": sorted({s for s in df["params_source"].to_list() if s}),
+        "n_runs": int(df["run_id"].n_unique()),
+        "any_dirty": bool(any(df["git_dirty"].to_list())),
+    }
+
+
+def completed_cells(run_root: Path | None = None) -> dict:
+    """Resume index: cell -> provenance of the run that already covers it.
+
+    audit MAJOR-2: the key alone (dataset, regime, fold, setting, arm) cannot tell a
+    stale run from a current one, so the git commit, the manifest SHA-256 and a hash
+    of the resolved hyperparameters are carried alongside and checked by
+    `cell_is_done`.
     """
     df = collect_runs(run_root)
     if df.is_empty():
-        return set()
-    return {
-        (r["dataset"], r["regime"], int(r["fold"]), r["setting"], r["arm"])
-        for r in df.filter(pl.col("split") == "test").iter_rows(named=True)
-    }
+        return {}
+    out = {}
+    for r in df.filter(pl.col("split") == "test").iter_rows(named=True):
+        out[(r["dataset"], r["regime"], int(r["fold"]), r["setting"], r["arm"])] = {
+            "run_id": r["run_id"], "git_commit": r["git_commit"],
+            "manifest_sha256": r["manifest_sha256"], "params_hash": r["params_hash"],
+            "params_source": r["params_source"], "dirty": r["git_dirty"],
+        }
+    return out
+
+
+def cell_is_done(done: dict, key: tuple, git_commit: str | None = None,
+                 manifest_sha256: str | None = None,
+                 params_hash: str | None = None) -> bool:
+    """A cell counts as done only if its provenance still matches (MAJOR-2)."""
+    rec = done.get(tuple(key))
+    if rec is None:
+        return False
+    for want, got in ((git_commit, rec.get("git_commit")),
+                      (manifest_sha256, rec.get("manifest_sha256")),
+                      (params_hash, rec.get("params_hash"))):
+        if want is not None and got is not None and want != got:
+            return False
+    return True
 
 
 def main_table(df: pl.DataFrame) -> pl.DataFrame:
     """mean +- SD over folds (design 1/7: the paper's main table skeleton)."""
     if df.is_empty():
         return df
-    keys = ["dataset", "regime", "arm", "setting", "split"]
+    keys = ["dataset", "regime", "arm", "setting", "split", "quick", "params_source"]
     agg_cols = []
     for m in ["mse", "ci", "pearson", "spearman", "kendall_tau_b", "rm2", "mae",
               "mse_noncensored",
@@ -125,11 +218,51 @@ def main_table(df: pl.DataFrame) -> pl.DataFrame:
         ]
     agg_cols += [
         pl.len().alias("n_folds"),
+        pl.col("fold").sort().cast(pl.String).str.join(",").alias("folds"),
         pl.col("train_seconds").mean().alias("train_seconds_mean"),
         pl.col("n_parameters").max().alias("n_parameters"),
+        pl.col("git_commit").n_unique().alias("n_commits"),
         pl.col("run_id").sort().str.join(";").alias("run_ids"),
     ]
     return df.group_by(keys).agg(agg_cols).sort(keys)
+
+
+def check_table_integrity(df: pl.DataFrame, splits_dir: Path | None = None) -> dict:
+    """audit MAJOR-1: uniqueness, completeness and no mixing. Raises on violation."""
+    import data as datamod
+
+    problems: list[str] = []
+    dupes = (df.group_by(CELL_KEYS).agg(pl.len().alias("n")).filter(pl.col("n") > 1))
+    if dupes.height:
+        problems.append(f"{dupes.height} duplicated cell(s) after deduplication: "
+                        f"{dupes.head(5).to_dicts()}")
+    for col, label in (("quick", "quick/full"), ("params_source", "hyperparameter")):
+        vals = sorted({v for v in df[col].to_list() if v is not None})
+        if len(vals) > 1:
+            problems.append(
+                f"the table mixes {label} provenance {vals}: design 6 / audit MAJOR-1 "
+                "forbid one table containing both. Separate them or purge the "
+                "unwanted runs.")
+    commits = sorted({c for c in df["git_commit"].to_list() if c})
+    expected = {}
+    for (ds, regime) in {(r["dataset"], r["regime"]) for r in df.iter_rows(named=True)}:
+        try:
+            expected[(ds, regime)] = len(datamod.fold_ids(ds, regime, splits_dir))
+        except Exception:
+            expected[(ds, regime)] = None
+    incomplete = []
+    for r in main_table(df).iter_rows(named=True):
+        want = expected.get((r["dataset"], r["regime"]))
+        if want is not None and r["n_folds"] != want:
+            incomplete.append({"dataset": r["dataset"], "regime": r["regime"],
+                               "setting": r["setting"], "arm": r["arm"],
+                               "n_folds": r["n_folds"], "expected": want})
+    rep = {"n_rows": df.height, "commits": commits, "n_commits": len(commits),
+           "incomplete_cells": incomplete, "problems": problems}
+    if problems:
+        raise SystemExit("ABORT: aggregation integrity check failed:\n - "
+                         + "\n - ".join(problems))
+    return rep
 
 
 def main(argv=None) -> int:
@@ -137,6 +270,7 @@ def main(argv=None) -> int:
     ap.add_argument("--run-root", type=Path, default=None)
     ap.add_argument("--results-dir", type=Path, default=None)
     ap.add_argument("--include-quick", action="store_true")
+    ap.add_argument("--splits-dir", type=Path, default=None)
     a = ap.parse_args(argv)
 
     res = Path(a.results_dir or repo_path("results"))
@@ -146,6 +280,15 @@ def main(argv=None) -> int:
         print("no runs found -- nothing aggregated (this is not an error before the "
               "first run)")
         return 0
+    integrity = check_table_integrity(df, a.splits_dir)
+    integrity["duplicates"] = duplicate_report(a.run_root, a.include_quick)
+    integrity["provenance"] = run_provenance(a.run_root)
+    (res / "aggregate_integrity.json").write_text(
+        json.dumps(integrity, indent=2, default=str), encoding="utf-8")
+    if integrity["incomplete_cells"]:
+        print(f"NOTE: {len(integrity['incomplete_cells'])} cell(s) do not yet have the "
+              "manifest's full fold count -- see results/aggregate_integrity.json")
+
     df.write_parquet(res / "all_runs.parquet", compression="zstd")
     df.sort(["dataset", "regime", "setting", "fold", "split"]).write_csv(res / "per_fold.csv")
     mt = main_table(df)
@@ -180,9 +323,9 @@ def main(argv=None) -> int:
               "(design 12 hand-off 8b).")
 
     print(f"{df.height} rows from {df['run_id'].n_unique()} runs -> {res}")
-    print(mt.select(["dataset", "regime", "setting", "split", "mse_mean", "mse_sd",
-                     "const_floor_mse_mean", "noise_floor_mse_mean",
-                     "ci_mean", "n_folds"]).head(30))
+    print(mt.select(["dataset", "regime", "setting", "split", "quick", "params_source",
+                     "mse_mean", "mse_sd", "const_floor_mse_mean",
+                     "noise_floor_mse_mean", "ci_mean", "n_folds"]).head(30))
     return 0
 
 

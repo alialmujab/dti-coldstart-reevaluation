@@ -153,10 +153,14 @@ def tune_cell(
 
     storage = f"sqlite:///{(out_dir / 'study.db').as_posix()}"
     sampler = optuna.samplers.TPESampler(seed=int(CFG["tuning"]["sampler_seed"]))
-    study = optuna.create_study(
-        study_name=cell, direction="minimize", sampler=sampler,
-        storage=storage, load_if_exists=True,
-    )
+    # the SQLite study is a shared file: a second process touching the same cell would
+    # corrupt it, so creation/resumption is serialised by a lock (cells themselves are
+    # independent, so different cells never contend)
+    with utils.file_lock(out_dir / "study.db"):
+        study = optuna.create_study(
+            study_name=cell, direction="minimize", sampler=sampler,
+            storage=storage, load_if_exists=True,
+        )
     done = len([t for t in study.trials
                 if t.state == optuna.trial.TrialState.COMPLETE])
     todo = max(0, n_trials - done)
@@ -196,6 +200,9 @@ def main(argv=None) -> int:
     ap.add_argument("--regimes", nargs="+", default=CFG["runtime"]["regimes"])
     ap.add_argument("--settings", nargs="+", default=TUNABLE)
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--allow-short", action="store_true",
+                    help="accept cells with fewer than B completed trials (design 6 "
+                         "equal-budget guarantee is then NOT satisfied)")
     ap.add_argument("--allow-dirty", action="store_true")
     ap.add_argument("--splits-dir", type=Path, default=None)
     ap.add_argument("--processed-dir", type=Path, default=None)
@@ -220,7 +227,22 @@ def main(argv=None) -> int:
                                 processed_dir=a.processed_dir, hpo_root=a.hpo_root)
                 selected[res["cell"]] = {k: v for k, v in res.items() if k != "trials"}
                 write_json(out_path, selected)
-    log.info("HPO selection written to %s (%d cells)", out_path, len(selected))
+
+    # audit MAJOR-10: nothing used to read `budget_equal`, so a cell that crashed on
+    # trial 7 would silently compete against 12-trial cells -- the asymmetry design 6
+    # calls "not merely untidy but fatal".
+    short = {c: (v.get("n_trials_complete"), v.get("n_trials_target"))
+             for c, v in selected.items() if v.get("budget_equal") is False}
+    if short and not a.allow_short:
+        raise SystemExit(
+            "ABORT: these HPO cells did not complete the equal budget "
+            f"B = {CFG['tuning']['n_trials']}: {short}\n"
+            "Re-run tune.py (the Optuna studies are resumable, so only the missing "
+            "trials are executed), or pass --allow-short to accept the asymmetry "
+            "explicitly -- note that run_all.py will then still refuse the cells "
+            "unless --allow-untuned is also given.")
+    log.info("HPO selection written to %s (%d cells, %d short)", out_path,
+             len(selected), len(short))
     return 0
 
 

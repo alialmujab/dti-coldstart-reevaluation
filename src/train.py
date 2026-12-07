@@ -13,9 +13,10 @@ Implements design.md:
          train_log.csv, stdout.log, ci_validation.json, split_audit.json and (fold 1
          only) best.pt; run-id carries the git commit; the runner refuses to start on
          a dirty working tree
-  * 8.2  for the A5 regimes the SAME trained model is evaluated on `test` (entities
-         seen) and `test_unseen` (entities unseen), which is what makes the
-         novelty / diversity decomposition confound-free
+  * 8.2  for an A5 regime the `--arm` selects the training condition; every arm is
+         evaluated on the SINGLE shared evaluation set E(k) of the manifest, which is
+         what makes the novelty / diversity decomposition exactly additive (revision 2
+         replaced revision 1's two-test-set construction)
 
 CLI:
     python train.py --dataset davis --regime colddrug --fold 1 --setting M1_deepdta
@@ -236,8 +237,6 @@ def train_neural(
     train_seconds = time.perf_counter() - t0
 
     preds = {"test": _predict(model, dt, fold.test, setting, bs, amp_dtype)}
-    if fold.test_unseen is not None:
-        preds["test_unseen"] = _predict(model, dt, fold.test_unseen, setting, bs, amp_dtype)
     infer_t0 = time.perf_counter()
     _ = _predict(model, dt, fold.test[: min(2048, fold.test.size)], setting, bs, amp_dtype)
     infer_seconds = time.perf_counter() - infer_t0
@@ -270,11 +269,8 @@ def fit_tree(setting: str, enc, fold, params: dict, seed: int, log) -> dict:
     log.info("%s fitted in %.1f s on X%s (fallback=%s)", setting, train_seconds,
              Xtr.shape, info["fallback_used"])
     preds = {}
-    for name, idx in (("test", fold.test), ("test_unseen", fold.test_unseen)):
-        if idx is None:
-            continue
-        X = datamod.pair_feature_matrix(enc, idx, view).astype(np.float32)
-        preds[name] = model.predict(X).astype(np.float64)
+    X = datamod.pair_feature_matrix(enc, fold.test, view).astype(np.float32)
+    preds = {"test": model.predict(X).astype(np.float64)}
     n_nodes = None
     try:
         n_nodes = int(sum(t.tree_.node_count for t in model.estimators_))
@@ -300,10 +296,7 @@ def run_analytic(setting: str, enc, fold, log) -> dict:
     preds, info = {}, {}
     t0 = time.perf_counter()
     if setting == "Z1_constant":
-        for name, idx in (("test", fold.test), ("test_unseen", fold.test_unseen)):
-            if idx is None:
-                continue
-            preds[name], info = constant_predictor(y[fold.train], idx.size)
+        preds["test"], info = constant_predictor(y[fold.train], fold.test.size)
     elif setting == "Z2_nn_copy":
         side = "target" if fold.regime in ("coldtarget", "a5-C2") else "drug"
         b = enc.bundle
@@ -315,9 +308,6 @@ def run_analytic(setting: str, enc, fold, log) -> dict:
                 b, CFG["evaluation"].get("identity_convention", "alnlen"))
             pos = datamod.group_positions(b, "target")
         preds["test"], info = nn_copy_predict(enc, fold, side, sim, pos)
-        if fold.test_unseen is not None:
-            preds["test_unseen"], _ = nn_copy_predict(enc, fold, side, sim, pos,
-                                                      test_idx=fold.test_unseen)
     else:
         raise KeyError(setting)
     log.info("%s computed in %.2f s", setting, time.perf_counter() - t0)
@@ -339,7 +329,6 @@ def _subsample_fold(fold: datamod.Fold, n: int, seed: int) -> datamod.Fold:
     fold.train = take(fold.train)
     fold.val = take(fold.val)
     fold.test = take(fold.test)
-    fold.test_unseen = take(fold.test_unseen)
     return fold
 
 
@@ -357,20 +346,21 @@ def run_one(
     tag: str | None = None,
     save_checkpoint: bool | None = None,
     arm: str | None = None,
+    params_source: str = "default",
+    parallel_workers: int = 1,
 ) -> dict:
     if setting not in ALL_SETTINGS:
         raise KeyError(f"unknown setting {setting!r}; known: {ALL_SETTINGS}")
     git = utils.require_clean_repo(allow_dirty)          # design 9.6 git gate
     datamod.verify_manifest_checksums(splits_dir)        # design 4.4 checksum gate
+    processed_rep = datamod.verify_processed_checksums(processed_dir)  # MAJOR-9
     # design 9.6 seed formula with the manifests' zero-based fold ids; design 8.2.3
     # makes the A5 seed a function of (fold, setting, arm)
     seed = utils.seed_for(fold_id, setting) + (0 if arm is None
                                                else 500_000 * (1 + ARMS.index(arm)))
     utils.set_seed(seed)
 
-    run_id = utils.make_run_id(dataset, regime, fold_id, setting, git["commit7"])
-    if arm:
-        run_id = f"{run_id}_arm-{arm}"
+    run_id = utils.make_run_id(dataset, regime, fold_id, setting, git["commit7"], arm)
     if tag:
         run_id = f"{run_id}_{tag}"
     if quick:
@@ -394,8 +384,13 @@ def run_one(
     enc = datamod.prepare_fold_features(
         bundle, fold, need_graphs=(setting == "M2_graphdta"), log=log
     )
-    params = dict(params or default_params(setting))
-    log.info("params %s", params)
+    if params is None:
+        # design 6 / audit C3: an untuned run must be an explicit decision, never a
+        # silent fallback. `params_source` records which it was and aggregate.py
+        # refuses to build a table from a mixture.
+        params = default_params(setting)
+        params_source = "default" if params_source in (None, "hpo") else params_source
+    log.info("params %s (source=%s)", params, params_source)
 
     # --- step 6: train
     timings: dict = {}
@@ -415,7 +410,8 @@ def run_one(
     ci_val: dict = {}
     pred_rows = []
     for split_name, pred in res["preds"].items():
-        idx = fold.test if split_name == "test" else fold.test_unseen
+        assert split_name == "test", split_name   # one evaluated split per run
+        idx = fold.test
         yv = y_all[idx]
         metrics_out[split_name] = M.all_metrics(
             yv, pred,
@@ -461,9 +457,20 @@ def run_one(
         "fold": fold_id,
         "setting": setting,
         "arm": arm,
+        "a5_arm": arm,                       # design 9.6 key name
+        "a5_manifest_sha256": (fold.manifest_sha256 if regime.startswith("a5-")
+                               else None),
+        "matched_train_pair_count": fold.info.get("matched_train_pair_count"),
         "setting_index": utils.seed_for(0, setting),
         "seed": seed,
         "params": params,
+        "params_source": params_source,
+        "parallel": {"workers": int(parallel_workers),
+                     "ran_in_parallel": int(parallel_workers) > 1,
+                     "note": "with cudnn.benchmark=True results are not bit-wise "
+                             "reproducible; the degree of concurrency is recorded so a "
+                             "replicator knows the conditions (design 9.6)"},
+        "processed_data": processed_rep["digests"],
         "fixed_training": dict(CFG["training"]),
         "quick_mode": bool(quick),
         "git": git,
@@ -475,7 +482,9 @@ def run_one(
     write_json(run_dir / "env.json", utils.env_report())
     write_json(run_dir / "metrics.json", {
         "run_id": run_id, "dataset": dataset, "regime": regime, "fold": fold_id,
-        "setting": setting, "arm": arm, "cost": res["cost"], "timings": timings,
+        "setting": setting, "arm": arm, "params_source": params_source,
+        "params": params, "parallel_workers": int(parallel_workers),
+        "cost": res["cost"], "timings": timings,
         "splits": {k: int(v.size) for k, v in
                    (("train", fold.train), ("val", fold.val), ("test", fold.test))},
         # the measured truncation cost travels with every run: these numbers are
@@ -525,12 +534,19 @@ def main(argv=None) -> int:
     ap.add_argument("--tag", default=None)
     ap.add_argument("--arm", default=None, choices=ARMS,
                     help="required for the A5 regimes a5-C1 / a5-C2 (design 8.2.1)")
+    ap.add_argument("--params-source", default=None,
+                    choices=["hpo", "default", "explicit", "measurement"],
+                    help="recorded in config.json; aggregate.py refuses a mixture")
+    ap.add_argument("--parallel-workers", type=int, default=1,
+                    help="how many runs were executing concurrently (recorded)")
     a = ap.parse_args(argv)
+    src = a.params_source or ("explicit" if a.params_json else "default")
     out = run_one(
         a.dataset, a.regime, a.fold, a.setting,
         params=json.loads(a.params_json) if a.params_json else None,
         quick=a.quick, allow_dirty=a.allow_dirty, run_root=a.run_root,
         splits_dir=a.splits_dir, processed_dir=a.processed_dir, tag=a.tag, arm=a.arm,
+        params_source=src, parallel_workers=a.parallel_workers,
     )
     print(json.dumps({k: v for k, v in out.items() if k != "metrics"}, indent=2))
     return 0

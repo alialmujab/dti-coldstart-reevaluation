@@ -21,6 +21,7 @@ import pytest
 
 import a5_control as A5
 import data as datamod
+import metrics as M  # noqa: F401  (imported so the module is exercised on load)
 from utils import repo_path
 
 DATASETS = ["davis", "kiba"]
@@ -58,18 +59,83 @@ def test_config_file_carries_every_design_8_5_2_key(a5cfg):
     assert a5cfg["assert_identity"] is True
 
 
-def test_config_is_the_only_source_of_matching_parameters():
-    """A grep-style guard: the numeric matching constants must not appear in code."""
+def test_every_a5_parameter_is_actually_consulted(a5cfg):
+    """audit MAJOR-4: a grep for literals cannot see a key that is never READ, and six
+    keys were inert while README claimed otherwise. This test is behavioural: each
+    switch must either change the built manifest or raise.
+    """
+    import copy
+
+    import a5_control as A5mod
+
+    b = datamod.load_bundle("davis")
+    log = __import__("utils").get_logger("test.a5param")
+    base = A5mod.build_fold(b, "C1", 0, a5cfg, None, log)
+
+    # (a) keys whose non-default value must RAISE rather than be ignored
+    for key, bad in (("eval_set_source", "random_subset_of_cold_test"),
+                     ("val_set", "fresh_random_val"),
+                     ("filler_selection", "random"),
+                     ("warm_seen_fraction", 2.0),
+                     ("match_other_side_coverage", "nonsense"),
+                     ("match_distinct_entities", "nonsense")):
+        cfg = copy.deepcopy(a5cfg)
+        cfg[key] = bad
+        with pytest.raises((NotImplementedError, ValueError, KeyError)):
+            A5mod.build_fold(b, "C1", 0, cfg, None, log)
+
+    # (b) keys whose value must CHANGE the manifest
+    cfg = copy.deepcopy(a5cfg)
+    cfg["warm_seen_fraction"] = 0.5
+    changed = A5mod.build_fold(b, "C1", 0, cfg, None, log)
+    assert changed["arms"]["warm"]["warm_seen_fraction_applied"] == 0.5
+    assert (changed["arms"]["warm"]["n_eligible_pairs_S"]
+            < base["arms"]["warm"]["n_eligible_pairs_S"])
+
+    cfg = copy.deepcopy(a5cfg)
+    cfg["eval_pairs_max"] = 800
+    capped = A5mod.build_fold(b, "C1", 0, cfg, None, log)
+    assert len(capped["eval_pairs"]) == 800 < len(base["eval_pairs"])
+
+    cfg = copy.deepcopy(a5cfg)
+    cfg["eval_pairs_min"] = 10**9
+    with pytest.raises(SystemExit):
+        A5mod.build_fold(b, "C1", 0, cfg, None, log)
+
+    cfg = copy.deepcopy(a5cfg)
+    cfg["cold_arm_reuse_tolerance_frac"] = 0.99      # everything becomes reusable
+    reused = A5mod.build_fold(b, "C1", 0, cfg, None, log)
+    assert reused["arms"]["cold"]["source"] == "reuse_main_grid"
+    assert base["arms"]["cold"]["source"] == "train"
+    assert "subsample_cold" not in reused["seeds"]   # m9: no seed that did nothing
+
+    cfg = copy.deepcopy(a5cfg)
+    cfg["match_train_pairs"] = "exact_by_extra_entities"
+    exact = A5mod.build_fold(b, "C1", 0, cfg, None, log)
+    assert (exact["matching"]["deficit_pairs"]
+            <= base["matching"]["deficit_pairs"])
+    assert "extra_filler_entities" in exact["filler_selection_info"]
+
+
+def test_the_two_formerly_hardcoded_flags_are_computed(a5cfg):
+    """audit MAJOR-5: VAL_SET_IDENTICAL / EVAL_SET_IDENTICAL were literal `True`."""
     src = (repo_path("") / "src" / "a5_control.py").read_text(encoding="utf-8")
-    for literal in ("0.005", "eval_pairs_min = 500", "n_folds = 3", "= 1e-9"):
-        assert literal not in src, f"{literal!r} is hard-coded in a5_control.py"
-    # every matching decision must be read from the config dict
-    for key in ("cold_arm_reuse_tolerance_frac", "match_train_pairs", "eval_pairs_min",
-                "stratify_subsample_on", "identity_tolerance"):
-        assert f'a5cfg["{key}"]' in src or f'a5cfg.get("{key}"' in src, key
-    # 0.6857 appears only inside the SUPERSEDED_REASON message (a historical fact
-    # about the old manifests), never as a parameter:
-    assert src.count("0.6857") == 1 and "SUPERSEDED_REASON" in src
+    assert '"VAL_SET_IDENTICAL": True' not in src
+    assert '"EVAL_SET_IDENTICAL": True' not in src
+    import a5_control as A5mod
+
+    b = datamod.load_bundle("davis")
+    log = __import__("utils").get_logger("test.a5flags")
+    f = A5mod.build_fold(b, "C1", 0, a5cfg, None, log)
+    assert f["matching"]["VAL_SET_IDENTICAL"] is True
+    assert f["matching"]["EVAL_SET_IDENTICAL"] is True
+    # and they can be made false: a capped E(k) is no longer the full intersection
+    import copy
+
+    cfg = copy.deepcopy(a5cfg)
+    cfg["eval_pairs_max"] = 800
+    g = A5mod.build_fold(b, "C1", 0, cfg, None, log)
+    assert set(g["eval_pairs"]) < set(f["eval_pairs"])
 
 
 @pytest.mark.parametrize("ds", DATASETS)
@@ -192,7 +258,7 @@ def test_loader_requires_an_arm_and_refuses_reused_arms():
         datamod.load_fold("davis", "a5-C1", 0)                 # no arm
     f = datamod.load_fold("davis", "a5-C1", 0, arm="warm")
     assert f.info["arm"] == "warm" and f.test.size == 1265
-    assert f.train.size == 1265 + 0 or f.train.size == 19067
+    assert f.train.size == 19067          # N*(0) of design 8.2.4, Davis C1 fold 0
     with pytest.raises(SystemExit):
         datamod.load_fold("kiba", "a5-C1", 0, arm="cold")      # reuse_main_grid
     with pytest.raises(SystemExit):
@@ -209,20 +275,132 @@ def test_train_time_leakage_assertions_for_both_arms():
     assert rep["all_passed"] and rep["checks"]["a5_cold_contains_no_evaluated_entity"]
 
 
-def test_decomposition_is_an_exact_identity():
-    """design 8.2.2: because all three arms are scored on the SAME pairs, the two
-    differences telescope. Checked arithmetically on synthetic predictions."""
-    rng = np.random.default_rng(0)
-    y = rng.uniform(5, 10, 500)
-    p_cold = y + rng.normal(0, 0.9, 500)
-    p_warm = y + rng.normal(0, 0.5, 500)
-    p_full = y + rng.normal(0, 0.3, 500)
-    mse = lambda p: float(np.mean((p - y) ** 2))
-    T_E = mse(p_cold) - mse(p_full)
-    nu = mse(p_cold) - mse(p_warm)
-    delta = mse(p_warm) - mse(p_full)
-    assert abs(nu + delta - T_E) < 1e-12
-    assert nu > 0 and delta > 0
+def _fake_run(root, run_id, dataset, regime, fold, setting, arm, pairs, y, pred,
+              params, mse=None):
+    """Write a minimal but REAL run directory (the three files decompose() reads)."""
+    import polars as pl
+
+    d = root / run_id
+    d.mkdir(parents=True, exist_ok=True)
+    pl.DataFrame({"split": ["test"] * len(pairs),
+                  "pair_id": list(map(int, pairs)),
+                  "drug_id": ["d"] * len(pairs), "target_id": ["t"] * len(pairs),
+                  "y": list(map(float, y)), "y_pred": list(map(float, pred)),
+                  "is_censored": [False] * len(pairs)}).write_parquet(
+        d / "predictions.parquet")
+    (d / "config.json").write_text(json.dumps({
+        "run_id": run_id, "params": params, "git": {"commit": "0" * 40},
+        "manifest": {"sha256": "x" * 64}, "env": {"timestamp": "2026-01-01T00:00:00"},
+    }), encoding="utf-8")
+    m = float(np.mean((np.asarray(pred) - np.asarray(y)) ** 2)) if mse is None else mse
+    (d / "metrics.json").write_text(json.dumps({
+        "run_id": run_id, "dataset": dataset, "regime": regime, "fold": fold,
+        "setting": setting, "arm": arm, "params_source": "hpo", "params": params,
+        "metrics": {"test": {
+            "global": {"n": len(pairs), "mse": m, "ci": 0.7, "pearson": 0.5,
+                       "spearman": 0.5, "kendall_tau_b": 0.4, "rm2": 0.3,
+                       "ci_components": {"Z": 1, "tied_pred": 0,
+                                         "n_pairs_tied_label": 0}},
+            "reference_levels": {"const_predictor_mse": 1.0,
+                                 "const_predictor_best_mse": 1.0,
+                                 "noise_floor": {"mse_floor": 0.0,
+                                                 "n_pairs_in_multi_cells": 0},
+                                 "ci_ceiling": {"ci_ceiling": 1.0}},
+        }},
+    }), encoding="utf-8")
+    return d
+
+
+def test_decompose_really_runs_and_the_identity_holds(tmp_path, a5cfg):
+    """audit MAJOR-6: the previous test only re-derived `a-c = (a-b)+(b-c)` from its
+    own arithmetic and never touched `decompose()` or `_mse_on`. This one writes three
+    real run directories for an existing fold-cell, calls `decompose()`, and checks
+    the published columns.
+    """
+    import a5_control as A5mod
+
+    man = datamod.read_manifest("davis", "a5-C1")
+    fentry = man["folds"][0]
+    E = np.asarray(fentry["eval_pairs"], dtype=np.int64)
+    b = datamod.load_bundle("davis")
+    y = b.y[E]
+    rng = np.random.default_rng(3)
+    setting = a5cfg["settings_map"]["M3"]
+    params = {"hidden": 512, "lr": 0.001, "dropout": 0.2, "n_layers": 3}
+    root = tmp_path / "runs"
+    _fake_run(root, "A_cold", "davis", "a5-C1", 0, setting, "cold", E, y,
+              y + rng.normal(0, 0.9, E.size), params)
+    _fake_run(root, "B_warm", "davis", "a5-C1", 0, setting, "warm", E, y,
+              y + rng.normal(0, 0.5, E.size), params)
+    _fake_run(root, "C_full", "davis", "random", 0, setting, None, E, y,
+              y + rng.normal(0, 0.3, E.size), params)
+    # the main-grid cold run: a LARGER test block (the full cold fold), so the
+    # reconciliation column cannot coincide with mse_cold_E (audit C2)
+    cold_test = np.asarray(
+        datamod.load_fold("davis", "colddrug", 0).test, dtype=np.int64)
+    _fake_run(root, "D_coldmain", "davis", "colddrug", 0, setting, None, cold_test,
+              b.y[cold_test], b.y[cold_test] + rng.normal(0, 1.1, cold_test.size),
+              params)
+
+    out = tmp_path / "a5_decomposition.csv"
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=out)
+    assert out.is_file() and tab.height == 1
+    r = tab.row(0, named=True)
+    assert r["identity_residual"] < 1e-9
+    assert r["nu"] + r["delta"] == pytest.approx(r["T_E"], abs=1e-12)
+    assert r["n_eval"] == E.size
+    assert r["run_id_cold"] == "A_cold" and r["run_id_warm"] == "B_warm"
+    assert r["run_id_full"] == "C_full"
+    # C2: the reconciliation column comes from the main-grid cold run on the FULL
+    # cold test block and therefore differs from mse_cold_E
+    assert r["mse_cold_full_test_run_id"] == "D_coldmain"
+    assert r["mse_cold_full_test"] != pytest.approx(r["mse_cold_E"], abs=1e-9)
+    assert r["mse_cold_full_test_is_matched_arm"] is False
+    assert 0.0 < r["eval_frac_of_cold_test"] < 1.0
+    # design 11.0: the floors are recomputed on E(k)
+    assert r["const_floor_mse_E"] > 0 and r["noise_floor_mse_E"] >= 0
+
+
+def test_decompose_aborts_when_the_arms_differ_in_hyperparameters(tmp_path, a5cfg):
+    """audit C3 part 3: a hyperparameter difference between COLD and WARM is loaded
+    straight into nu and the identity still holds, so this gate is the only thing
+    that can catch it."""
+    import a5_control as A5mod
+
+    man = datamod.read_manifest("davis", "a5-C1")
+    E = np.asarray(man["folds"][0]["eval_pairs"], dtype=np.int64)
+    b = datamod.load_bundle("davis")
+    y = b.y[E]
+    setting = a5cfg["settings_map"]["M3"]
+    root = tmp_path / "runs"
+    _fake_run(root, "A_cold", "davis", "a5-C1", 0, setting, "cold", E, y, y,
+              {"hidden": 512})
+    _fake_run(root, "B_warm", "davis", "a5-C1", 0, setting, "warm", E, y, y,
+              {"hidden": 1024})          # <-- different
+    _fake_run(root, "C_full", "davis", "random", 0, setting, None, E, y, y,
+              {"hidden": 512})
+    with pytest.raises(SystemExit):
+        A5mod.decompose(a5cfg, ["davis"], run_root=root,
+                        out_csv=tmp_path / "x.csv")
+
+
+def test_mse_on_rejects_a_mismatched_evaluation_set(tmp_path, a5cfg):
+    """audit MAJOR-6 / m4: `_mse_on` must refuse an arm that is missing even one
+    evaluation pair, and must only read `split == "test"` rows."""
+    import a5_control as A5mod
+
+    man = datamod.read_manifest("davis", "a5-C1")
+    E = np.asarray(man["folds"][0]["eval_pairs"], dtype=np.int64)
+    b = datamod.load_bundle("davis")
+    root = tmp_path / "runs"
+    short = E[:-1]
+    d = _fake_run(root, "short", "davis", "a5-C1", 0, "M3_mlp", "warm", short,
+                  b.y[short], b.y[short], {})
+    with pytest.raises(SystemExit):
+        A5mod._mse_on(d, E, b.y)
+    full = _fake_run(root, "full", "davis", "a5-C1", 0, "M3_mlp", "warm", E,
+                     b.y[E], b.y[E], {})
+    assert A5mod._mse_on(full, E, b.y) == pytest.approx(0.0)
 
 
 def test_identity_tolerance_is_configured_not_hard_coded(a5cfg):

@@ -1,8 +1,8 @@
 {
   "design_ref": "design.md 2.5 (definition), 2.5.3 (values), 11.0 (reporting), 12 hand-off 8b",
-  "generated": "2026-12-07T15:37:10",
+  "generated": "2026-12-08T00:27:43",
   "git": {
-    "commit": "5fa474f6e43748f86bcb5b5d933634a0663ac29c"
+    "commit": "29bd2362c5e2e54777ca8a4aa1d5bea4cba9847c"
   },
   "unit": "cell = (drug_group, target_group)",
   "datasets": {
@@ -23,13 +23,14 @@
       "floor_pct_of_const_predictor": 4.0264,
       "noncensored": {
         "n_pairs": 9125,
+        "mse_floor": 0.07123717075570052,
+        "mse_floor_full_opt": 0.08412688715928819,
         "mse_floor_cellmeans_from_subset": 0.07123717075570052,
         "mse_floor_cellmeans_from_whole_dataset": 0.08412688715928819,
-        "mse_floor": 0.08412688715928819,
         "const_predictor_mse": 1.0962515377508952,
         "ci_ceiling": 0.99990745093058,
-        "which_matches_design_2_5_3": "mse_floor_cellmeans_from_whole_dataset",
-        "note": "design 2.5.3 quotes 0.08413 for the Davis non-censored subset; that value is reproduced ONLY with the cell means taken over the whole dataset, i.e. the floor of a single function that must also fit the censored members of the same cell -- which is the actual constraint on our models, since one model is scored on the whole fold. Applying the formula of 2.5.2 literally to the subset (means from S) gives the smaller 0.07124. Both are reported; the paper must say which it prints."
+        "published_bound": "mse_floor (means from S, design 2.5.2 rev 3)",
+        "note": "`mse_floor` (0.07124) is the ceiling the paper prints for the A6 non-censored row: y_bar_c is computed inside the evaluated subset, so no function of (SMILES, sequence) can score below it on that subset. `mse_floor_full_opt` (0.08413) uses cell means from the WHOLE dataset and is the error of a model emitting the dataset-optimal constant per cell while graded only on the subset: it is a REFERENCE, it is always >= the bound, it is NOT a lower bound and it must never be called irreducible (design 2.5.2, revision 3 item D2). Revision 2 of this script published the full-opt value under the canonical key; that is fixed here."
       }
     },
     "kiba": {

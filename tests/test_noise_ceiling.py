@@ -105,24 +105,52 @@ def test_kiba_values_reproduce_design_2_5_3(measured):
     assert k["median_spread_conflicting_cells"] == pytest.approx(0.410, abs=5e-4)
 
 
-def test_davis_noncensored_floor_both_readings(measured):
-    """design 2.5.3 quotes 0.08413 for the Davis non-censored subset. That value needs
-    the cell means of the WHOLE dataset; the literal 2.5.2 formula applied to the
-    subset gives 0.07124. Both are reported and the JSON says which is which."""
+def test_davis_noncensored_floor_is_the_within_subset_bound(measured):
+    """design 2.5.2/2.5.3/11.0 (revision 3, item D2): the published ceiling for the
+    Davis non-censored subset is **0.07124**, computed with y_bar_c inside the
+    evaluated subset. 0.08413 is `MSE_floor^(full-opt)`, a reference that is NOT a
+    bound and must never be called irreducible.
+
+    This test is written against the specification, so it FAILS if anyone restores the
+    superseded reading under the canonical key.
+    """
     nc = measured["davis"]["noncensored"]
     assert nc["n_pairs"] == 9125
-    assert nc["mse_floor_cellmeans_from_whole_dataset"] == pytest.approx(0.08413, abs=5e-6)
-    assert nc["mse_floor_cellmeans_from_subset"] == pytest.approx(0.07124, abs=5e-6)
-    assert nc["mse_floor"] == nc["mse_floor_cellmeans_from_whole_dataset"]
+    assert nc["mse_floor"] == pytest.approx(0.07124, abs=5e-6)
+    assert nc["mse_floor_full_opt"] == pytest.approx(0.08413, abs=5e-6)
+    # the direction revision 3 proves: the full-opt quantity can only be larger
+    assert nc["mse_floor"] <= nc["mse_floor_full_opt"]
+    assert nc["published_bound"].startswith("mse_floor")
+    assert "not a lower" in nc["note"].lower() or "NOT a lower" in nc["note"]
+    assert "never be called irreducible" in nc["note"]
+    assert "which_matches_design_2_5_3" not in nc
     assert nc["const_predictor_mse"] == pytest.approx(1.0963, abs=5e-5)
 
 
-def test_floor_is_below_every_published_davis_mse(measured):
-    """The licensed claim of design 2.5.3 item 1, as an arithmetic check only: the
-    floor is ~19 % of the best Davis MSE in the frontier table (HiF-DTA 0.1654)."""
+def test_full_opt_is_never_below_the_bound_on_random_folds(measured):
+    """The same inequality, exercised through the per-fold path: on the random folds
+    cells straddle the boundary, so the two readings differ and the whole-dataset one
+    is the larger."""
+    b = datamod.load_bundle("davis")
+    log = __import__("utils").get_logger("test.nc2")
+    rows = [r for r in NC.per_fold(b, ["random"], None, log)]
+    for r in rows:
+        assert r["mse_floor_cellmeans_from_whole_dataset"] >= r["mse_floor"]
+        assert r["duplicate_input_leakage_term"] == pytest.approx(
+            r["mse_floor_cellmeans_from_whole_dataset"] - r["mse_floor"], abs=1e-12)
+
+
+def test_floor_versus_published_davis_mse_is_a_diagnostic_not_a_gate(measured):
+    """audit m2: the comparison of design 2.5.3 item 1 uses literature MSEs that are
+    THIRD-PARTY TRANSCRIPTIONS (HiF-DTA restating GraphDTA/DeepDTA) and that § 11.3
+    item 2 still requires `citation-verifier` to read from Oztuerk et al. Table 2/3
+    and Nguyen et al. Table 2. A pending number must not be load-bearing, so this is
+    reported, not asserted."""
     floor = measured["davis"]["mse_floor_all_pairs"]
-    assert 0.18 < floor / 0.1654 < 0.20
-    assert 0.11 < floor / 0.261 < 0.13          # DeepDTA 0.261
+    ratios = {"vs_HiF-DTA_0.1654_UNVERIFIED": floor / 0.1654,
+              "vs_DeepDTA_0.261_UNVERIFIED": floor / 0.261}
+    print("diagnostic (not a gate), pending citation-verifier:", ratios)
+    assert floor > 0            # the only thing this test is allowed to enforce
 
 
 def test_per_fold_floors_exist_and_are_bounded(measured):
