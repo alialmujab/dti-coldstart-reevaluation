@@ -10,6 +10,15 @@
 
 ## Changelog
 
+### Revision 3 — 2026-12-07 (`experiment-designer`) — two corrections to revision 2, both raised by `ml-engineer`'s actual run and **both decided against this document**
+
+| # | Correction | Resolution |
+|---|---|---|
+| D1 | **The Davis C2 (cold-target) WARM capacities in § 8.2.4 were wrong.** `ml-engineer` could not reproduce 20,505 / 20,694 / 19,757 and reported 20,369 / 20,286 / 20,165 instead. **He is right; the error was mine.** The check script behind revision 2 built its degree map by zipping the keys of one `group_by(...).len()` call with the values of a *second*, independent call; `polars` does not guarantee a stable group order across calls, so the per-group degrees were scrambled. Davis C1 was immune (every drug degree is exactly 442) and KIBA was immune (17–20 % headroom), which is why 10 of the 12 fold-cells matched. The corrected derivation was re-run with a single `group_by` and now reproduces his numbers exactly, with an independent sanity bound: the 74 dropped groups of Davis C2 f0 must carry ≥ 74 × 68 = 5,032 pairs, so the capacity cannot exceed 20,536 − 5,032 = 20,504 … and with the real degrees it is 20,369. My 20,505 violated that bound by construction. | § 8.2.4 table and its consequences rewritten with **20,369 / 20,286 / 20,165** (deficit **+0.81 / +1.22 / +2.13 %**). All three Davis C2 folds now exceed `cold_arm_reuse_tolerance_frac = 0.005`, so **all 6 Davis fold-cells need a trained COLD arm**, not 4. Also corrects the KIBA capacities (94,924 / 94,880 / 94,883 and 96,689 / 97,164 / 96,695 — the *conclusion* "exact match, 0.00 % deficit" is unchanged, only the headroom figures). |
+| D2 | **The Davis non-censored noise floor 0.08413 was computed by a different rule than § 2.5.2 states.** Applying § 2.5.2 literally to the non-censored subset gives **0.07124**; 0.08413 only appears if the cell means are taken from the *whole* dataset and then scored on the subset. **`ml-engineer` is right**, and the literal reading is also the only defensible one: a *lower bound on achievable MSE* must be the minimum over all constants a cell can emit, which is the subset's own cell mean. Taking means from outside the evaluated set both uses out-of-set information and **inflates** the "irreducible" quantity (0.08413 > 0.07124 always, since the subset mean is the minimiser). | § 2.5.2 now states explicitly that `ȳ_c` is **always** computed within the evaluated set `S`. **The reference ceiling for the Davis non-censored subset is 0.07124** and that is what the paper prints. 0.08413 is kept as a separate, differently-named diagnostic `MSE_floor^(full-opt)` for the A6 row only (our models *are* trained on the full dataset), explicitly labelled as **not a bound**. |
+
+Budget consequence of D1: Davis matched-COLD arm goes from 16 to **24 runs** (18 GPU + 6 CPU) → A5 **5.8 GPU h** → total **≈ 25.8 GPU h** (+1.1 h, +4.5 % over the approved 24.7 h). § 9.2, § 9.4, § 9.5 and § 13 item 10 updated. Nothing else in revision 2 changed: `ml-engineer` reproduced every other number, 70 tests pass, all 18 `matching` flags are `true` on all 12 fold-cells, and `ν + δ − T_E < 1e-12`.
+
 ### Revision 2 — 2026-12-07 (`experiment-designer`)
 
 | # | Change | Why / source |
@@ -22,7 +31,7 @@
 | C6 | **New § 2.5: irreducible label-noise ceiling**, with the exact definition, the locally measured values, and where it must appear in the Results. | Conflict statistics measured by `dataset-curator` (`data-card.md` § 6); the ceiling itself measured here (§ 2.5), script in § 2.5.4 |
 | C7 | **GraphDTA year corrected to 2021** (Bioinformatics 37:1140–1147) wherever this document said 2020. | CrossRef, verified live 2026-12-05, `data-card.md` § 3 |
 | C8 | **New § 11.0: locally measured floors.** Constant-predictor MSE — Davis **0.8005** (all pairs), Davis **1.0963** (non-censored subset), KIBA **0.7005** — labelled as *measured here*, not quoted. Every MSE in the paper must be printed next to the corresponding floor. | Measured, § 11.0 |
-| C9 | **Budget revised 24.7 → ≈ 25.4 GPU hours** (+0.73 h, +3.0 %), entirely from the Davis matched-size cold arm of C3. **Not** pre-approved; § 13 item 10 states the zero-cost alternative. | § 9.2, § 9.4 |
+| C9 | **Budget revised 24.7 → ≈ 25.4 GPU hours** (+0.73 h, +3.0 %), entirely from the Davis matched-size cold arm of C3. **Not** pre-approved; § 13 item 10 states the zero-cost alternative. ⚠️ **Superseded by revision 3 item D1: the figure is ≈ 25.8 GPU hours (+1.1 h, +4.5 %).** | § 9.2, § 9.4 |
 
 Nothing in `profile.md` § Locked scope is widened by this revision: no new dataset, no new model, no new metric family. The A5 control changes *how* its runs are constructed, not how many settings are trained (one new arm per cell, as before, plus 12 short Davis runs).
 
@@ -192,6 +201,14 @@ For a set of evaluated pairs `S` (a test fold, or the whole dataset):
 MSE_floor(S) = (1/|S|) Σ_{p ∈ S} ( y_p − ȳ_{cell(p)} )²
 ```
 
+**`ȳ_c` is computed within `S` — always, with no exception** (clarified in revision 3, item D1/D2). This is what makes `MSE_floor(S)` a *bound*: `ȳ_c` is by definition the constant that minimises the squared error of cell `c` **on the pairs being evaluated**, so no function of `(SMILES, sequence)` can score below `MSE_floor(S)` on `S`. Computing `ȳ_c` from a larger set (e.g. the whole dataset) and then scoring on a subset is a *different* quantity, it is **not** a lower bound (it is always ≥ the bound), and it imports information from outside the evaluated set. Where that other quantity is wanted — and it is wanted exactly once, for the A6 row, because our models are trained on the full dataset and then evaluated on the non-censored subset — it is computed and named separately:
+
+```
+MSE_floor^(full-opt)(S) = (1/|S|) Σ_{p ∈ S} ( y_p − ȳ'_{cell(p)} )²  ,  ȳ'_c = mean over the WHOLE dataset
+```
+
+`MSE_floor^(full-opt)` is the error a model would make if it emitted the dataset-optimal constant per cell but were graded only on `S`. It is a **reference, not a ceiling**, and must never be called "irreducible".
+
 `MSE_floor` is the within-cell variance of the labels, pooled over `S`. Because every split is grouped on `drug_group`/`target_group`, a cell never straddles a cold fold, so for the cold regimes `ȳ_c` computed inside the test fold equals `ȳ_c` computed on the whole dataset. For the **random** split this is not true (§ 2.3 item 3), so for random folds the floor is reported **both** ways and the difference is the duplicate-input leakage term.
 
 A ceiling for the Concordance Index follows from the same argument — input-identical pairs must receive identical predictions, hence contribute `ζ(0) = 0.5`:
@@ -214,7 +231,8 @@ Unit = `(drug_group, target_group)`; labels as prepared in `data/processed/*_pai
 | Pairs sitting in multi-measurement cells | **5,508 (18.33 %)** | 1,070 (0.90 %) |
 | **`MSE_floor` over all pairs** | **0.03223** | **0.00092** |
 | `MSE_floor` restricted to pairs in multi-measurement cells | 0.1759 | 0.1020 |
-| `MSE_floor`, Davis non-censored subset (`pKd > 5`) | **0.08413** | n/a |
+| **`MSE_floor`, Davis non-censored subset (`pKd > 5`, n = 9,125)** — the reference ceiling for A6 | **0.07124** | n/a |
+| `MSE_floor^(full-opt)` on the same subset — reference only, **not a bound** (§ 2.5.2) | 0.08413 | n/a |
 | Floor as % of the constant-predictor MSE (§ 11.0) | 4.03 % | 0.13 % |
 
 **Two statements this licenses, and they are publishable in their own right:**
@@ -226,6 +244,7 @@ KIBA's floor is negligible (0.13 % of the constant-predictor MSE); the ceiling a
 
 #### 2.5.4 Where it is reported
 
+- Revision 3: `results/noise_ceiling.json` carries **both** quantities for the Davis non-censored subset, keyed `mse_floor` (0.07124, the published one) and `mse_floor_full_opt` (0.08413, A6 reference), with a `note` field naming which is which and both covered by unit tests. The A6 paragraph prints `MSE_floor = 0.07124` as the ceiling and may quote `MSE_floor^(full-opt)` only with its full name.
 - A **`MSE_floor` column (or a horizontal reference line) in the main results table and in Figure 1**, next to the constant-predictor floor of § 11.0, per dataset × regime × fold. `ml-engineer` computes it in `src/metrics.py` from the test-fold labels alone (no model involved, no GPU, milliseconds).
 - A **"Noise ceiling" paragraph in Results** that reports `MSE_floor`, `CI_ceiling`, and the *noise-adjusted* residual `MSE − MSE_floor` for the best setting per cell.
 - A sentence in **Limitations** on the duplicate-input leakage of the random split (§ 2.3 item 3).
@@ -541,25 +560,31 @@ Computed on the real manifests (`experiment/data/splits/*_k5.json`, local run 20
 
 **A complete matrix makes exact matching impossible.** On Davis every drug has exactly 442 pairs, so the `|U_tr|` training entities of a cold-drug fold own exactly `442·|U_tr|` cells in total. The WARM arm must contain the evaluated entities **and** must exclude `E(k)`, hence `N_WARM ≤ 442·|U_tr| − |E(k)| = N_parent − |E(k)|`. **The deficit equals the evaluation-set size exactly** — no construction can avoid it while holding the distinct-entity count fixed.
 
+*(Revision 3: the Davis C2 and KIBA capacity columns are corrected — see changelog D1. Every value below was re-derived with a single `group_by` degree map and agrees with `ml-engineer`'s independent implementation.)*
+
 | cell | folds | `N_parent` | `|E(k)|` | WARM capacity | `N*` = matched size | deficit vs parent | COLD arm |
 |---|---|---|---|---|---|---|---|
-| **Davis, C1 (cold-drug)** | 0 / 1 / 2 | 20,332 | 1,265 / 1,224 / 1,319 | 19,067 / 19,108 / 19,013 | 19,067 / 19,108 / 19,013 | **−6.22 / −6.02 / −6.49 %** | **must be retrained** at `N*` (3 short runs) |
-| **Davis, C2 (cold-target)** | 0 / 1 / 2 | 20,536 / 20,536 / 20,604 | 1,187 / 1,134 / 1,255 | 20,505 / 20,694 / 19,757 | 20,505 / 20,536 / 19,757 | −0.15 / **0.00** / −4.11 % | folds 0–1 **free** (≤ 0.5 % tolerance); fold 2 retrained |
-| **KIBA, C1 (cold-drug)** | 0 / 1 / 2 | 81,087 / 81,077 / 81,077 | 4,730 / 4,754 / 4,751 | 93,921 / 94,824 / 95,671 | = `N_parent` | **0.00 %** | **free** |
-| **KIBA, C2 (cold-target)** | 0 / 1 / 2 | 81,089 / 81,097 / 81,088 | 4,712 / 4,753 / 4,690 | 90,473 / 98,499 / 95,066 | = `N_parent` | **0.00 %** | **free** |
+| **Davis, C1 (cold-drug)** | 0 / 1 / 2 | 20,332 | 1,265 / 1,224 / 1,319 | 19,067 / 19,108 / 19,013 | = capacity | **6.22 / 6.02 / 6.49 %** | **must be retrained** at `N*` (3 fold-cells) |
+| **Davis, C2 (cold-target)** | 0 / 1 / 2 | 20,536 / 20,536 / 20,604 | 1,187 / 1,134 / 1,255 | **20,369 / 20,286 / 20,165** | = capacity | **0.81 / 1.22 / 2.13 %** | **must be retrained** on all three folds (every deficit exceeds the 0.5 % reuse tolerance) |
+| **KIBA, C1 (cold-drug)** | 0 / 1 / 2 | 81,087 / 81,077 / 81,077 | 4,730 / 4,754 / 4,751 | 94,924 / 94,880 / 94,883 | = `N_parent` | **0.00 %** (headroom 17.0 %) | **free** |
+| **KIBA, C2 (cold-target)** | 0 / 1 / 2 | 81,089 / 81,097 / 81,088 | 4,712 / 4,753 / 4,690 | 96,689 / 97,164 / 96,695 | = `N_parent` | **0.00 %** (headroom 19.2–19.8 %) | **free** |
 
-Why the datasets differ, and why Davis cold-*target* behaves unlike Davis cold-*drug*: exact matching needs **degree heterogeneity** among the candidate fillers, so that `|U_tr| − |U_te|` of them can carry as many pairs as `|U_tr|` of them minus `|E|`. Davis drug degrees are **constant (442)** → zero slack → deficit `= |E|`. Davis *target-group* degrees range **68 to 1,020** (the 15-ID `ABL1` group is one node with 1,020 pairs) → enough slack to match on 2 of 3 folds. KIBA drug degrees range **11–184** (median 32) and target degrees **11–1,452** (median 567) → large slack, exact match on every fold with 13–21 % headroom.
+Why the datasets differ, and why Davis cold-*target* behaves unlike Davis cold-*drug*: exact matching needs **degree heterogeneity** among the candidate fillers, so that `|U_tr| − |U_te|` of them can carry as many pairs as `|U_tr|` of them minus `|E|`. Davis drug degrees are **constant (442)** → **zero** slack → deficit `= |E|` exactly (1,265 / 1,224 / 1,319). Davis *target-group* degrees range **68 to 1,020** (the 15-ID `ABL1` group is one node with 1,020 pairs) → **partial** slack: dropping the `|U_te|` smallest-degree groups instead of the actual held-out ones recovers most but not all of the deficit, which falls from ~6 % to **0.81–2.13 %** but **never reaches 0 on any fold**. KIBA drug degrees range **11–184** (median 32) and target degrees **11–1,452** (median 567) → large slack, exact match on every fold with **17–20 % headroom**.
+
+A closed-form sanity bound that any implementation must satisfy, and which my revision-2 figures violated: with a complete-matrix side of constant per-ID degree `g`, the `|U_te|` dropped groups carry at least `g·|U_te|` pairs, so
+`capacity ≤ N_parent − g·|U_te| + (|pairs(U_te)| − |E|)`.
+For Davis C2 fold 0 that is `20,536 − 68·74 + 4,865 = 20,369` — attained exactly. **`src/a5_control.py --dry-run` asserts this bound**, which is what caught the error.
 
 **Consequences, stated plainly:**
 
 1. **A5 is indispensable on KIBA and it is exactly matched there.** Nothing is approximate on KIBA.
-2. **A5 is *not* meaningless on Davis** — the thing it controls (distinct training drugs 46–47 vs 68, i.e. −32 % chemical diversity at nearly constant pair count) is large and real. But it is **weaker** on Davis: it cannot separate (ii) from (iii) at all (collinearity), and it carries a 6 % training-pair deficit on cold-drug.
-3. The Davis cold-drug deficit is handled by **retraining the COLD arm at the same `N*`** (12 short Davis runs, § 9.2), which restores exactness. **This is the only new cost in revision 2.**
+2. **A5 is *not* meaningless on Davis** — the thing it controls (distinct training drugs 46–47 vs 68, i.e. −32 % chemical diversity at nearly constant pair count) is large and real. But it is **weaker** on Davis: it cannot separate (ii) from (iii) at all (collinearity), and it carries a training-pair deficit of **6.0–6.5 % on cold-drug and 0.8–2.1 % on cold-target**.
+3. Both Davis deficits are handled by **retraining the COLD arm at the same `N*`**, which restores exactness. Revision 3: this is **all 6 Davis fold-cells**, i.e. **24 runs (18 GPU + 6 CPU)**, not the 16 stated in revision 2 (§ 9.2). **This is the only new cost of the A5 repair.** The upside of the correction is that Davis C2 is now exactly matched too, instead of being reported with a 0.15 %/4.11 % mixture.
 4. If that cost is refused, the fallback `match_train_pairs: "exact_by_extra_entities"` (§ 8.5.2) matches the pair count at zero cost by giving WARM **3 extra filler drugs** (46 → 49, +6.5 % diversity). Its bias direction is the opposite and **anti-conservative**: a more diverse WARM arm looks better, which *inflates* `ν`. It is therefore the second choice, and if used it must be named in the Results caption.
 
 #### 8.2.5 Scale
 
-A5 runs **4 settings (M1, M2, M3, C1) × 2 datasets × 2 controls × 3 folds = 48 WARM runs** (36 GPU + 12 CPU), **plus 4 Davis fold-cells × 4 settings = 16 matched-COLD runs** (12 GPU + 4 CPU). The FULL arm and all KIBA COLD arms are **re-analyses of saved `predictions.parquet` files restricted to `E(k)` — zero runs**. 3 folds rather than 5 is the § 9.3 trim; because the FULL and KIBA-COLD arms are free, `T_E` can additionally be reported on **all 5 folds** at no cost, and is.
+A5 runs **4 settings (M1, M2, M3, C1) × 2 datasets × 2 controls × 3 folds = 48 WARM runs** (36 GPU + 12 CPU), **plus all 6 Davis fold-cells × 4 settings = 24 matched-COLD runs** (18 GPU + 6 CPU) — revision 3, D1. The FULL arm and all KIBA COLD arms are **re-analyses of saved `predictions.parquet` files restricted to `E(k)` — zero runs**. 3 folds rather than 5 is the § 9.3 trim; because the FULL and KIBA-COLD arms are free, `T_E` can additionally be reported on **all 5 folds** at no cost, and is.
 
 #### 8.2.6 If the novelty component is small
 
@@ -708,7 +733,7 @@ All comfortably under the locked 4 GB VRAM ceiling.
 | **HPO GPU** | | | | **327 min ≈ 5.5 h** |
 | **HPO CPU** | | | | 464 min ≈ 7.7 h (concurrent) |
 
-**A5 confound controls (revision 2, § 8.2) — WARM arm: 4 settings × 2 datasets × 2 controls × 3 folds = 48 runs; matched-COLD arm: Davis only, 4 fold-cells × 4 settings = 16 runs; FULL arm and all KIBA COLD arms: 0 runs (re-analysis of saved predictions).**
+**A5 confound controls (revision 3, § 8.2) — WARM arm: 4 settings × 2 datasets × 2 controls × 3 folds = 48 runs; matched-COLD arm: Davis only, **6 fold-cells × 4 settings = 24 runs**; FULL arm and all KIBA COLD arms: 0 runs (re-analysis of saved predictions).**
 
 | Dataset | Arm / setting | runs | min/run | subtotal |
 |---|---|---|---|---|
@@ -716,11 +741,11 @@ All comfortably under the locked 4 GB VRAM ceiling.
 | Davis | WARM C1 | 6 | 3 | *18 min CPU* |
 | KIBA | WARM M1 / M2 / M3 | 6 / 6 / 6 | 15 / 18 / 3 | 90 + 108 + 18 = 216 min |
 | KIBA | WARM C1 | 6 | 30 | *180 min CPU* |
-| Davis | **matched-COLD** M1 / M2 / M3 — cold-drug folds 0–2 + cold-target fold 2 (4 fold-cells, § 8.2.4) | 4 / 4 / 4 | 4 / 6 / 1 | 16 + 24 + 4 = **44 min** |
-| Davis | matched-COLD C1 | 4 | 3 | *12 min CPU* |
+| Davis | **matched-COLD** M1 / M2 / M3 — **all 6 Davis fold-cells** (cold-drug 0–2 + cold-target 0–2, § 8.2.4, revision 3) | 6 / 6 / 6 | 4 / 6 / 1 | 24 + 36 + 6 = **66 min** |
+| Davis | matched-COLD C1 | 6 | 3 | *18 min CPU* |
 | KIBA | COLD arm (all folds) + FULL arm (both datasets) | **0** | — | **free — restriction of `predictions.parquet` to `E(k)`** |
-| **A5 GPU** | | **48 GPU runs** | | **326 min ≈ 5.4 h** |
-| **A5 CPU** | | 16 RF runs | | 210 min ≈ 3.5 h (concurrent) |
+| **A5 GPU** | | **54 GPU runs** | | **348 min ≈ 5.8 h** |
+| **A5 CPU** | | 18 RF runs | | 216 min ≈ 3.6 h (concurrent) |
 
 **R6 calibration replication (§ 10) — M1 and M2 on the DeepDTA repository's own published 6-fold split, 1 run each, 2 datasets = 4 runs ≈ 43 min GPU.**
 
@@ -728,17 +753,17 @@ All comfortably under the locked 4 GB VRAM ceiling.
 |---|---|---|
 | Main grid | 150 | 13.8 |
 | HPO | (432 trials) | 5.5 |
-| A5 confound controls (**revision 2**: 36 WARM + 12 matched-COLD) | 48 | **5.4** |
+| A5 confound controls (**revision 3**: 36 WARM + 18 matched-COLD) | 54 | **5.8** |
 | R6 calibration | 4 | 0.7 |
 | Noise-ceiling + A5 free arms (§ 2.5, § 8.2.1) | 0 | 0.0 |
-| **Total** | **202 GPU runs + 432 HPO trials** | **≈ 25.4 GPU hours** |
-| RF (CPU, concurrent) | **46 runs** + 72 trials | **≈ 19.5 CPU hours** (main grid 495 min + HPO 464 min + A5 210 min = 1,169 min; revision 2 also corrects the previous "≈ 16 CPU hours", which did not match its own sub-tables) |
+| **Total** | **208 GPU runs + 432 HPO trials** | **≈ 25.8 GPU hours** |
+| RF (CPU, concurrent) | **48 runs** + 72 trials | **≈ 19.6 CPU hours** (main grid 495 min + HPO 464 min + A5 216 min = 1,175 min; revision 2 also corrects the previous "≈ 16 CPU hours", which did not match its own sub-tables) |
 
-**Revision 2 delta: +0.73 GPU h (+3.0 %) over the approved 24.7 h**, entirely the 12 Davis matched-COLD GPU runs that make the decomposition exact on Davis cold-drug (§ 8.2.4). The zero-cost alternative is § 13 item 10. No other block changed.
+**Revision 3 delta: +1.1 GPU h (+4.5 %) over the approved 24.7 h** — the 18 Davis matched-COLD GPU runs (66 min) that make the decomposition exact on **both** Davis regimes (§ 8.2.4). Revision 2 had estimated this at +0.73 h on the strength of a faulty capacity calculation. Options are in § 13 item 10. No other block changed.
 
 ### 9.3 Trimming already applied to stay near the 25 GPU-hour ceiling
 
-*(Revision 2: with the A5 repair the total is 25.4 h, i.e. 0.4 h above the 25 h instruction ceiling and 0.73 h above the researcher-approved 24.7 h. The trims below are unchanged and still binding; the overrun and its zero-cost alternative are § 9.4 and § 13 item 10.)*
+*(Revision 3: with the A5 repair the total is 25.8 h, i.e. 0.8 h above the 25 h instruction ceiling and 1.1 h above the researcher-approved 24.7 h. The trims below are unchanged and still binding; the overrun and its zero-cost alternative are § 9.4 and § 13 item 10.)*
 
 Stated explicitly, because every trim is a limitation to disclose:
 
@@ -754,11 +779,11 @@ Stated explicitly, because every trim is a limitation to disclose:
 
 Total including HPO and the A5 controls is **≈ 24.7 GPU hours** — above the locked 15–20 h band and just inside the 25 h instruction ceiling. Options were put to the researcher in § 13 item 5 and **24.7 h was approved on 2026-12-05**.
 
-**Revision 2 (2026-12-07): the figure is now ≈ 25.4 GPU hours.** The +0.73 h is the Davis matched-COLD arm of § 8.2.4; it is **not** covered by the 2026-12-05 approval and must be acknowledged (§ 13 item 10). Wall clock moves from 4–5 to **4–5 calendar days** unchanged at ~6 h/day of unattended batch time (the delta is 44 minutes of GPU time). If the researcher declines the overrun, the fallback at **exactly 24.7 h** is `match_train_pairs: "exact_by_extra_entities"` on Davis, whose cost is a +3-drug diversity mismatch in the WARM arm and an anti-conservative bias on `ν` that must then be disclosed in the Results caption.
+**Revisions 2–3 (2026-12-07): the figure is now ≈ 25.8 GPU hours.** The +1.1 h is the Davis matched-COLD arm of § 8.2.4 (6 fold-cells × 11 min of GPU settings = 66 min); it is **not** covered by the 2026-12-05 approval and must be acknowledged (§ 13 item 10). Wall clock stays at **4–5 calendar days** at ~6 h/day of unattended batch time. If the researcher declines the overrun, the fallback at **exactly 24.7 h** is `match_train_pairs: "exact_by_extra_entities"` on Davis, whose cost is a diversity mismatch in the WARM arm (+3 drug groups on cold-drug; on cold-target the deficit is small enough that ~3–7 extra target groups suffice) and an anti-conservative bias on `ν` that must then be disclosed in the Results caption.
 
 ### 9.5 Wall clock and environment
 
-- **Revision 2:** 25.4 GPU hours + ≈ 19.5 concurrent CPU hours → **4–5 calendar days at ~6 h/day of unattended batch time**, with the RF jobs scheduled alongside GPU jobs. The CPU side is now the longer of the two queues on paper, but it runs on 5 of 16 threads concurrently with the GPU queue (§ 10 R4), so the wall clock is still GPU-bound.
+- **Revision 3:** 25.8 GPU hours + ≈ 19.6 concurrent CPU hours → **4–5 calendar days at ~6 h/day of unattended batch time**, with the RF jobs scheduled alongside GPU jobs. The CPU side is now the longer of the two queues on paper, but it runs on 5 of 16 threads concurrently with the GPU queue (§ 10 R4), so the wall clock is still GPU-bound.
 - **No free/cloud GPU is needed.** Everything fits in < 2.5 GB VRAM on the local 4070. Colab/Kaggle are reserved for risk R1 only.
 - Downloads: **< 50 MB total**, i.e. < 5 minutes even at ~0.2 MB/s. No download warning threshold is approached.
 - RAM: the KIBA ECFP4+AAC matrix is ≈ 118k × 2,068 float32 ≈ 0.98 GB; held as `uint8` fingerprints (0.24 GB) and expanded per batch on the GPU. The KIBA RF is the only real RAM pressure point (risk R4).
@@ -811,7 +836,7 @@ These are the only numbers in § 11 that are **ours**. They were produced by a l
 | Reference level | Davis (all pairs) | Davis (non-censored, `pKd > 5`) | KIBA |
 |---|---|---|---|
 | **Constant predictor** `ŷ = mean(y)` → MSE = Var(y) | **0.8005** | **1.0963** | **0.7005** |
-| **Irreducible label-noise floor** `MSE_floor` (§ 2.5) | **0.03223** | **0.08413** | **0.00092** |
+| **Irreducible label-noise floor** `MSE_floor` (§ 2.5) | **0.03223** | **0.07124** *(revision 3: corrected from 0.08413, which was `MSE_floor^(full-opt)` — see § 2.5.2)* | **0.00092** |
 | n pairs used | 30,056 | 9,125 | 118,254 |
 
 Two reporting rules follow, and they are not optional:
@@ -890,7 +915,7 @@ Two reporting rules follow, and they are not optional:
 | 8 | `ml-engineer` | Main grid, **KIBA** (M1, M2): 30 GPU runs, ≈ 8.3 h | R1 watch: RAM headroom logged each run |
 | 8b | `ml-engineer` | **`src/noise_ceiling.py`** (§ 2.5) → `results/noise_ceiling.json`: `MSE_floor` and `CI_ceiling` per dataset and per (regime × fold) test set, plus the dataset-level table of § 2.5.3 | the regenerated Davis/KIBA values reproduce § 2.5.3 (0.03223 / 0.00092) to 5 decimals; no GPU |
 | 9a | `ml-engineer` | **`src/a5_control.py`** (§ 8.5) + `configs/a5.json` → the four `*_a5-C*_k3.json` manifests + audits; `--dry-run` reproduces the feasibility table of § 8.2.4; `SUPERSEDED_BY` stamped into the four old `*_ctrl-C*` files; `MANIFEST.sha256` regenerated | **every flag in § 8.5.3 `matching` is `true`** for all 12 fold-cells, with the one declared exception (Davis `deficit_frac` where `cold_arm_source = "train"`). No matching parameter hard-coded |
-| 9b | `ml-engineer` | **A5 runs** (§ 8.2.5): 48 WARM GPU/CPU runs + 16 Davis matched-COLD runs ≈ **5.4 GPU h**; COLD-on-KIBA and FULL arms extracted from saved `predictions.parquet` | `identity_residual < 1e-9` on every (cell, fold, setting) row of `results/a5_decomposition.csv`; `ν` and `δ` reported with their bootstrap CIs; `ν_share` suppressed where `T_E` is not bounded away from 0 |
+| 9b | `ml-engineer` | **A5 runs** (§ 8.2.5): 48 WARM GPU/CPU runs + **24** Davis matched-COLD runs ≈ **5.8 GPU h**; COLD-on-KIBA and FULL arms extracted from saved `predictions.parquet` | `identity_residual < 1e-9` on every (cell, fold, setting) row of `results/a5_decomposition.csv`; `ν` and `δ` reported with their bootstrap CIs; `ν_share` suppressed where `T_E` is not bounded away from 0 |
 | 10 | `ml-engineer` | **R6 calibration replication** on the published 6-fold split: 4 runs, ≈ 0.7 h | result printed next to § 11.1 |
 | 11 | `ml-engineer` | `src/aggregate.py` → `results/all_runs.parquet`, `main_table.csv`; `src/stats.py` → grouped bootstrap, Holm/BH, effect sizes, Friedman/Nemenyi, RQ5 τ table; A6/A7 re-analyses from saved predictions | every manuscript cell traceable to a run-id |
 | 12 | `experiment-auditor` | audit report: leakage, split integrity, metric correctness, budget parity, statistics | **no results chapter is written before this clears** (system rule 3) |
@@ -947,14 +972,14 @@ The A5 decomposition is best shown as a fourth panel; if the 3-figure limit hold
 
 > البنود 11–13 **قرارات اتخذها المصمّم** ولا تحتاج موافقتك (مُثبَّتة في المتن). البند **10 وحده** يحتاج قرارك لأنه يمسّ الميزانية التي اعتمدتها.
 
-10. **تجاوز ميزانية بـ 0.73 ساعة GPU (24.7 ← 25.4 ساعة، +3.0 %) — يحتاج موافقتك.**
-   **الموصى به: اعتمد 25.4 ساعة.**
-   السبب: إصلاح § 8.2 يحتاج ذراعاً «cold مُطابَقة الحجم» على **Davis فقط** (12 تشغيل GPU قصيراً = 44 دقيقة). بغيرها لا يمكن مطابقة عدد أزواج التدريب وعدد الأدوية المتمايزة في وقت واحد على Davis — وهذا **مُبرهَن** لا مُقدَّر: كل دواء في Davis له 442 زوجاً بالضبط، فسعة أي 46 دواءً = 20,332 خلية بالضبط، والنقص يساوي حجم مجموعة التقييم `|E|` حرفياً (مقاس: 1,224–1,319 زوجاً، أي 6.0–6.5 %). راجع § 8.2.4.
-   **البديل المجاني (ميزانية 24.7 بالضبط):** `match_train_pairs: "exact_by_extra_entities"` — يُطابِق عدد الأزواج بإعطاء ذراع WARM **3 أدوية إضافية** (46 ← 49، +6.5 % تنوعاً). الثمن: الانحياز يصبح **ضد مصلحتنا علمياً** (ذراع WARM أكثر تنوعاً ⇒ أفضل ⇒ **تضخيم** مكوّن الحداثة `ν`)، ويجب الإفصاح عنه في عنوان الجدول. لذلك هو الخيار الثاني لا الأول.
-   **خيار ثالث** (أرخص من الأول وأسلم من الثاني): طبّق ذراع COLD المُطابَقة على **cold-drug فقط** (3 خلايا بدل 4) واقبل نقص 4.11 % على Davis cold-target fold 2 مع الإفصاح → +0.55 ساعة بدل 0.73.
+10. **تجاوز ميزانية بـ 1.1 ساعة GPU (24.7 ← 25.8 ساعة، +4.5 %) — يحتاج موافقتك.** *(حُدِّث في التنقيح 3: كان التقدير +0.73 ساعة بناءً على حساب سعة خاطئ عندي، كشفه `ml-engineer` بالتشغيل — راجع سجل التغييرات D1.)*
+   **الموصى به: اعتمد 25.8 ساعة.**
+   السبب: إصلاح § 8.2 يحتاج ذراعاً «cold مُطابَقة الحجم» على **Davis فقط**، و**على النظامين الباردين لا على cold-drug وحده**: 6 خلايا × 11 دقيقة = **66 دقيقة GPU** (18 تشغيل GPU + 6 CPU). بغيرها لا يمكن مطابقة عدد أزواج التدريب وعدد الكيانات المتمايزة في وقت واحد على Davis. وهذا **مُبرهَن** لا مُقدَّر: `السعة ≤ N_parent − g·|U_te| + (أزواج U_te − |E|)` حيث `g` درجة المعرّف الواحد (442 للأدوية، 68 للأهداف) — وهو حدٌّ **مُتحقَّق بالتساوي** على الست خلايا. النقص: **6.0–6.5 %** على cold-drug (يساوي `|E|` حرفياً لأن درجات الأدوية ثابتة) و**0.81–2.13 %** على cold-target (تفاوت درجات مجموعات الأهداف 68–1,020 يُنقذ معظم النقص لا كله). راجع § 8.2.4.
+   **البديل المجاني (ميزانية 24.7 بالضبط):** `match_train_pairs: "exact_by_extra_entities"` — يُطابِق عدد الأزواج بإعطاء ذراع WARM كيانات إضافية (cold-drug: 46 ← 49 دواءً، +6.5 % تنوعاً؛ cold-target: 3–7 مجموعات أهداف إضافية، وهو أرخص بكثير لأن النقص هناك 1–2 % فقط). الثمن: الانحياز يصبح **ضد مصلحتنا علمياً** (ذراع WARM أكثر تنوعاً ⇒ أفضل ⇒ **تضخيم** مكوّن الحداثة `ν`)، ويجب الإفصاح عنه في عنوان الجدول. لذلك هو الخيار الثاني لا الأول.
+   **خيار ثالث (هجين — الأفضل إن رفضت التجاوز الكامل):** ذراع COLD مُطابَقة على **cold-drug فقط** (3 خلايا = 33 دقيقة = **+0.55 ساعة**، إجمالي 25.3) حيث النقص 6 % كبير فعلاً، و`exact_by_extra_entities` على **cold-target** حيث النقص 1–2 % فقط فيكفيه 3–7 مجموعات إضافية وانحيازه ضئيل. هذا يوزّع الكلفة على موضع الحاجة الحقيقية.
 
 11. **قرار المصمّم — انحراف § 2.3 البندان 2 و 3: مُعتمَد كما نُفِّذ.** التجميع على `drug_group` / `target_group` مع **إبقاء كل الأزواج** هو الصحيح، وليس دمج الكيانات ولا ضغط الخلايا بالوسيط: (أ) التجميع **شرط صحة** لا تحسيناً — بغيره يقف `ABL1(T315I)` في الاختبار و`ABL1` في التدريب بتسلسل متطابق بايتياً وكل فحوص المعرّفات تنجح؛ (ب) الدمج يحرّك العدد عن 30,056 / 118,254 ويُلغي كل المقارنة مع § 11؛ (ج) عدد الخلايا المُجمَّعة على Davis = **25,772 بالضبط** = رقم #39 بعد تنظيفه، فنكسب الاستشهاد به دون أن نتبنّى داتا سيت مختلفاً. حُدِّث § 2.3 ليطابق المنفَّذ، وأُضيف الاستثناء الواجب الإفصاح عنه: في التقسيم العشوائي (على مستوى الزوج) يمكن أن تنفصل قياسات الخلية الواحدة بين التدريب والاختبار — **5,508 زوجاً (18.3 %) على Davis و1,070 (0.9 %) على KIBA** معرَّضة لذلك، ويُذكر في القيود.
 
-12. **قرار المصمّم — أرضية الضجيج صارت عنصراً في التصميم (§ 2.5).** الحد الأدنى الممكن لأي نموذج يرى (SMILES, تسلسل) فقط هو تباين التسميات داخل الخلية: **Davis 0.03223** (و**0.08413** على الجزء غير المبتور)، **KIBA 0.00092** — مقاسة محلياً اليوم. على Davis هذه ≈ **19 %** من أفضل MSE منشور في § 11.1 (0.1654)، أي أن خُمس الخطأ الذي يتنافس عليه المجال على Davis **غير قابل للإزالة أصلاً**. تُطبع في الجدول الرئيسي والشكل 1، ولها فقرة في النتائج وجملة في القيود. وعلى KIBA تُعرَض كمُهمَلة — لا يجوز تعميمها على الداتا سيتين.
+12. **قرار المصمّم — أرضية الضجيج صارت عنصراً في التصميم (§ 2.5).** الحد الأدنى الممكن لأي نموذج يرى (SMILES, تسلسل) فقط هو تباين التسميات داخل الخلية: **Davis 0.03223** (و**0.07124** على الجزء غير المبتور — صُحّح في التنقيح 3؛ الرقم 0.08413 كان كمية أخرى `MSE_floor^(full-opt)` تُحسب متوسطاتها من كامل الداتا سيت، وهي **ليست حدّاً أدنى** وتُستخدم مرجعاً لصف A6 فقط)، **KIBA 0.00092** — مقاسة محلياً اليوم. على Davis هذه ≈ **19 %** من أفضل MSE منشور في § 11.1 (0.1654)، أي أن خُمس الخطأ الذي يتنافس عليه المجال على Davis **غير قابل للإزالة أصلاً**. تُطبع في الجدول الرئيسي والشكل 1، ولها فقرة في النتائج وجملة في القيود. وعلى KIBA تُعرَض كمُهمَلة — لا يجوز تعميمها على الداتا سيتين.
 
 13. **قرار المصمّم — كل عمود MSE يُطبع بجانبه المتنبئ الثابت** (Davis **0.8005** كامل / **1.0963** غير مبتور، KIBA **0.7005**؛ مقاسة محلياً، § 11.0) وأرضية الضجيج. بغير ذلك العمود غير مقروء على Davis حيث 69.64 % من التسميات عند pKd = 5، ونموذج ينهار إلى المنوال يبدو محترماً تحت cold-start.
