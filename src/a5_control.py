@@ -789,10 +789,11 @@ def _mse_on(run_dir: Path, pair_ids: np.ndarray, y_lookup: np.ndarray) -> float:
 
 
 def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
-              splits_dir: Path | None = None, out_csv: Path | None = None) -> pl.DataFrame:
+              splits_dir: Path | None = None, out_csv: Path | None = None,
+              include_verify: bool = False) -> pl.DataFrame:
     """results/a5_decomposition.csv exactly as design 8.5.5 specifies."""
     log = utils.get_logger("a5.decompose")
-    df = agg.collect_runs(run_root)
+    df = agg.collect_runs(run_root, include_verify=include_verify)
     if df.is_empty():
         raise SystemExit("no runs found -- nothing to decompose")
     tol = float(a5cfg.get("identity_tolerance", 1e-9))
@@ -976,6 +977,8 @@ def main(argv=None) -> int:
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--run", action="store_true", help="execute the A5 runs")
     ap.add_argument("--decompose", action="store_true")
+    ap.add_argument("--include-verify", action="store_true",
+                    help="include the permanent _VERIFY pipeline-check runs")
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--allow-dirty", action="store_true")
     ap.add_argument("--splits-dir", type=Path, default=None)
@@ -1016,7 +1019,8 @@ def main(argv=None) -> int:
         run_block(a5cfg, a.datasets, a.quick, a.allow_dirty, hpo, a.splits_dir,
                   a.processed_dir, a.run_root)
     if a.decompose:
-        tab = decompose(a5cfg, a.datasets, a.run_root, a.splits_dir)
+        tab = decompose(a5cfg, a.datasets, a.run_root, a.splits_dir,
+                        include_verify=a.include_verify)
         print(tab.head(20))
     if not any([a.dry_run, a.build, a.verify, a.run, a.decompose]):
         ap.print_help()
