@@ -1,0 +1,48 @@
+{
+  "design_ref": "design.md 9.0 / 9.2 recomputed from measurement",
+  "inputs": {
+    "time_calibration": "D:\\ResearchSystem\\projects\\dti-deep-learning\\experiment\\results\\time_calibration.json",
+    "time_calibration_git": "99175e83d15f518ff84beb0a0befc17c26c5c546",
+    "asha_calibration": null
+  },
+  "max_epochs": 150,
+  "min_epochs_before_early_stop": 30,
+  "blocks": {
+    "cheap": {
+      "n_runs_planned": 210,
+      "gpu_hours_measured_part": 1.52,
+      "cpu_hours_measured_part": 0.71
+    },
+    "deep": {
+      "n_runs_planned": 60,
+      "gpu_hours_measured_part": 10.79,
+      "cpu_hours_measured_part": 0.0
+    },
+    "a5": {
+      "n_warm_runs": 48,
+      "n_matched_cold_runs": 24,
+      "gpu_hours_measured_part": 5.55,
+      "cpu_hours_measured_part": 0.16
+    },
+    "r6": {
+      "n_runs": 4,
+      "gpu_hours_measured_part": 0.72
+    },
+    "hpo": {
+      "n_cells": 42,
+      "trials_per_cell": 12,
+      "asha_epoch_fraction_measured": null,
+      "asha_source": "NOT MEASURED -> no pruning discount applied (upper bound)",
+      "gpu_hours_measured_part": 29.53,
+      "cpu_hours_measured_part": 1.67
+    }
+  },
+  "total_gpu_hours_measured_part": 48.11,
+  "total_cpu_hours_measured_part": 2.54,
+  "cells_without_a_measured_rate": [],
+  "caveats": [
+    "neural minutes assume the FULL epoch budget; early stopping (never before epoch 30) usually ends a run sooner, so the neural figures are upper bounds",
+    "every number here is derived from a measured rate; cells listed in `cells_without_a_measured_rate` are EXCLUDED, so the total is a lower bound with a named gap",
+    "the HPO figure is an upper bound unless an ASHA calibration file exists"
+  ]
+}

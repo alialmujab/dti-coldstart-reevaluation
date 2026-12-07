@@ -1,0 +1,441 @@
+{
+  "design_ref": "design.md 9.0.3 (calibration gate), 12 step 5b",
+  "method": "3 timed epochs per neural cell on random fold 0 (the largest training set), published default hyperparameters; one full fit per tree cell; the full computation per analytic cell. No run directories are written.",
+  "generated": "2026-12-08T01:35:20",
+  "git_commit": "99175e83d15f518ff84beb0a0befc17c26c5c546",
+  "max_epochs_budget": 150,
+  "min_epochs_before_early_stop": 30,
+  "cells": [
+    {
+      "dataset": "davis",
+      "setting": "M1_deepdta",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 20609,
+      "n_val_pairs": 3435,
+      "params": {
+        "n_filters": 32,
+        "lr": 0.001,
+        "dropout": 0.1,
+        "filter_width": 4
+      },
+      "measured": true,
+      "kind": "neural",
+      "epochs_timed": 3,
+      "seconds_per_epoch_all": 4.04,
+      "seconds_first_epoch": 8.819,
+      "seconds_per_epoch_steady": 1.65,
+      "wall_seconds_including_setup": 14.74,
+      "n_parameters": 1927297,
+      "max_allocated_gb": 0.5,
+      "peak_working_set_gb": 1.787
+    },
+    {
+      "dataset": "davis",
+      "setting": "M2_graphdta",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 20609,
+      "n_val_pairs": 3435,
+      "params": {
+        "gin_hidden": 128,
+        "lr": 0.001,
+        "dropout": 0.2,
+        "n_gin_layers": 5
+      },
+      "measured": true,
+      "kind": "neural",
+      "epochs_timed": 3,
+      "seconds_per_epoch_all": 2.286,
+      "seconds_first_epoch": 2.341,
+      "seconds_per_epoch_steady": 2.259,
+      "wall_seconds_including_setup": 7.62,
+      "n_parameters": 787526,
+      "max_allocated_gb": 0.508,
+      "peak_working_set_gb": 1.901
+    },
+    {
+      "dataset": "davis",
+      "setting": "M3_mlp",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 20609,
+      "n_val_pairs": 3435,
+      "params": {
+        "hidden": 512,
+        "lr": 0.001,
+        "dropout": 0.2,
+        "n_layers": 3
+      },
+      "measured": true,
+      "kind": "neural",
+      "epochs_timed": 3,
+      "seconds_per_epoch_all": 0.172,
+      "seconds_first_epoch": 0.165,
+      "seconds_per_epoch_steady": 0.175,
+      "wall_seconds_including_setup": 0.55,
+      "n_parameters": 1223681,
+      "max_allocated_gb": 0.508,
+      "peak_working_set_gb": 1.919
+    },
+    {
+      "dataset": "davis",
+      "setting": "C2_ligand_only",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 20609,
+      "n_val_pairs": 3435,
+      "params": {
+        "hidden": 512,
+        "lr": 0.001,
+        "dropout": 0.2,
+        "n_layers": 3
+      },
+      "measured": true,
+      "kind": "neural",
+      "epochs_timed": 3,
+      "seconds_per_epoch_all": 0.159,
+      "seconds_first_epoch": 0.159,
+      "seconds_per_epoch_steady": 0.159,
+      "wall_seconds_including_setup": 0.51,
+      "n_parameters": 1213441,
+      "max_allocated_gb": 0.508,
+      "peak_working_set_gb": 1.925
+    },
+    {
+      "dataset": "davis",
+      "setting": "C3_target_only",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 20609,
+      "n_val_pairs": 3435,
+      "params": {
+        "hidden": 128,
+        "lr": 0.001,
+        "dropout": 0.2,
+        "n_layers": 2
+      },
+      "measured": true,
+      "kind": "neural",
+      "epochs_timed": 3,
+      "seconds_per_epoch_all": 0.141,
+      "seconds_first_epoch": 0.144,
+      "seconds_per_epoch_steady": 0.139,
+      "wall_seconds_including_setup": 0.45,
+      "n_parameters": 11009,
+      "max_allocated_gb": 0.508,
+      "peak_working_set_gb": 1.929
+    },
+    {
+      "dataset": "davis",
+      "setting": "Z1_constant",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 20609,
+      "n_val_pairs": 3435,
+      "params": {},
+      "measured": true,
+      "kind": "analytic",
+      "seconds": 0.0,
+      "val_mse": 0.789001499951668
+    },
+    {
+      "dataset": "davis",
+      "setting": "Z2_nn_copy",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 20609,
+      "n_val_pairs": 3435,
+      "params": {},
+      "measured": true,
+      "kind": "analytic",
+      "seconds": 0.271,
+      "val_mse": 0.9531073287847367
+    },
+    {
+      "dataset": "davis",
+      "setting": "C1a_rf_ecfp",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 20609,
+      "n_val_pairs": 3435,
+      "params": {
+        "n_estimators": 200,
+        "max_depth": "None",
+        "max_features": "sqrt",
+        "min_samples_leaf": 2
+      },
+      "measured": true,
+      "kind": "tree",
+      "fit_seconds": 9.81,
+      "predict_seconds": 0.07,
+      "n_features": 2048,
+      "fallback_used": false,
+      "peak_working_set_gb": 2.162
+    },
+    {
+      "dataset": "kiba",
+      "setting": "M1_deepdta",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 81088,
+      "n_val_pairs": 13515,
+      "params": {
+        "n_filters": 32,
+        "lr": 0.001,
+        "dropout": 0.1,
+        "filter_width": 4
+      },
+      "measured": true,
+      "kind": "neural",
+      "epochs_timed": 3,
+      "seconds_per_epoch_all": 7.474,
+      "seconds_first_epoch": 11.809,
+      "seconds_per_epoch_steady": 5.306,
+      "wall_seconds_including_setup": 25.48,
+      "n_parameters": 1927553,
+      "max_allocated_gb": 0.508,
+      "peak_working_set_gb": 2.162
+    },
+    {
+      "dataset": "kiba",
+      "setting": "M2_graphdta",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 81088,
+      "n_val_pairs": 13515,
+      "params": {
+        "gin_hidden": 128,
+        "lr": 0.001,
+        "dropout": 0.2,
+        "n_gin_layers": 5
+      },
+      "measured": true,
+      "kind": "neural",
+      "epochs_timed": 3,
+      "seconds_per_epoch_all": 8.057,
+      "seconds_first_epoch": 8.075,
+      "seconds_per_epoch_steady": 8.047,
+      "wall_seconds_including_setup": 26.35,
+      "n_parameters": 787398,
+      "max_allocated_gb": 0.508,
+      "peak_working_set_gb": 2.162
+    },
+    {
+      "dataset": "kiba",
+      "setting": "M3_mlp",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 81088,
+      "n_val_pairs": 13515,
+      "params": {
+        "hidden": 512,
+        "lr": 0.001,
+        "dropout": 0.2,
+        "n_layers": 3
+      },
+      "measured": true,
+      "kind": "neural",
+      "epochs_timed": 3,
+      "seconds_per_epoch_all": 0.657,
+      "seconds_first_epoch": 0.638,
+      "seconds_per_epoch_steady": 0.667,
+      "wall_seconds_including_setup": 2.15,
+      "n_parameters": 1223681,
+      "max_allocated_gb": 0.508,
+      "peak_working_set_gb": 2.162
+    },
+    {
+      "dataset": "kiba",
+      "setting": "C2_ligand_only",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 81088,
+      "n_val_pairs": 13515,
+      "params": {
+        "hidden": 512,
+        "lr": 0.001,
+        "dropout": 0.2,
+        "n_layers": 3
+      },
+      "measured": true,
+      "kind": "neural",
+      "epochs_timed": 3,
+      "seconds_per_epoch_all": 0.691,
+      "seconds_first_epoch": 0.668,
+      "seconds_per_epoch_steady": 0.703,
+      "wall_seconds_including_setup": 2.2,
+      "n_parameters": 1213441,
+      "max_allocated_gb": 0.508,
+      "peak_working_set_gb": 2.162
+    },
+    {
+      "dataset": "kiba",
+      "setting": "C3_target_only",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 81088,
+      "n_val_pairs": 13515,
+      "params": {
+        "hidden": 128,
+        "lr": 0.001,
+        "dropout": 0.2,
+        "n_layers": 2
+      },
+      "measured": true,
+      "kind": "neural",
+      "epochs_timed": 3,
+      "seconds_per_epoch_all": 0.581,
+      "seconds_first_epoch": 0.579,
+      "seconds_per_epoch_steady": 0.581,
+      "wall_seconds_including_setup": 1.82,
+      "n_parameters": 11009,
+      "max_allocated_gb": 0.508,
+      "peak_working_set_gb": 2.162
+    },
+    {
+      "dataset": "kiba",
+      "setting": "Z1_constant",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 81088,
+      "n_val_pairs": 13515,
+      "params": {},
+      "measured": true,
+      "kind": "analytic",
+      "seconds": 0.0,
+      "val_mse": 0.6961071818277499
+    },
+    {
+      "dataset": "kiba",
+      "setting": "Z2_nn_copy",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 81088,
+      "n_val_pairs": 13515,
+      "params": {},
+      "measured": true,
+      "kind": "analytic",
+      "seconds": 2.455,
+      "val_mse": 0.4894896263637349
+    },
+    {
+      "dataset": "kiba",
+      "setting": "C1a_rf_ecfp",
+      "regime": "random",
+      "fold": 0,
+      "n_train_pairs": 81088,
+      "n_val_pairs": 13515,
+      "params": {
+        "n_estimators": 200,
+        "max_depth": "None",
+        "max_features": "sqrt",
+        "min_samples_leaf": 2
+      },
+      "measured": true,
+      "kind": "tree",
+      "fit_seconds": 73.39,
+      "predict_seconds": 0.48,
+      "n_features": 2048,
+      "fallback_used": false,
+      "peak_working_set_gb": 2.954
+    }
+  ],
+  "not_measured": [],
+  "projection_minutes_per_run": {
+    "davis/M1_deepdta": {
+      "basis": "seconds_per_epoch_steady x max_epochs",
+      "seconds_per_epoch": 1.65,
+      "minutes_full_budget": 4.12,
+      "note": "upper bound: early stopping usually ends a run sooner, but with the design 6.5 epoch floor it cannot end before 30",
+      "minutes_at_epoch_floor_30": 0.82
+    },
+    "davis/M2_graphdta": {
+      "basis": "seconds_per_epoch_steady x max_epochs",
+      "seconds_per_epoch": 2.259,
+      "minutes_full_budget": 5.65,
+      "note": "upper bound: early stopping usually ends a run sooner, but with the design 6.5 epoch floor it cannot end before 30",
+      "minutes_at_epoch_floor_30": 1.13
+    },
+    "davis/M3_mlp": {
+      "basis": "seconds_per_epoch_steady x max_epochs",
+      "seconds_per_epoch": 0.175,
+      "minutes_full_budget": 0.44,
+      "note": "upper bound: early stopping usually ends a run sooner, but with the design 6.5 epoch floor it cannot end before 30",
+      "minutes_at_epoch_floor_30": 0.09
+    },
+    "davis/C2_ligand_only": {
+      "basis": "seconds_per_epoch_steady x max_epochs",
+      "seconds_per_epoch": 0.159,
+      "minutes_full_budget": 0.4,
+      "note": "upper bound: early stopping usually ends a run sooner, but with the design 6.5 epoch floor it cannot end before 30",
+      "minutes_at_epoch_floor_30": 0.08
+    },
+    "davis/C3_target_only": {
+      "basis": "seconds_per_epoch_steady x max_epochs",
+      "seconds_per_epoch": 0.139,
+      "minutes_full_budget": 0.35,
+      "note": "upper bound: early stopping usually ends a run sooner, but with the design 6.5 epoch floor it cannot end before 30",
+      "minutes_at_epoch_floor_30": 0.07
+    },
+    "davis/Z1_constant": {
+      "basis": "measured",
+      "minutes_full_budget": 0.0
+    },
+    "davis/Z2_nn_copy": {
+      "basis": "measured",
+      "minutes_full_budget": 0.005
+    },
+    "davis/C1a_rf_ecfp": {
+      "basis": "measured fit + predict",
+      "minutes_full_budget": 0.16
+    },
+    "kiba/M1_deepdta": {
+      "basis": "seconds_per_epoch_steady x max_epochs",
+      "seconds_per_epoch": 5.306,
+      "minutes_full_budget": 13.26,
+      "note": "upper bound: early stopping usually ends a run sooner, but with the design 6.5 epoch floor it cannot end before 30",
+      "minutes_at_epoch_floor_30": 2.65
+    },
+    "kiba/M2_graphdta": {
+      "basis": "seconds_per_epoch_steady x max_epochs",
+      "seconds_per_epoch": 8.047,
+      "minutes_full_budget": 20.12,
+      "note": "upper bound: early stopping usually ends a run sooner, but with the design 6.5 epoch floor it cannot end before 30",
+      "minutes_at_epoch_floor_30": 4.02
+    },
+    "kiba/M3_mlp": {
+      "basis": "seconds_per_epoch_steady x max_epochs",
+      "seconds_per_epoch": 0.667,
+      "minutes_full_budget": 1.67,
+      "note": "upper bound: early stopping usually ends a run sooner, but with the design 6.5 epoch floor it cannot end before 30",
+      "minutes_at_epoch_floor_30": 0.33
+    },
+    "kiba/C2_ligand_only": {
+      "basis": "seconds_per_epoch_steady x max_epochs",
+      "seconds_per_epoch": 0.703,
+      "minutes_full_budget": 1.76,
+      "note": "upper bound: early stopping usually ends a run sooner, but with the design 6.5 epoch floor it cannot end before 30",
+      "minutes_at_epoch_floor_30": 0.35
+    },
+    "kiba/C3_target_only": {
+      "basis": "seconds_per_epoch_steady x max_epochs",
+      "seconds_per_epoch": 0.581,
+      "minutes_full_budget": 1.45,
+      "note": "upper bound: early stopping usually ends a run sooner, but with the design 6.5 epoch floor it cannot end before 30",
+      "minutes_at_epoch_floor_30": 0.29
+    },
+    "kiba/Z1_constant": {
+      "basis": "measured",
+      "minutes_full_budget": 0.0
+    },
+    "kiba/Z2_nn_copy": {
+      "basis": "measured",
+      "minutes_full_budget": 0.041
+    },
+    "kiba/C1a_rf_ecfp": {
+      "basis": "measured fit + predict",
+      "minutes_full_budget": 1.23
+    }
+  }
+}
