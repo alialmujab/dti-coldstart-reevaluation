@@ -24,6 +24,8 @@ Covered:
     KIBA 0.700474 -- a direct end-to-end check of the evaluation path
 """
 
+import json
+
 import numpy as np
 import pytest
 
@@ -51,8 +53,9 @@ def test_fold_ids_are_zero_based_and_complete():
     for ds in DATASETS:
         assert datamod.fold_ids(ds, "random") == [0, 1, 2, 3, 4]
         assert datamod.fold_ids(ds, "colddrug") == [0, 1, 2, 3, 4]
-        assert datamod.fold_ids(ds, "a5-colddrug") == [0, 1, 2]
-        assert datamod.fold_ids(ds, "a5-coldtarget") == [0, 1, 2]
+        assert datamod.fold_ids(ds, "coldtarget") == [0, 1, 2, 3, 4]
+        assert datamod.fold_ids(ds, "a5-C1") == [0, 1, 2]
+        assert datamod.fold_ids(ds, "a5-C2") == [0, 1, 2]
 
 
 def test_labels_are_float64_and_float32_would_lose_distinct_values(bundles):
@@ -102,39 +105,23 @@ def test_cold_splits_have_no_entity_leak(ds, regime, attr):
     assert set(counts.values()) == {1}, "every entity group held out exactly once"
 
 
-@pytest.mark.parametrize("ds", DATASETS)
-@pytest.mark.parametrize("regime", ["a5-colddrug", "a5-coldtarget"])
-def test_a5_ctrl_manifests_are_read_not_reinvented(ds, regime):
-    b = datamod.load_bundle(ds)
-    attr = "drug_groups" if regime.endswith("colddrug") else "target_groups"
-    g = getattr(b, attr)
-    for f in datamod.fold_ids(ds, regime):
-        fold = datamod.load_fold(ds, regime, f)
-        info = fold.info
-        # the inconsistency of design 8.2 is recorded, not hidden
-        assert info["SIZE_MATCH_EXACT"] is False
-        ratio = float(info["train_pair_count_ratio_ctrl_over_parent"])
-        assert 0.6 < ratio < 1.0
-        assert ratio >= CFG["a5"]["min_acceptable_train_pair_ratio"]
-        # the control's test entities are SEEN -- that is the point of the control
-        assert set(g[fold.test].tolist()) <= set(g[fold.train].tolist())
-        # and the control is carved out of the parent cold fold's own training pairs
-        parent = datamod.load_fold(ds, info["parent"]["regime"].replace("-", ""),
-                                   info["parent_cold_fold"])
-        assert set(fold.train.tolist()) <= set(parent.train.tolist())
-        assert int(info["parent_train_pair_count"]) == int(parent.train.size)
-        # the parent cold test block is loaded, never re-derived
-        assert fold.test_unseen is not None
-        assert np.array_equal(np.sort(fold.test_unseen), np.sort(parent.test))
-        assert not (set(g[fold.test_unseen].tolist()) & set(g[fold.train].tolist()))
-
-
-def test_a5_davis_colddrug_ratio_is_the_documented_value():
-    fold = datamod.load_fold("davis", "a5-colddrug", 0)
-    assert int(fold.info["parent_train_pair_count"]) == 20332
-    assert int(fold.info["ctrl_train_pair_count"]) == 13942
-    assert float(fold.info["train_pair_count_ratio_ctrl_over_parent"]) == pytest.approx(
-        0.6857, abs=1e-4)
+def test_the_six_main_manifests_are_the_curators_and_a5_is_separate():
+    """design R10: `data_splits.py` owns the six main manifests, `a5_control.py` owns
+    the four A5 ones, and `src/splits.py` must not exist. A5 behaviour itself is
+    tested in test_a5.py."""
+    sdir = datamod.repo_path("splits")
+    for ds in DATASETS:
+        for name in (f"{ds}_random_k5.json", f"{ds}_colddrug_k5.json",
+                     f"{ds}_coldtarget_k5.json"):
+            man = json.loads((sdir / name).read_text(encoding="utf-8"))
+            assert man.get("env", {}).get("generator", "src/data_splits.py") \
+                in ("src/data_splits.py", None)
+            assert "SUPERSEDED_BY" not in man
+        for name in (f"{ds}_a5-C1_k3.json", f"{ds}_a5-C2_k3.json"):
+            man = json.loads((sdir / name).read_text(encoding="utf-8"))
+            assert man["env"]["generator"] == "src/a5_control.py"
+    assert not (datamod.repo_path("") / "src" / "splits.py").exists()
+    assert not (datamod.repo_path("") / "src" / "leakage_descriptive.py").exists()
 
 
 def test_vocabulary_is_built_from_the_training_fold_only(bundles):

@@ -41,7 +41,8 @@ What makes it publishable at the Q2/Q3 level the researcher has accepted (`profi
 | Element | Why it is not "just re-running known models" |
 |---|---|
 | **Equal tuning budget across deep models, shallow baseline and single-view controls** (§ 6) | #39 (Agboola 2026) reports RF-ECFP4 beating its own deep model under cold-drug LOO (median AUC 0.924 vs 0.762). That claim is only sound if the budgets were matched. No retrieved paper documents a matched budget. We do. |
-| **Matched-size / matched-diversity random control** (§ 8, C1/C2) | Separates *entity novelty* from *less training data / fewer distinct entities*. **No paper among the 94 in `literature.md` reports this control.** It is the single most likely reviewer objection to any "cold-start collapse" claim. |
+| **Matched-size / matched-diversity three-arm control** (§ 8.2, C1/C2) | Separates *entity novelty* from *less training data / fewer distinct entities*, with an exactly additive decomposition on a shared evaluation set. **No paper among the 94 in `literature.md` reports this control.** It is the single most likely reviewer objection to any "cold-start collapse" claim. Revision 2 states precisely what is matched, what is not, and on which dataset exact matching is provably impossible (§ 8.2.3–8.2.4) — a reviewer will test exactly that. |
+| **Measured irreducible noise ceiling on Davis** (§ 2.5) | 1,224 input-identical cells carry > 1 label and 546 conflict (max spread 4.745 pKd), because the 15 `ABL1*` IDs share one byte-identical sequence. The resulting floor **0.0322** is ≈ 19 % of the best published Davis MSE: a fifth of the error the field competes over on Davis is unreachable for *any* sequence-and-SMILES model. **No paper among the 94 reports this**; #49 documents label conflicts qualitatively across benchmarks but not as a quantified ceiling on Davis/KIBA. |
 | **Rank-stability across splits on the inherited Davis/KIBA benchmarks** (RQ5) | #57 (Chung et al. 2026, arXiv:2610.03456) established rank instability under distribution shift (τ = 0.79 / 0.39 / −0.55 / −0.64) but **explicitly refuses to use Davis and KIBA**, calling them kinase-focused and limiting (verified verbatim, `reports/contested-refs.md` § ج). Our study measures the same phenomenon on exactly the benchmarks on which the field's headline numbers were earned. |
 | **ligand-only / target-only controls on standard Davis/KIBA** | #53 (Kanakala 2023) proves these are *the* diagnostic for dataset artefacts; Atas Guvenilir & Doğan (2023) ran them but on ChEMBL protein-family sets and mDavis, **not** on standard Davis/KIBA (`contested-refs.md` § ب.4). |
 | **Full per-fold release + one run-id per published number** | Required by rule 2 of the system and by the Q1 checklist; also lets a later paper reuse the splits. |
@@ -156,8 +157,13 @@ Storage: `D:\ResearchSystem\datasets\davis-kiba\` (downloaded once; `experiment/
 ### 2.3 Cleaning, in this order, each step logged with counts
 
 1. **Canonicalise SMILES** with RDKit; compute InChIKey per drug.
-2. **Duplicate entities.** Collapse drugs sharing an InChIKey; collapse targets with byte-identical sequences. Report how many collapses occurred. #39 (Agboola 2026) obtained **25,772 unique Davis pairs with zero duplication** after its own cleaning, versus the canonical 30,056 — so a non-zero collapse count is expected and must be reported rather than hidden.
-3. **Duplicate pairs / label conflicts.** If one (drug, target) carries more than one `y`, record the count and the spread, and collapse by median. Label conflicts are exactly what #49 (Schuh et al. 2026, `10.1039/d6sc01799a`) found pervasively across 50+ dataset configurations.
+2. **Duplicate entities — group, do not collapse.** *(Rewritten in revision 2; this is the approved behaviour and it differs from what this item said in revision 1.)*
+   Assign every drug an InChIKey-based `drug_group` and every target a `target_group` keyed on the byte-identical amino-acid sequence. **Record the groups, keep every pair, and use the group — never the raw ID — as the unit of every entity-level split and of every similarity computation.** Report the group counts.
+   Measured (`data-card.md` § 6): Davis **68 drug IDs → 68 InChIKeys** but **442 target IDs → 379 distinct sequences** (18 groups cover 81 IDs; the largest group holds 15 byte-identical `ABL1*` sequences, `EGFR` 12, `KIT` 8, `FLT3` 7). KIBA is the mirror image: **2,111 drug IDs → 2,068 InChIKeys**, 229 targets all distinct.
+   **Why grouping and not collapsing — the deviation is approved.** (a) Grouping is *required for correctness*: a `GroupKFold` on the raw target ID would place `ABL1(T315I)` in test while `ABL1` sits in training with a byte-identical sequence, so the "cold-target" condition would be violated for those entities while every ID-level assertion still passed. (b) Collapsing *entities* would force collapsing their pairs and move the pair count away from the published **30,056 / 118,254**, destroying the comparability to § 11 that the whole study rests on — and #39 (Agboola 2026) is the cautionary precedent: its own cleaning produced **25,772** Davis pairs, a different dataset from the one every published number was measured on. (c) Our collapsed-cell count is **25,772 exactly** (measured, § 2.5), i.e. the grouping reproduces #39's deduplicated Davis *without* adopting it as the training set — so we can cite #39's number and still report on the canonical benchmark.
+   Consequence to state in Methods: **all cold splits are cold at the level of distinct molecules and distinct sequences, not merely distinct identifiers** — a stronger guarantee than ID-level splitting, and one that most published Davis cold-target evaluations do not make.
+3. **Duplicate cells / label conflicts — record, do not median-collapse.** *(Rewritten in revision 2.)* A cell `(drug_group, target_group)` may carry more than one measurement because distinct IDs share one group. Record the number of such cells, how many are conflicting, and the spread. **Do not collapse by median**, for reason (b) above. Instead, (i) guarantee that all measurements of one cell land on the **same side of every split** (automatic, because splits are grouped on `drug_group` / `target_group`) and (ii) convert the conflict into an explicit performance ceiling, § 2.5. Measured (`data-card.md` § 6, and § 2.5 here): Davis **1,224** multi-measurement cells, **546 conflicting, max spread 4.745 pKd**; KIBA **473** cells, **288** conflicting, median spread 0.151, max 2.778. This is exactly the label-conflict pathology #49 (Schuh et al. 2026, `10.1039/d6sc01799a`) found across 50+ dataset configurations — here quantified on the two canonical benchmarks.
+   **One exception that must be reported, not fixed:** the *random* split is at pair level, so the two measurements of a conflicting cell **can** fall on opposite sides of a random split. A sequence-based model then sees byte-identical input with two different labels across the train/test boundary. On Davis this affects at most the **5,508 pairs (18.3 %)** that sit in multi-measurement cells (measured, § 2.5); on KIBA **1,070 pairs (0.9 %)**. It is an inherent property of the published benchmark under random splitting, it is reported in Limitations with these numbers, and it is one more reason the random split flatters models.
 4. **Censoring flag.** Add a boolean `is_censored` column for Davis (`pKd == 5`), used by the A4 analysis.
 5. **Do NOT drop the censored mass.** Dropping it would make our MSE incomparable to every published number. (Atas Guvenilir & Doğan's *mDavis* does filter pKd = 5 — a legitimate but *different* dataset, and explicitly out of our locked scope.)
 
@@ -169,6 +175,62 @@ Storage: `D:\ResearchSystem\datasets\davis-kiba\` (downloaded once; `experiment/
 - **V4** — license and redistribution terms for both releases.
 - **V5** — sequence length distribution and SMILES length distribution (needed to fix the truncation lengths in § 3).
 
+### 2.5 The irreducible label-noise ceiling (new in revision 2)
+
+#### 2.5.1 Why a ceiling, and what it is a ceiling on
+
+Every setting in § 3 is a function of the pair `(canonical SMILES, amino-acid sequence)` only. Within one cell `c = (drug_group, target_group)` **all pairs have byte-identical inputs**, so *every* model in this study is mathematically forced to emit one single prediction for them. If those pairs carry different labels, a part of the MSE can never be removed — not by a better architecture, not by more data, not by a perfect oracle of the given input space.
+
+The quantity is therefore a **lower bound on achievable MSE** (equivalently an upper bound on performance) and it is not a modelling assumption: it is a property of the released files. On Davis it exists because the 15 `ABL1*` IDs, the 12 `EGFR` IDs etc. **really do bind differently, while the distributed sequences do not encode the mutation**.
+
+#### 2.5.2 Definition (to be implemented verbatim)
+
+For a set of evaluated pairs `S` (a test fold, or the whole dataset):
+
+```
+ȳ_c       = mean{ y_p : p ∈ S, cell(p) = c }           (the best constant any input-identical group can get)
+MSE_floor(S) = (1/|S|) Σ_{p ∈ S} ( y_p − ȳ_{cell(p)} )²
+```
+
+`MSE_floor` is the within-cell variance of the labels, pooled over `S`. Because every split is grouped on `drug_group`/`target_group`, a cell never straddles a cold fold, so for the cold regimes `ȳ_c` computed inside the test fold equals `ȳ_c` computed on the whole dataset. For the **random** split this is not true (§ 2.3 item 3), so for random folds the floor is reported **both** ways and the difference is the duplicate-input leakage term.
+
+A ceiling for the Concordance Index follows from the same argument — input-identical pairs must receive identical predictions, hence contribute `ζ(0) = 0.5`:
+
+```
+CI_ceiling(S) = 1 − 0.5 · (number of comparable pairs (i,j) with cell(i) = cell(j)) / Z
+```
+
+#### 2.5.3 Measured values (local run, 2026-12-07 — not quoted from anywhere)
+
+Unit = `(drug_group, target_group)`; labels as prepared in `data/processed/*_pairs.parquet`.
+
+| Quantity | Davis | KIBA |
+|---|---|---|
+| Pairs | 30,056 | 118,254 |
+| Distinct cells | **25,772** | **117,657** |
+| Cells with > 1 measurement | 1,224 | 473 |
+| …of which conflicting (spread > 0) | 546 | 288 |
+| Max spread within a cell | **4.745 pKd** | 2.778 |
+| Pairs sitting in multi-measurement cells | **5,508 (18.33 %)** | 1,070 (0.90 %) |
+| **`MSE_floor` over all pairs** | **0.03223** | **0.00092** |
+| `MSE_floor` restricted to pairs in multi-measurement cells | 0.1759 | 0.1020 |
+| `MSE_floor`, Davis non-censored subset (`pKd > 5`) | **0.08413** | n/a |
+| Floor as % of the constant-predictor MSE (§ 11.0) | 4.03 % | 0.13 % |
+
+**Two statements this licenses, and they are publishable in their own right:**
+
+1. On Davis the floor **0.0322** is **≈ 19 %** of the best Davis MSE in the frontier table of § 11.1 (HiF-DTA, 0.1654) and **≈ 12 %** of DeepDTA's 0.261. A fifth of the residual error that the field has been competing over on Davis is **not reducible by any sequence-and-SMILES model**. No paper in `literature.md` reports this.
+2. The Davis cell count **25,772** is *exactly* #39's (Agboola 2026) deduplicated Davis pair count — independent corroboration that its cleaning is the same operation, and the bridge that lets us cite #39 while still reporting on the canonical 30,056.
+
+KIBA's floor is negligible (0.13 % of the constant-predictor MSE); the ceiling argument is a **Davis** result. Say so — do not present it as a property of both benchmarks.
+
+#### 2.5.4 Where it is reported
+
+- A **`MSE_floor` column (or a horizontal reference line) in the main results table and in Figure 1**, next to the constant-predictor floor of § 11.0, per dataset × regime × fold. `ml-engineer` computes it in `src/metrics.py` from the test-fold labels alone (no model involved, no GPU, milliseconds).
+- A **"Noise ceiling" paragraph in Results** that reports `MSE_floor`, `CI_ceiling`, and the *noise-adjusted* residual `MSE − MSE_floor` for the best setting per cell.
+- A sentence in **Limitations** on the duplicate-input leakage of the random split (§ 2.3 item 3).
+- Reproduction: the computation is 20 lines over `data/processed/*_pairs.parquet`; it must be added as `src/noise_ceiling.py` with its output written to `results/noise_ceiling.json`, so that the numbers in the table above are regenerated by a committed script rather than inherited from this document (system rule 2).
+
 ---
 
 ## 3. Settings under test (3 models + 3 controls = 6 settings; scope-locked)
@@ -178,7 +240,7 @@ All six are trained and evaluated under the **identical** split manifests, ident
 | # | Setting | Drug view | Target view | Reference |
 |---|---|---|---|---|
 | M1 | **DeepDTA** | CNN over label/one-hot-encoded SMILES characters | CNN over label-encoded amino-acid sequence | #1, `10.1093/bioinformatics/bty593` |
-| M2 | **GraphDTA (GIN)** | GIN over the RDKit molecular graph (atoms = nodes, bonds = edges) | CNN over label-encoded sequence | #4, `10.1093/bioinformatics/btaa921` |
+| M2 | **GraphDTA (GIN)** | GIN over the RDKit molecular graph (atoms = nodes, bonds = edges) | CNN over label-encoded sequence | #4, Nguyen et al. **2021**, `10.1093/bioinformatics/btaa921`, *Bioinformatics* 37:1140–1147 (CrossRef print year; revision 2 correction — this document previously said 2020, the advance-access year) |
 | M3 | **MLP on ECFP4 + AAC** | ECFP4 (Morgan radius 2, 2048 bits, RDKit) | 20-dim amino-acid composition (AAC) | standard shallow-feature neural baseline |
 | C1 | **Random Forest on ECFP4** | ECFP4 only (2048 bits) | — *(none; see note)* | #39 precedent: RF-ECFP4 beat the deep model under cold-drug LOO |
 | C2 | **ligand-only** | ECFP4 + AAC-free MLP, drug features only | **zero / absent** | #53, #55 (a ligand-only model reached r = 0.66 on FEP+); Atas Guvenilir & Doğan's `only-ecfp4` |
@@ -254,10 +316,12 @@ experiment/data/splits/
   davis_random_k5.json        kiba_random_k5.json
   davis_colddrug_k5.json      kiba_colddrug_k5.json
   davis_coldtarget_k5.json    kiba_coldtarget_k5.json
-  davis_ctrl-C1_k3.json       kiba_ctrl-C1_k3.json      (§ 8, matched-size controls)
-  davis_ctrl-C2_k3.json       kiba_ctrl-C2_k3.json
+  davis_a5-C1_k3.json         kiba_a5-C1_k3.json        (§ 8.2/8.5, A5 confound control)
+  davis_a5-C2_k3.json         kiba_a5-C2_k3.json
   MANIFEST.sha256
 ```
+
+> **Revision 2:** the A5 file names above replace `*_ctrl-C1_k3.json` / `*_ctrl-C2_k3.json`, whose construction was unsound (§ 8.2). The old files remain on disk marked `SUPERSEDED_BY` and the runner must refuse them (§ 8.5.4). The A5 manifests additionally store, per fold, three *arm* definitions rather than one split — see § 8.5.3.
 
 Each file holds, per fold, the explicit **entity-ID and pair-index lists** for train/val/test, plus the achieved pair fractions and the audit assertions. Training code **loads** a manifest and never regenerates one. Every run records the manifest path **and its SHA-256** in `config.json`, so a silently changed split is detectable after the fact.
 
@@ -392,46 +456,120 @@ Within each dataset, rank the 6 settings by mean MSE under each regime, then com
 | A2 | C2 ligand-only | the **entire target view** | if ligand-only ≈ full model, the model never used the protein. Atas Guvenilir & Doğan found their best model under a fully-dissimilar split was *"quite close to the only-ecfp4 model"* — the exact outcome this row is designed to detect |
 | A3 | C3 target-only | the **entire drug view** | the complementary shortcut; on Davis (complete matrix, 442 targets) target-only has real predictive mass |
 | A4 | C1 RF-ECFP4 (and C1b if approved) | deep learning itself | RQ2: does a shallow model close the gap, as #39 reports |
-| A5 | **C1-ctrl / C2-ctrl: matched-size, matched-diversity random control** | *nothing is removed* — the split is changed, see § 8.2 | **RQ4: isolates entity novelty from training-set size and diversity.** Without this row the whole paper is confounded |
+| A5 | **C1 / C2 three-arm matched control (COLD / WARM / FULL on a shared evaluation set)** | *nothing is removed* — the training condition is changed at matched size, matched entity count and matched coverage, see § 8.2 | **RQ4: isolates entity novelty (`ν`) from training-set size and diversity (`δ`), with `ν + δ = T_E` exact by construction.** Without this row the whole paper is confounded. Exactly matched on KIBA; on Davis the pair count and the distinct-entity count are provably collinear, so A5 separates novelty from size+diversity *jointly* (§ 8.2.4) |
 | A6 | Davis, non-censored test subset (`pKd > 5`) | the censored non-binder mass | 20,931/30,056 Davis pairs sit at pKd = 5; a model can win on MSE by predicting the mode. This row shows whether the ranking of models is an artefact of the censored mass |
 | A7 | per-held-out-entity error distribution, cold regimes | — (re-analysis of A1's saved predictions, free) | is the collapse uniform, or driven by a handful of outlier drugs/targets? (#56: "severe target-dependent variability") |
 
 Rows A6 and A7 require **no new training** — both are re-analyses of the saved per-pair predictions (§ 9.3). That is why predictions are persisted.
 
-### 8.2 The confound control, in detail (this is the most important part of the design)
+### 8.2 The confound control, in detail — **rewritten in revision 2** (this is the most important part of the design)
+
+> **What was wrong.** Revision 1 of this section required two incompatible things: that the control's data pool be *the parent cold fold's training pairs*, and that the control's training-pair count be *"matched exactly on Davis"*. Carving a 20 % test block and a validation block out of that pool necessarily leaves ≈ 68.57 % of the parent's training pairs. `dataset-curator` built the manifests to the stated recipe and recorded the contradiction honestly (`SIZE_MATCH_EXACT = false`, ratio 0.6857): **Davis cold-drug 13,942 vs 20,332; KIBA cold-drug 55,603 vs 81,087.** Because the novelty/diversity decomposition is only meaningful if training size and diversity are genuinely matched, the whole of A5 was unsound as specified. § 8.2.1–8.2.6 replace it. The files `davis_ctrl-C1_k3.json`, `davis_ctrl-C2_k3.json`, `kiba_ctrl-C1_k3.json`, `kiba_ctrl-C2_k3.json` are **superseded and must not be loaded by any run** (§ 8.5.4).
+
+#### 8.2.0 The wrong inference we must prevent
 
 **The wrong inference we must prevent.** Suppose M2 scores MSE 0.25 on random and 0.55 on cold-drug. A reader may conclude "the model cannot generalise to unseen drugs". But a cold-drug training set differs from a random training set in **three** ways at once: (i) test drugs are unseen, (ii) the number of training pairs may differ, (iii) the number of *distinct* training drugs is smaller (chemical diversity drops). Only (i) is the phenomenon of interest.
 
-**How much of the confound is already structurally absent.** On **Davis the matrix is complete**, so a cold-drug training set and a random training set of the same nominal fraction contain **the same number of pairs**. Cause (ii) therefore does not apply to Davis. Cause (iii) does: distinct training drugs drop from 68 to ≈ 48 (train only, after the validation carve-out). On **KIBA (24.5 % dense)** both (ii) and (iii) apply.
+**How much of the confound is already structurally absent — corrected in revision 2.** Two corrections to what revision 1 said here:
 
-**The control that isolates (i).** For every cold-drug fold `k`, build a *random* split that is matched to it:
+- On **Davis the matrix is complete** (every drug has degree exactly **442**, every target-ID degree exactly 68 — measured), so pair count and distinct-drug count are **not two independent axes but one**: `#train pairs = 442 × #train drugs`. It is therefore wrong to say "cause (ii) does not apply to Davis". The honest statement is that on Davis causes (ii) and (iii) are **perfectly collinear and cannot be separated from each other at all**; A5 on Davis separates (i) from (ii)+(iii) jointly, and nothing finer is identifiable. This also has a hard consequence proved in § 8.2.4.
+- In **both** datasets the LPT pair-fraction balancing of § 4.2 already removed most of cause (ii) from the main grid: measured training-pair counts are Davis cold-drug **20,332 / 20,774** vs random ≈ 20,581, and KIBA cold-drug **81,077–81,088** vs random ≈ 82,778 — within ~2 %. The confound that actually survives in the main grid is **(iii) distinct-entity count**, which falls to ≈ 68 % of the dataset's entities in every cold fold (Davis 46–47 of 68 drug groups, 265–266 of 379 target groups; KIBA 1,417–1,418 of 2,068 drug groups, 157–158 of 229 targets — all measured from the manifests). **A5 is therefore primarily a diversity control, and that is how the paper must describe it.**
 
-```
-C1-ctrl(k):  take D_tr(k) = the exact training drug set of cold-drug fold k
-             restrict the data to pairs whose drug ∈ D_tr(k)
-             hold out a RANDOM 20 % of those pairs as the test set
-             (so test drugs ARE seen in training — the only difference from fold k)
-```
+#### 8.2.1 The repaired construction: three arms on one shared evaluation set
 
-By construction `C1-ctrl(k)` has (a) the same number of distinct training drugs, (b) the same target coverage, and (c) a training-pair count matched to fold `k`'s (exactly on Davis; matched to within ±2 % on KIBA by subsampling the larger side down to the smaller — the subsample seed is recorded).
-
-Then:
+The defect of the old recipe was that it built a *new* control split and then compared its metric against a metric measured on a *different* test set. The repair is to fix the **evaluation set first** and define the arms as three *training* conditions scored on exactly those pairs. For each parent cold fold `k` (`k = 0,1,2`; grouping unit `u` = `drug_group` for C1, `target_group` for C2):
 
 ```
-total gap     = MSE(cold-drug k)      − MSE(random full)
-novelty gap   = MSE(cold-drug k)      − MSE(C1-ctrl k)        ← attributable to drug novelty alone
-diversity gap = MSE(C1-ctrl k)        − MSE(random full)      ← attributable to lost pairs/diversity
+E(k)  = test_pairs(cold fold k)  ∩  test_pairs(random fold k)        ← the shared evaluation set
+V(k)  = val_pairs(cold fold k)                                       ← the shared validation set
+S(k)  = pairs( U_te(k) ) \ E(k)        U_te(k) = the cold fold's held-out entities
+F(k)  ⊂ U_tr(k)                        fillers, |U_te(k) ∪ F(k)| = |U_tr(k)|
 ```
 
-and the two components sum to the total gap by construction. `C2-ctrl(k)` is the exact analogue for cold-target. **If the novelty gap is small and the diversity gap large, the "cold-start collapse" headline is wrong and we must say so.** That is precisely why this control is non-negotiable.
+| Arm | Training pairs | Are the evaluated entities seen in training? | Cost |
+|---|---|---|---|
+| **COLD** | the parent cold fold's training pairs, subsampled (seeded, stratified per entity and per y-bin) to `N*(k)` | **No** | **free** when `N*(k)` equals the parent count (always on KIBA); otherwise 1 short run (Davis only, § 8.2.4) |
+| **WARM** | `S(k) ∪ pairs(F(k))`, subsampled to `N*(k)` | **Yes** — each evaluated entity contributes its *other* pairs (never `E(k)` itself) | 1 new run per cell |
+| **FULL** | the parent **random** fold `k`'s training pairs | Yes, and with the dataset's full entity diversity | **free** |
 
-Scale: run A5 for **4 settings (M1, M2, M3, C1) × 2 datasets × 2 controls × 3 folds = 48 runs** (3 folds, not 5, to stay inside the GPU cap — § 9).
+```
+N*(k) = min( |train_pairs(cold fold k)| , |S(k)| + max_pairs_from(|U_tr(k)| − |U_te(k)| fillers) )
+```
+
+Three properties make this sound, and each is an assertion in the manifest audit:
+
+1. **`E(k)` was never trained on by any of the three arms.** For COLD and WARM it belongs to held-out entities (and `E ∩ S = ∅` by construction); for FULL it is part of the random fold's own test block. This is exactly why intersecting with the random fold's test set is the trick that makes the FULL arm free.
+2. **COLD and WARM are matched exactly** on: number of training pairs (`N*`), number of distinct training entities of the grouping side (`= |U_tr(k)|`), number of distinct entities of the *other* side (target coverage for C1, drug coverage for C2), validation set (`V(k)`, identical), evaluation set (`E(k)`, identical), and hyperparameters (both use the parent cold regime's HPO-selected configuration — **no new HPO**, so the equal-budget guarantee of § 6 is untouched). They differ in **exactly one** thing: whether the evaluated entities appear in training.
+3. **The arms are paired per pair**, so § 7.1's grouped bootstrap applies directly to the per-pair differences, resampling by entity.
+
+#### 8.2.2 The decomposition — now exactly additive, with a changed meaning
+
+```
+T_E(k) = MSE_COLD(E(k)) − MSE_FULL(E(k))          shared-evaluation-set total gap
+ν(k)   = MSE_COLD(E(k)) − MSE_WARM(E(k))          NOVELTY     (matched size, matched diversity)
+δ(k)   = MSE_WARM(E(k)) − MSE_FULL(E(k))          SIZE + DIVERSITY
+ν(k) + δ(k) = T_E(k)                               exact, by construction, for every k and every setting
+```
+
+The identity is now **arithmetically exact** — all three numbers are means of squared errors over the *same* pairs, so the two differences telescope. It holds irrespective of any residual imperfection in the matching; what an imperfect match biases is **where the boundary between `ν` and `δ` falls**, not the identity. That distinction has to be stated in the paper in these words.
+
+**What `T_E` is not.** `T_E(k)` is *not* the main table's headline gap `MSE(cold regime, full test fold) − MSE(random regime, full test fold)`. The two differ because they are computed on different pair sets (`E(k)` is the ≈ 20 % of the cold fold's test block that also fell in the random fold's test block). Both are reported:
+
+- the **main table** keeps the between-regime gap, because that is the quantity the literature's numbers are comparable to;
+- the **A5 block** reports `T_E`, `ν`, `δ` and the **novelty share** `ν/T_E` (reported only when `T_E` is bounded away from 0; otherwise report `ν` and `δ` in absolute units and no ratio);
+- a **reconciliation row** reports `MSE_COLD(E(k))` beside `MSE_COLD(full cold test fold)` so the reader can see how representative `E(k)` is of the whole cold test block. The claim "`ν` explains X % of the collapse" may be made **only** with respect to `T_E`, with the reconciliation row visible. Any attempt to apply the share to the main table's gap is an extrapolation and is forbidden by § 8.4.
+
+#### 8.2.3 What is matched, what is allowed to differ (the table a reviewer will look for)
+
+| Property | COLD vs WARM | How enforced |
+|---|---|---|
+| Evaluated pairs | **identical** | both scored on `E(k)` |
+| Validation pairs (early stopping, model selection) | **identical** | both use `V(k)` |
+| Hyperparameters, tuning budget, epochs, seed policy | **identical** | parent cold-regime HPO config; seed = `f(fold, setting, arm)` |
+| Number of training pairs | **identical** `N*(k)` | seeded subsampling of whichever side is larger; asserted |
+| Number of distinct training entities (grouping side) | **identical** `= |U_tr(k)|` | filler count fixed at `|U_tr(k)| − |U_te(k)|`; asserted |
+| Distinct entities on the non-grouping side (coverage) | **identical** | filler selection is coverage-first; asserted |
+| *Which* molecules/sequences are in training | **differs — unavoidable** | WARM swaps `|U_te(k)|` of the parent's training entities for the evaluated ones. Matching is in **amount**, not identity. Must be stated in Methods |
+| Per-entity training density of the evaluated entities | WARM ≈ 80 % of their pairs, FULL ≈ 69 % | measured per fold and reported; `warm_seen_fraction` is configurable (§ 8.5.2) if a reviewer asks for the stricter match |
+| Selection criterion vs evaluation regime | WARM is early-stopped on a *cold* validation set while evaluated warm | declared limitation; biases WARM downward → **under-estimates `ν`** (conservative for the paper's headline) |
+
+**The FULL arm is reused, not matched.** It carries the random regime's own validation set and the random regime's HPO configuration, because it *is* the main-grid random run. Both differences favour the FULL arm, so they inflate `δ` and deflate `ν_share` — the same conservative direction as the two rows above. All three biases must be listed in the Results text with their directions; none of them touches the exactness of `ν + δ = T_E`.
+
+#### 8.2.4 Per-dataset feasibility — measured, and it is not the same on the two benchmarks
+
+Computed on the real manifests (`experiment/data/splits/*_k5.json`, local run 2026-12-07; the script belongs in `src/a5_control.py --dry-run`):
+
+**A complete matrix makes exact matching impossible.** On Davis every drug has exactly 442 pairs, so the `|U_tr|` training entities of a cold-drug fold own exactly `442·|U_tr|` cells in total. The WARM arm must contain the evaluated entities **and** must exclude `E(k)`, hence `N_WARM ≤ 442·|U_tr| − |E(k)| = N_parent − |E(k)|`. **The deficit equals the evaluation-set size exactly** — no construction can avoid it while holding the distinct-entity count fixed.
+
+| cell | folds | `N_parent` | `|E(k)|` | WARM capacity | `N*` = matched size | deficit vs parent | COLD arm |
+|---|---|---|---|---|---|---|---|
+| **Davis, C1 (cold-drug)** | 0 / 1 / 2 | 20,332 | 1,265 / 1,224 / 1,319 | 19,067 / 19,108 / 19,013 | 19,067 / 19,108 / 19,013 | **−6.22 / −6.02 / −6.49 %** | **must be retrained** at `N*` (3 short runs) |
+| **Davis, C2 (cold-target)** | 0 / 1 / 2 | 20,536 / 20,536 / 20,604 | 1,187 / 1,134 / 1,255 | 20,505 / 20,694 / 19,757 | 20,505 / 20,536 / 19,757 | −0.15 / **0.00** / −4.11 % | folds 0–1 **free** (≤ 0.5 % tolerance); fold 2 retrained |
+| **KIBA, C1 (cold-drug)** | 0 / 1 / 2 | 81,087 / 81,077 / 81,077 | 4,730 / 4,754 / 4,751 | 93,921 / 94,824 / 95,671 | = `N_parent` | **0.00 %** | **free** |
+| **KIBA, C2 (cold-target)** | 0 / 1 / 2 | 81,089 / 81,097 / 81,088 | 4,712 / 4,753 / 4,690 | 90,473 / 98,499 / 95,066 | = `N_parent` | **0.00 %** | **free** |
+
+Why the datasets differ, and why Davis cold-*target* behaves unlike Davis cold-*drug*: exact matching needs **degree heterogeneity** among the candidate fillers, so that `|U_tr| − |U_te|` of them can carry as many pairs as `|U_tr|` of them minus `|E|`. Davis drug degrees are **constant (442)** → zero slack → deficit `= |E|`. Davis *target-group* degrees range **68 to 1,020** (the 15-ID `ABL1` group is one node with 1,020 pairs) → enough slack to match on 2 of 3 folds. KIBA drug degrees range **11–184** (median 32) and target degrees **11–1,452** (median 567) → large slack, exact match on every fold with 13–21 % headroom.
+
+**Consequences, stated plainly:**
+
+1. **A5 is indispensable on KIBA and it is exactly matched there.** Nothing is approximate on KIBA.
+2. **A5 is *not* meaningless on Davis** — the thing it controls (distinct training drugs 46–47 vs 68, i.e. −32 % chemical diversity at nearly constant pair count) is large and real. But it is **weaker** on Davis: it cannot separate (ii) from (iii) at all (collinearity), and it carries a 6 % training-pair deficit on cold-drug.
+3. The Davis cold-drug deficit is handled by **retraining the COLD arm at the same `N*`** (12 short Davis runs, § 9.2), which restores exactness. **This is the only new cost in revision 2.**
+4. If that cost is refused, the fallback `match_train_pairs: "exact_by_extra_entities"` (§ 8.5.2) matches the pair count at zero cost by giving WARM **3 extra filler drugs** (46 → 49, +6.5 % diversity). Its bias direction is the opposite and **anti-conservative**: a more diverse WARM arm looks better, which *inflates* `ν`. It is therefore the second choice, and if used it must be named in the Results caption.
+
+#### 8.2.5 Scale
+
+A5 runs **4 settings (M1, M2, M3, C1) × 2 datasets × 2 controls × 3 folds = 48 WARM runs** (36 GPU + 12 CPU), **plus 4 Davis fold-cells × 4 settings = 16 matched-COLD runs** (12 GPU + 4 CPU). The FULL arm and all KIBA COLD arms are **re-analyses of saved `predictions.parquet` files restricted to `E(k)` — zero runs**. 3 folds rather than 5 is the § 9.3 trim; because the FULL and KIBA-COLD arms are free, `T_E` can additionally be reported on **all 5 folds** at no cost, and is.
+
+#### 8.2.6 If the novelty component is small
+
+**If `ν` is small and `δ` large, the "cold-start collapse" headline is wrong and we must say so** — the paper is then a paper about *data diversity*, not about entity novelty, and § 8.4 forces that rewording. That is precisely why this control is non-negotiable, and why its arithmetic had to be repaired rather than papered over.
 
 ### 8.3 Free analytic references (zero GPU, flagged as a scope addition)
 
 Two reference points cost nothing and pre-empt obvious reviewer questions:
 
-- **Constant predictor** (`ŷ = mean(y_train)`): the MSE floor. On Davis, with 70 % of labels at pKd = 5, this floor is low and must be printed next to every model's MSE, otherwise the MSE column is uninterpretable.
+- **Constant predictor** (`ŷ = mean(y_train)`): the MSE floor. On Davis, with 69.64 % of labels at pKd = 5, this floor is low and must be printed next to every model's MSE, otherwise the MSE column is uninterpretable. **Measured dataset-level values are in § 11.0** (Davis 0.8005 / 1.0963 non-censored, KIBA 0.7005); the per-fold value is recomputed on each test set. The companion noise ceiling is § 2.5.
 - **Nearest-neighbour copy baseline**: `ŷ(d,t) = y(d*, t)` where `d*` is the training drug with the highest ECFP4 Tanimoto to `d` (and the symmetric version for cold-target). #52 (Ong et al. 2023) showed a nearest-neighbour copy **matches** a DeepDTA-class CNN under per-inhibitor folds. If that reproduces here it is the single most quotable result in the paper.
 
 Both are deterministic, CPU-only, seconds to compute. **Both are additions to the locked scope and need approval** (§ 13, item 3).
@@ -440,11 +578,80 @@ Both are deterministic, CPU-only, seconds to compute. **Both are additions to th
 
 | Observed pattern | Permitted conclusion | Required qualifier |
 |---|---|---|
-| Deep collapses, RF holds, **novelty gap large**, equal budget verified, ligand-only well below the full model | Deep inductive bias does not transfer to unseen entities on these benchmarks; a fingerprint-based shallow model is the more robust choice at this data scale | Two kinase-centric benchmarks only; 68 drugs on Davis; no claim about larger/chemically broader data |
-| Deep collapses, RF holds, but **diversity gap dominates** | The effect is training-set size/diversity, **not** novelty. Headline must be reworded | report both components explicitly |
+| Deep collapses, RF holds, **`ν` large relative to `T_E`**, equal budget verified, ligand-only well below the full model | Deep inductive bias does not transfer to unseen entities on these benchmarks; a fingerprint-based shallow model is the more robust choice at this data scale | Two kinase-centric benchmarks only; 68 drugs on Davis; no claim about larger/chemically broader data. The share is relative to `T_E`, **never** to the main table's gap (§ 8.2.2) |
+| Deep collapses, RF holds, but **`δ` dominates** | The effect is training-set size/diversity, **not** novelty. Headline must be reworded | report both components explicitly, with the § 8.2.3 "what differs" table |
+| **`ν` and `δ` disagree in sign between Davis and KIBA** | Report as a dataset-dependent finding, not a general one | expected a priori: on Davis (ii) and (iii) are collinear and the WARM arm carries a −6 % pair deficit (§ 8.2.4); on KIBA the match is exact. The KIBA decomposition is the load-bearing one |
+| `ν` is small **and** `T_E` is small (the shared evaluation set happens to be easy) | **No decomposition claim at all.** Report `ν`, `δ` and the reconciliation row and stop | the novelty share `ν/T_E` is not defined when `T_E` is within its own bootstrap CI of 0 |
 | Deep collapses and **ligand-only ≈ full model under random** | The random-split advantage was a drug-identity shortcut, not interaction modelling | cite #53, #55, Atas Guvenilir & Doğan |
 | Everything collapses, including RF and both controls | The cold task may be near-unlearnable at this scale | must report the constant-predictor floor and the NN-copy reference, or the result is uninterpretable |
 | Deep does **not** collapse | Report it. A negative result against our own expectation is the most valuable outcome here | check for a split bug before believing it (§ 4.1 assertions) |
+
+### 8.5 A5 artefact specification (new in revision 2 — hand-off contract for `ml-engineer`)
+
+`src/a5_control.py` **generates the manifests** (it is a split generator, so it obeys § 4.4: manifests are artefacts, training code only loads them) and the runner consumes them. **No matching parameter may be hard-coded**: every value below comes from the config file, and the resolved config is echoed into the manifest and into each `config.json`.
+
+#### 8.5.1 File names
+
+```
+experiment/data/splits/
+  davis_a5-C1_k3.json   davis_a5-C1_k3.audit.json
+  davis_a5-C2_k3.json   davis_a5-C2_k3.audit.json
+  kiba_a5-C1_k3.json    kiba_a5-C1_k3.audit.json
+  kiba_a5-C2_k3.json    kiba_a5-C2_k3.audit.json
+```
+
+and § 4.4's manifest list is amended: the four `*_ctrl-C*_k3.json` files are replaced by these four `*_a5-C*_k3.json` files. `MANIFEST.sha256` is regenerated over all files.
+
+#### 8.5.2 Configuration file — `experiment/configs/a5.json`
+
+| Key | Default | Meaning / allowed values |
+|---|---|---|
+| `master_seed` | `20261205` | same master seed as the main splits |
+| `n_folds` | `3` | parent cold folds used, taken in order `0..n_folds-1` |
+| `controls` | `["C1","C2"]` | `C1` → parent `*_colddrug_k5.json`, group `drug_group`; `C2` → `*_coldtarget_k5.json`, group `target_group` |
+| `parent_random_manifest` | `"{ds}_random_k5.json"` | source of the FULL arm and of `E(k)` |
+| `eval_set_source` | `"intersect_random_test"` | `"intersect_random_test"` (default, makes the FULL arm free) \| `"random_subset_of_cold_test"` (then the FULL arm must be trained — **not budgeted**) |
+| `eval_pairs_max` | `null` | `null` = use the whole intersection. An integer caps `|E(k)|` (seeded subsample); smaller `E` ⇒ smaller Davis pair deficit but wider CIs |
+| `eval_pairs_min` | `500` | **abort** the fold if `|E(k)|` is below this |
+| `val_set` | `"inherit_parent_cold_val"` | the only supported value in revision 2; keeps COLD and WARM validation identical |
+| `match_distinct_entities` | `"exact"` | `"exact"` \| `"allow_extra"` (used by `exact_by_extra_entities`) \| `"off"` |
+| `match_other_side_coverage` | `"exact"` | filler selection is coverage-first; `"off"` only for debugging |
+| `match_train_pairs` | `"subsample_both_arms"` | `"subsample_both_arms"` (recommended: both arms go to `N*`) \| `"exact_by_extra_entities"` (zero-cost Davis fallback, § 8.2.4 item 4) \| `"report_deficit"` (no matching — **forbidden for publication**, debug only) |
+| `cold_arm_reuse_tolerance_frac` | `0.005` | if `1 − N*/N_parent ≤` this, the COLD arm reuses the main-grid cold run instead of retraining |
+| `warm_seen_fraction` | `"all"` | `"all"` = all of `S(k)` is eligible for WARM training; a float `f` subsamples each evaluated entity's pairs to `f` of its observed pairs (e.g. `0.6857` to match the FULL arm's density) |
+| `filler_selection` | `"coverage_then_lpt_degree"` | deterministic given the seed; must satisfy coverage first, then approach `N*` from above by descending degree |
+| `settings` | `["M1","M2","M3","C1"]` | A5 settings; C2/C3 excluded by § 9.3 trim 3 |
+| `stratify_subsample_on` | `["entity","y_bin"]` | the seeded subsample to `N*` keeps every entity present and preserves the y-bin histogram |
+| `tolerance_pp` | `2.0` | tolerance for achieved-vs-nominal fractions, as in § 4.2 |
+| `assert_identity` | `true` | fail the aggregation if `ν + δ − T_E` exceeds `1e-9` on any (cell, fold, setting) |
+
+#### 8.5.3 Manifest schema
+
+Top level: `dataset`, `regime` (`"A5"`), `control` (`"C1"`/`"C2"`), `grouping` (`"drug_group"`/`"target_group"`), `n_folds`, `n_pairs_dataset`, `parent_cold_manifest`, `parent_cold_manifest_sha256`, `parent_random_manifest`, `parent_random_manifest_sha256`, `config` (the fully resolved config dict), `env` (as in the existing manifests), `folds` (list).
+
+Per entry of `folds`:
+
+| Key | Content |
+|---|---|
+| `fold`, `parent_cold_fold`, `parent_random_fold` | integers (equal in revision 2) |
+| `eval_pairs` | **`E(k)`** — the pair-index list every arm is scored on |
+| `val_pairs` | **`V(k)`** — identical for COLD and WARM |
+| `matched_train_pair_count` | `N*(k)` |
+| `arms` | dict with keys `cold`, `warm`, `full` (below) |
+| `matching` | dict of achieved values and booleans (below) |
+| `seeds` | `{eval_subset, filler, subsample_cold, subsample_warm}` |
+
+Each `arms.<name>` holds: `source` (`"train"` \| `"reuse_main_grid"`), `train_pairs` (list, or `null` when reused), `main_grid_selector` (`{manifest, regime, fold}`, or `null`), `n_train`, `n_distinct_group_entities`, `n_distinct_other_side_entities`, `group_entities` (ID list for the grouping side), and for `warm` additionally `filler_entities`, `seen_entities` (= `U_te(k)`) and `seen_fraction_per_entity` (`{min, median, max}`).
+
+`matching` holds, per fold: `n_parent_train`, `n_eval`, `deficit_pairs`, `deficit_frac`, `PAIR_COUNT_MATCH_COLD_WARM_EXACT`, `ENTITY_COUNT_MATCH_COLD_WARM_EXACT`, `OTHER_SIDE_COVERAGE_MATCH_EXACT`, `VAL_SET_IDENTICAL`, `EVAL_SET_IDENTICAL`, `EVAL_DISJOINT_FROM_COLD_TRAIN`, `EVAL_DISJOINT_FROM_WARM_TRAIN`, `EVAL_DISJOINT_FROM_FULL_TRAIN`, `EVAL_SUBSET_OF_PARENT_COLD_TEST`, `EVAL_SUBSET_OF_RANDOM_TEST`, `WARM_CONTAINS_ALL_EVALUATED_ENTITIES`, `COLD_CONTAINS_NO_EVALUATED_ENTITY`, `ALL_CHECKS_PASS`. Any `false` among them **aborts the run** (§ 4.1 discipline); no run may proceed on a manifest whose `ALL_CHECKS_PASS` is not `true`. The honest-reporting rule stands: a flag that cannot be made `true` is written as `false` with the achieved number beside it, exactly as `dataset-curator` did — **it is never renamed or hidden**.
+
+#### 8.5.4 Superseded files
+
+`davis_ctrl-C1_k3.json`, `davis_ctrl-C2_k3.json`, `kiba_ctrl-C1_k3.json`, `kiba_ctrl-C2_k3.json` and their audits **stay on disk for the audit trail** but get a top-level `"SUPERSEDED_BY"` key naming the new file and a `"SUPERSEDED_REASON"` string pointing at this section. The runner must refuse any manifest carrying `SUPERSEDED_BY`.
+
+#### 8.5.5 Aggregation contract
+
+`src/aggregate.py` writes `results/a5_decomposition.csv` with one row per `(dataset, control, fold, setting)` and columns `mse_cold_E, mse_warm_E, mse_full_E, T_E, nu, delta, nu_share, identity_residual, n_eval, matched_train_pairs, deficit_frac, cold_arm_source, mse_cold_full_test, run_id_cold, run_id_warm, run_id_full`. `identity_residual` must be `< 1e-9`; `src/stats.py` attaches a grouped-bootstrap BCa interval to `ν` and `δ` (resampling unit = the grouping entity, § 7.1) and to `ν_share` when it is defined.
 
 ---
 
@@ -501,15 +708,19 @@ All comfortably under the locked 4 GB VRAM ceiling.
 | **HPO GPU** | | | | **327 min ≈ 5.5 h** |
 | **HPO CPU** | | | | 464 min ≈ 7.7 h (concurrent) |
 
-**A5 confound controls — 4 settings × 2 datasets × 2 controls × 3 folds = 48 runs.**
+**A5 confound controls (revision 2, § 8.2) — WARM arm: 4 settings × 2 datasets × 2 controls × 3 folds = 48 runs; matched-COLD arm: Davis only, 4 fold-cells × 4 settings = 16 runs; FULL arm and all KIBA COLD arms: 0 runs (re-analysis of saved predictions).**
 
-| Dataset | Setting | runs | min/run | subtotal |
+| Dataset | Arm / setting | runs | min/run | subtotal |
 |---|---|---|---|---|
-| Davis | M1 / M2 / M3 | 6 / 6 / 6 | 4 / 6 / 1 | 24 + 36 + 6 = 66 min |
-| Davis | C1 | 6 | 3 | *18 min CPU* |
-| KIBA | M1 / M2 / M3 | 6 / 6 / 6 | 15 / 18 / 3 | 90 + 108 + 18 = 216 min |
-| KIBA | C1 | 6 | 30 | *180 min CPU* |
-| **A5 GPU** | | **36 GPU runs** | | **282 min ≈ 4.7 h** |
+| Davis | WARM M1 / M2 / M3 | 6 / 6 / 6 | 4 / 6 / 1 | 24 + 36 + 6 = 66 min |
+| Davis | WARM C1 | 6 | 3 | *18 min CPU* |
+| KIBA | WARM M1 / M2 / M3 | 6 / 6 / 6 | 15 / 18 / 3 | 90 + 108 + 18 = 216 min |
+| KIBA | WARM C1 | 6 | 30 | *180 min CPU* |
+| Davis | **matched-COLD** M1 / M2 / M3 — cold-drug folds 0–2 + cold-target fold 2 (4 fold-cells, § 8.2.4) | 4 / 4 / 4 | 4 / 6 / 1 | 16 + 24 + 4 = **44 min** |
+| Davis | matched-COLD C1 | 4 | 3 | *12 min CPU* |
+| KIBA | COLD arm (all folds) + FULL arm (both datasets) | **0** | — | **free — restriction of `predictions.parquet` to `E(k)`** |
+| **A5 GPU** | | **48 GPU runs** | | **326 min ≈ 5.4 h** |
+| **A5 CPU** | | 16 RF runs | | 210 min ≈ 3.5 h (concurrent) |
 
 **R6 calibration replication (§ 10) — M1 and M2 on the DeepDTA repository's own published 6-fold split, 1 run each, 2 datasets = 4 runs ≈ 43 min GPU.**
 
@@ -517,18 +728,23 @@ All comfortably under the locked 4 GB VRAM ceiling.
 |---|---|---|
 | Main grid | 150 | 13.8 |
 | HPO | (432 trials) | 5.5 |
-| A5 confound controls | 36 | 4.7 |
+| A5 confound controls (**revision 2**: 36 WARM + 12 matched-COLD) | 48 | **5.4** |
 | R6 calibration | 4 | 0.7 |
-| **Total** | **190 GPU runs + 432 HPO trials** | **≈ 24.7 GPU hours** |
-| RF (CPU, concurrent) | 42 runs + 72 trials | ≈ 16 CPU hours |
+| Noise-ceiling + A5 free arms (§ 2.5, § 8.2.1) | 0 | 0.0 |
+| **Total** | **202 GPU runs + 432 HPO trials** | **≈ 25.4 GPU hours** |
+| RF (CPU, concurrent) | **46 runs** + 72 trials | **≈ 19.5 CPU hours** (main grid 495 min + HPO 464 min + A5 210 min = 1,169 min; revision 2 also corrects the previous "≈ 16 CPU hours", which did not match its own sub-tables) |
 
-### 9.3 Trimming already applied to stay under the 25 GPU-hour ceiling
+**Revision 2 delta: +0.73 GPU h (+3.0 %) over the approved 24.7 h**, entirely the 12 Davis matched-COLD GPU runs that make the decomposition exact on Davis cold-drug (§ 8.2.4). The zero-cost alternative is § 13 item 10. No other block changed.
+
+### 9.3 Trimming already applied to stay near the 25 GPU-hour ceiling
+
+*(Revision 2: with the A5 repair the total is 25.4 h, i.e. 0.4 h above the 25 h instruction ceiling and 0.73 h above the researcher-approved 24.7 h. The trims below are unchanged and still binding; the overrun and its zero-cost alternative are § 9.4 and § 13 item 10.)*
 
 Stated explicitly, because every trim is a limitation to disclose:
 
 1. **HPO trials cut from 20 to `B = 12` per cell** (−≈ 3.7 h). Still equal across all settings, so the equal-budget guarantee holds; the absolute search is shallower, and that is a stated limitation.
 2. **KIBA HPO trials run on a 40 % training subsample** (−≈ 3 h), identical subsample for all settings.
-3. **A5 confound controls at 3 folds instead of 5, and for 4 of 6 settings** (−≈ 3.5 h). The single-view controls C2/C3 do not get A5; their novelty/diversity decomposition is left to the full paper.
+3. **A5 confound controls at 3 folds instead of 5, and for 4 of 6 settings** (−≈ 3.5 h). The single-view controls C2/C3 do not get A5; their novelty/diversity decomposition is left to the full paper. *(Revision 2: the shared-evaluation-set total `T_E` is nevertheless reported on all 5 folds, because the COLD and FULL arms are free there; only `ν` and `δ` are limited to 3 folds.)*
 4. **GraphDTA on KIBA requires the molecular-graph cache and custom collate** to reach 18 min/run. Without that engineering it is ≈ 25 min/run and the total exceeds the cap by ≈ 1.8 h; the cache is therefore a **hard requirement**, not an optimisation.
 5. **No ensembling, no 10-fold, no multi-seed-per-fold.** The optional 3-extra-seeds footnote (§ 4.3) is not in the budget.
 
@@ -536,11 +752,13 @@ Stated explicitly, because every trim is a limitation to disclose:
 
 `profile.md` locks "≈ 90 runs × 10–15 min ≈ 15–20 GPU hours". The arithmetic behind 90 is **6 settings × 3 regimes × 5 repeats = 90 — which covers one dataset.** With both Davis and KIBA the main grid is necessarily **180** runs (150 on GPU, 30 on CPU). The *hour* estimate in the locked scope was close to right (main grid = 13.8 GPU h, inside the 15–20 h band); only the run count was under-stated, because RF, ligand-only and target-only runs are minutes each.
 
-Total including HPO and the A5 controls is **≈ 24.7 GPU hours** — above the locked 15–20 h band and just inside the 25 h instruction ceiling. Options are put to the researcher in § 13 item 5.
+Total including HPO and the A5 controls is **≈ 24.7 GPU hours** — above the locked 15–20 h band and just inside the 25 h instruction ceiling. Options were put to the researcher in § 13 item 5 and **24.7 h was approved on 2026-12-05**.
+
+**Revision 2 (2026-12-07): the figure is now ≈ 25.4 GPU hours.** The +0.73 h is the Davis matched-COLD arm of § 8.2.4; it is **not** covered by the 2026-12-05 approval and must be acknowledged (§ 13 item 10). Wall clock moves from 4–5 to **4–5 calendar days** unchanged at ~6 h/day of unattended batch time (the delta is 44 minutes of GPU time). If the researcher declines the overrun, the fallback at **exactly 24.7 h** is `match_train_pairs: "exact_by_extra_entities"` on Davis, whose cost is a +3-drug diversity mismatch in the WARM arm and an anti-conservative bias on `ν` that must then be disclosed in the Results caption.
 
 ### 9.5 Wall clock and environment
 
-- 24.7 GPU hours + 16 concurrent CPU hours → **4–5 calendar days at ~6 h/day of unattended batch time**, with the RF jobs scheduled alongside GPU jobs.
+- **Revision 2:** 25.4 GPU hours + ≈ 19.5 concurrent CPU hours → **4–5 calendar days at ~6 h/day of unattended batch time**, with the RF jobs scheduled alongside GPU jobs. The CPU side is now the longer of the two queues on paper, but it runs on 5 of 16 threads concurrently with the GPU queue (§ 10 R4), so the wall clock is still GPU-bound.
 - **No free/cloud GPU is needed.** Everything fits in < 2.5 GB VRAM on the local 4070. Colab/Kaggle are reserved for risk R1 only.
 - Downloads: **< 50 MB total**, i.e. < 5 minutes even at ~0.2 MB/s. No download warning threshold is approached.
 - RAM: the KIBA ECFP4+AAC matrix is ≈ 118k × 2,068 float32 ≈ 0.98 GB; held as `uint8` fingerprints (0.24 GB) and expanded per batch on the GPU. The KIBA RF is the only real RAM pressure point (risk R4).
@@ -559,7 +777,7 @@ experiment/runs/<run-id>/
   best.pt            ONLY for fold 1 of each (dataset × regime × setting); other folds are checkpoint-free to save disk
 ```
 
-- `run-id = {dataset}_{regime}_f{fold}_{setting}_{YYYYMMDDHHMMSS}_{git7}`
+- `run-id = {dataset}_{regime}_f{fold}_{setting}_{YYYYMMDDHHMMSS}_{git7}`; for A5 runs `regime` is `a5-C1` / `a5-C2` and an `_{arm}` field (`cold` / `warm`) is inserted after the fold, so that `davis_a5-C1_f0_warm_M2_...` and `davis_a5-C1_f0_cold_M2_...` cannot be confused. `config.json` carries `a5_arm`, `a5_manifest_sha256`, `matched_train_pair_count` and, for reused arms, `reused_from_run_id`.
 - **Seeds:** `seed = 1000 * fold + setting_index`, set for `random`, `numpy`, `torch`, `torch.cuda`, and the DataLoader generator. Recorded in `config.json`.
 - **Determinism, stated honestly:** `cudnn.benchmark = True` is kept for speed, so GPU reductions are not bit-wise reproducible. **Splits, folds, feature encodings and the RF are exactly reproducible; neural runs are reproducible to within fold-level noise.** The paper will say this rather than claim bit-wise determinism.
 - **Git:** `experiment/` is a Git repository. The runner refuses to start if `git status --porcelain` is non-empty (override `--allow-dirty` for debugging only, which stamps `"dirty": true` into `config.json`). The commit hash is in the run-id and in `config.json`.
@@ -578,11 +796,28 @@ experiment/runs/<run-id>/
 | **R5** | **Davis cold-drug variance is still huge** with 5 folds of ~14 drugs | fold-level SD comparable to the mean effect | Report **all five fold values individually**, never mean ± SD alone. Primary inference is the drug-level grouped bootstrap (§ 7.1), which handles this correctly. Escalation if the researcher approves: `GroupKFold(10)` on Davis cold-drug for M1/M2/C1 only (+ ≈ 1.2 GPU h) |
 | **R6** | **Our re-implementations are simply weaker than the originals**, making any "collapse" claim unsafe | our random-split MSE is far from § 11's reference values | Pre-planned **calibration replication**: train M1 and M2 once per dataset on the DeepDTA release's **own published 6-fold split** (4 runs, ≈ 43 min) and print the result beside the literature numbers. If we land in the right regime, the collapse claims rest on a credible implementation; if we do not, we report the gap honestly before interpreting anything else. **This table goes in the paper, not just in the supplement** |
 | **R7** | **A split bug produces a suspiciously good cold-start result** | cold-start ≈ random for some setting | The § 4.1 assertions run before training and abort on violation; additionally the § 5.3 similarity distributions are inspected — a cold split whose test-drug NN-Tanimoto distribution looks like the random split's is a bug, not a finding |
+| **R9** | **A5 matching is infeasible on a fold** (an assertion in § 8.5.3 cannot be made `true`) | `src/a5_control.py --dry-run` reports `PAIR_COUNT_MATCH_COLD_WARM_EXACT = false` on a fold where § 8.2.4 predicts `true`, or `|E(k)| < eval_pairs_min` | Order of fallbacks, all configurable and all requiring disclosure: (a) raise `cold_arm_reuse_tolerance_frac` only to a value that is *reported*; (b) switch that dataset to `match_train_pairs: "exact_by_extra_entities"` and name the diversity mismatch in the caption; (c) if `|E(k)|` is too small, set `eval_set_source: "random_subset_of_cold_test"` — which costs a trained FULL arm per cell (**+≈ 5 h GPU, not budgeted**) and must come back to the researcher. **What is never acceptable is reporting `ν` and `δ` from unmatched arms**: that is the defect revision 2 exists to remove |
+| **R10** | **Two split generators write to `data/splits/`** (`src/data_splits.py` from `dataset-curator` vs `src/splits.py` from `ml-engineer`), silently breaking the "folds identical across all settings" guarantee of § 4.3 | both files exist; `data-card.md` § 9 flags the collision | **`src/data_splits.py` is authoritative** for the six main manifests and **`src/a5_control.py` is authoritative** for the four A5 manifests; `src/splits.py` must be deleted or renamed to `src/_unused_splits.py` before any training run, and `MANIFEST.sha256` must be verified at the start of every run (§ 4.4). This is an orchestrator-level decision recorded here so it is not lost |
 | **R8** | **`experiment-auditor` rejects the pipeline** after the runs | audit finds leakage or an evaluation error | Mitigated structurally: splits are on-disk artefacts with checksums (§ 4.4), the operation order is fixed (§ 5.1), predictions are persisted so most re-analyses need no retraining (§ 9.6). A re-run of the full grid would cost ≈ 14 GPU h — budget one contingency re-run in the schedule |
 
 ---
 
 ## 11. Reference numbers from the literature (random split, Davis / KIBA)
+
+### 11.0 Locally measured floors and ceilings — **measured here, not quoted** (new in revision 2)
+
+These are the only numbers in § 11 that are **ours**. They were produced by a local run over `experiment/data/processed/*_pairs.parquet` on 2026-12-07 and must be regenerated by `src/noise_ceiling.py` → `results/noise_ceiling.json` before they appear in the manuscript (system rule 2). They are **not** literature values and must never be presented as such.
+
+| Reference level | Davis (all pairs) | Davis (non-censored, `pKd > 5`) | KIBA |
+|---|---|---|---|
+| **Constant predictor** `ŷ = mean(y)` → MSE = Var(y) | **0.8005** | **1.0963** | **0.7005** |
+| **Irreducible label-noise floor** `MSE_floor` (§ 2.5) | **0.03223** | **0.08413** | **0.00092** |
+| n pairs used | 30,056 | 9,125 | 118,254 |
+
+Two reporting rules follow, and they are not optional:
+
+1. **Every MSE printed in this paper is printed next to the constant-predictor MSE of the same evaluation set.** Davis labels sit 69.64 % at `pKd = 5`, so an MSE column without its floor is unreadable: a model that predicts the mode alone reaches 0.8005, and under cold-start a model that *collapses to the mode* can look respectable. In the tables this is a dedicated column; in Figure 1 it is a horizontal reference line. The same rule applies to the A5 block, where the floor is recomputed on `E(k)` (it differs from the dataset-level value, because `E(k)` is a subset).
+2. **The noise floor is printed in the same place**, so the reader sees how much of the reported MSE is reducible at all. On Davis the floor is 4.03 % of the constant-predictor MSE and ≈ 19 % of the best published Davis MSE in § 11.1 — a Davis-specific result (§ 2.5.3); on KIBA it is negligible and must be reported as such rather than inflated into a general claim.
 
 ### 11.1 Retrieved verbatim — usable as reference, with the caveat in § 11.3
 
@@ -624,7 +859,7 @@ experiment/runs/<run-id>/
 
 | Quantity | Status |
 |---|---|
-| **GraphDTA on KIBA** (MSE, CI) | **not retrieved** — absent from the HiF-DTA comparison table; must be read from Nguyen et al. 2020 (`10.1093/bioinformatics/btaa921`) Table 2 |
+| **GraphDTA on KIBA** (MSE, CI) | **not retrieved** — absent from the HiF-DTA comparison table; must be read from Nguyen et al. **2021** (`10.1093/bioinformatics/btaa921`, *Bioinformatics* 37:1140–1147) Table 2 |
 | **DeepDTA / GraphDTA under cold-drug or cold-target on Davis/KIBA** (MSE, CI) | **not retrieved.** #16 (Nguyen et al. 2022, `10.1093/bib/bbac269`) defines and reports these regimes, but no numbers appeared in retrieved text. #39 reports Davis cold-drug/cold-target as **median AUC** on a *cleaned* 25,772-pair Davis with LOO folds, which is neither our metric nor our split |
 | **RF-ECFP4, ligand-only, target-only on standard Davis/KIBA affinity regression** | **not retrieved.** Atas Guvenilir & Doğan (2023) report `only-ecfp4` Spearman 0.302 / 0.379 / 0.709 (fully-dissimilar / dissimilar-compound / random) and `random200` 0.193 / 0.436 / 0.861 — but on **ChEMBL protein-family datasets and mDavis**, not standard Davis/KIBA (verified in full text, `contested-refs.md` § ب.2). Their numbers are a qualitative expectation, **not** a baseline for our table |
 | MolTrans, DrugBAN, TransformerCPI, HyperAttentionDTI, DataDTA on Davis/KIBA | **not retrieved** (`literature.md` § 4a already flags this). Out of scope here anyway |
@@ -632,7 +867,7 @@ experiment/runs/<run-id>/
 ### 11.3 How these numbers may and may not be used
 
 1. They are **context, not a leaderboard we enter.** Every number above comes from a *different* split (DeepDTA's own 6-fold protocol, or HiF-DTA's 5-fold CV), different tuning and different implementations. Our random-split numbers will not be directly comparable.
-2. Three of the five Davis/KIBA rows are **third-party restatements** ("reported from Öztürk et al. 2018"). Before submission, `citation-verifier` must read **Öztürk et al. 2018 Table 2/3 and Nguyen et al. 2020 Table 2 directly** and either confirm or correct every value used. `profile.md` already carries this caveat: *"Baseline numbers for GraphDTA … were not available in retrieved abstracts; any number used must be read from the papers' own tables."*
+2. Three of the five Davis/KIBA rows are **third-party restatements** ("reported from Öztürk et al. 2018"). Before submission, `citation-verifier` must read **Öztürk et al. 2018 Table 2/3 and Nguyen et al. 2021 Table 2 directly** and either confirm or correct every value used. `profile.md` already carries this caveat: *"Baseline numbers for GraphDTA … were not available in retrieved abstracts; any number used must be read from the papers' own tables."*
 3. Only the **R6 calibration run** (§ 10) produces a figure that is legitimately comparable to these, because it uses the publishers' own split files.
 
 ### 11.4 Transparency: why Lacuna's benchmark endpoint supplied nothing
@@ -653,7 +888,9 @@ experiment/runs/<run-id>/
 | 6 | `ml-engineer` | HPO, all 72 cells, `B = 12` (§ 6) → `runs/hpo/*/study.db` + `results/hpo_selected.json` | 12 completed trials per cell; no cell silently short |
 | 7 | `ml-engineer` | Main grid, **Davis** (M1, M2 added): 30 GPU runs, ≈ 2.5 h | per-fold metrics written; no manifest-hash mismatch |
 | 8 | `ml-engineer` | Main grid, **KIBA** (M1, M2): 30 GPU runs, ≈ 8.3 h | R1 watch: RAM headroom logged each run |
-| 9 | `ml-engineer` | **A5 confound controls** (§ 8.2): 36 GPU + 6 CPU runs, ≈ 4.7 h | novelty/diversity decomposition sums to the total gap per fold (identity check) |
+| 8b | `ml-engineer` | **`src/noise_ceiling.py`** (§ 2.5) → `results/noise_ceiling.json`: `MSE_floor` and `CI_ceiling` per dataset and per (regime × fold) test set, plus the dataset-level table of § 2.5.3 | the regenerated Davis/KIBA values reproduce § 2.5.3 (0.03223 / 0.00092) to 5 decimals; no GPU |
+| 9a | `ml-engineer` | **`src/a5_control.py`** (§ 8.5) + `configs/a5.json` → the four `*_a5-C*_k3.json` manifests + audits; `--dry-run` reproduces the feasibility table of § 8.2.4; `SUPERSEDED_BY` stamped into the four old `*_ctrl-C*` files; `MANIFEST.sha256` regenerated | **every flag in § 8.5.3 `matching` is `true`** for all 12 fold-cells, with the one declared exception (Davis `deficit_frac` where `cold_arm_source = "train"`). No matching parameter hard-coded |
+| 9b | `ml-engineer` | **A5 runs** (§ 8.2.5): 48 WARM GPU/CPU runs + 16 Davis matched-COLD runs ≈ **5.4 GPU h**; COLD-on-KIBA and FULL arms extracted from saved `predictions.parquet` | `identity_residual < 1e-9` on every (cell, fold, setting) row of `results/a5_decomposition.csv`; `ν` and `δ` reported with their bootstrap CIs; `ν_share` suppressed where `T_E` is not bounded away from 0 |
 | 10 | `ml-engineer` | **R6 calibration replication** on the published 6-fold split: 4 runs, ≈ 0.7 h | result printed next to § 11.1 |
 | 11 | `ml-engineer` | `src/aggregate.py` → `results/all_runs.parquet`, `main_table.csv`; `src/stats.py` → grouped bootstrap, Holm/BH, effect sizes, Friedman/Nemenyi, RQ5 τ table; A6/A7 re-analyses from saved predictions | every manuscript cell traceable to a run-id |
 | 12 | `experiment-auditor` | audit report: leakage, split integrity, metric correctness, budget parity, statistics | **no results chapter is written before this clears** (system rule 3) |
@@ -704,4 +941,20 @@ The A5 decomposition is best shown as a fourth panel; if the 3-figure limit hold
    (ب) **عدم تطبيع المتغير الهدف** — الموصى به: لا تطبيع، للحفاظ على مقارنة MSE مع الأدبيات.
    (ج) **تعريف CI المثبّت** (§ 1.3، استثناء الأزواج متساوية التسمية من `Z`) — الموصى به: ثبّته وأعلنه في Methods، وأضف Kendall τ-b عموداً ثانياً كتحوّط من اختلاف الاصطلاح بين الأوراق.
 
-9. **تنبيه نزاهة (لا قرار، لكن يجب أن تعرفه):** ثلاثة من أرقام DeepDTA/GraphDTA المرجعية في § 11.1 **منقولة عن أوراق أخرى** تُعيد سردها ("reported from Öztürk et al. 2018")، و**GraphDTA على KIBA غير مُستخرج إطلاقاً**. قبل التقديم يجب أن يقرأ `citation-verifier` جداول Öztürk et al. 2018 و Nguyen et al. 2020 **مباشرة**. ولا يُكتب أي رقم من الذاكرة.
+9. **تنبيه نزاهة قديم (لا قرار، لكن يجب أن تعرفه):** ثلاثة من أرقام DeepDTA/GraphDTA المرجعية في § 11.1 **منقولة عن أوراق أخرى** تُعيد سردها ("reported from Öztürk et al. 2018")، و**GraphDTA على KIBA غير مُستخرج إطلاقاً**. قبل التقديم يجب أن يقرأ `citation-verifier` جداول Öztürk et al. 2018 و Nguyen et al. **2021** (صُحّحت السنة في التنقيح 2) **مباشرة**. ولا يُكتب أي رقم من الذاكرة.
+
+### البنود الجديدة في التنقيح 2 (2026-12-07)
+
+> البنود 11–13 **قرارات اتخذها المصمّم** ولا تحتاج موافقتك (مُثبَّتة في المتن). البند **10 وحده** يحتاج قرارك لأنه يمسّ الميزانية التي اعتمدتها.
+
+10. **تجاوز ميزانية بـ 0.73 ساعة GPU (24.7 ← 25.4 ساعة، +3.0 %) — يحتاج موافقتك.**
+   **الموصى به: اعتمد 25.4 ساعة.**
+   السبب: إصلاح § 8.2 يحتاج ذراعاً «cold مُطابَقة الحجم» على **Davis فقط** (12 تشغيل GPU قصيراً = 44 دقيقة). بغيرها لا يمكن مطابقة عدد أزواج التدريب وعدد الأدوية المتمايزة في وقت واحد على Davis — وهذا **مُبرهَن** لا مُقدَّر: كل دواء في Davis له 442 زوجاً بالضبط، فسعة أي 46 دواءً = 20,332 خلية بالضبط، والنقص يساوي حجم مجموعة التقييم `|E|` حرفياً (مقاس: 1,224–1,319 زوجاً، أي 6.0–6.5 %). راجع § 8.2.4.
+   **البديل المجاني (ميزانية 24.7 بالضبط):** `match_train_pairs: "exact_by_extra_entities"` — يُطابِق عدد الأزواج بإعطاء ذراع WARM **3 أدوية إضافية** (46 ← 49، +6.5 % تنوعاً). الثمن: الانحياز يصبح **ضد مصلحتنا علمياً** (ذراع WARM أكثر تنوعاً ⇒ أفضل ⇒ **تضخيم** مكوّن الحداثة `ν`)، ويجب الإفصاح عنه في عنوان الجدول. لذلك هو الخيار الثاني لا الأول.
+   **خيار ثالث** (أرخص من الأول وأسلم من الثاني): طبّق ذراع COLD المُطابَقة على **cold-drug فقط** (3 خلايا بدل 4) واقبل نقص 4.11 % على Davis cold-target fold 2 مع الإفصاح → +0.55 ساعة بدل 0.73.
+
+11. **قرار المصمّم — انحراف § 2.3 البندان 2 و 3: مُعتمَد كما نُفِّذ.** التجميع على `drug_group` / `target_group` مع **إبقاء كل الأزواج** هو الصحيح، وليس دمج الكيانات ولا ضغط الخلايا بالوسيط: (أ) التجميع **شرط صحة** لا تحسيناً — بغيره يقف `ABL1(T315I)` في الاختبار و`ABL1` في التدريب بتسلسل متطابق بايتياً وكل فحوص المعرّفات تنجح؛ (ب) الدمج يحرّك العدد عن 30,056 / 118,254 ويُلغي كل المقارنة مع § 11؛ (ج) عدد الخلايا المُجمَّعة على Davis = **25,772 بالضبط** = رقم #39 بعد تنظيفه، فنكسب الاستشهاد به دون أن نتبنّى داتا سيت مختلفاً. حُدِّث § 2.3 ليطابق المنفَّذ، وأُضيف الاستثناء الواجب الإفصاح عنه: في التقسيم العشوائي (على مستوى الزوج) يمكن أن تنفصل قياسات الخلية الواحدة بين التدريب والاختبار — **5,508 زوجاً (18.3 %) على Davis و1,070 (0.9 %) على KIBA** معرَّضة لذلك، ويُذكر في القيود.
+
+12. **قرار المصمّم — أرضية الضجيج صارت عنصراً في التصميم (§ 2.5).** الحد الأدنى الممكن لأي نموذج يرى (SMILES, تسلسل) فقط هو تباين التسميات داخل الخلية: **Davis 0.03223** (و**0.08413** على الجزء غير المبتور)، **KIBA 0.00092** — مقاسة محلياً اليوم. على Davis هذه ≈ **19 %** من أفضل MSE منشور في § 11.1 (0.1654)، أي أن خُمس الخطأ الذي يتنافس عليه المجال على Davis **غير قابل للإزالة أصلاً**. تُطبع في الجدول الرئيسي والشكل 1، ولها فقرة في النتائج وجملة في القيود. وعلى KIBA تُعرَض كمُهمَلة — لا يجوز تعميمها على الداتا سيتين.
+
+13. **قرار المصمّم — كل عمود MSE يُطبع بجانبه المتنبئ الثابت** (Davis **0.8005** كامل / **1.0963** غير مبتور، KIBA **0.7005**؛ مقاسة محلياً، § 11.0) وأرضية الضجيج. بغير ذلك العمود غير مقروء على Davis حيث 69.64 % من التسميات عند pKd = 5، ونموذج ينهار إلى المنوال يبدو محترماً تحت cold-start.

@@ -9,6 +9,8 @@ paths:
   # All paths are resolved relative to experiment/ (the repo root) unless absolute.
   processed: data/processed          # written by data_prep.py (dataset-curator)
   splits: data/splits               # READ-ONLY: written by data_splits.py (design 4.4)
+  a5_config: configs/a5.json        # design 8.5.2: the ONLY source of A5 matching
+                                    # parameters. Nothing about matching is hard-coded.
   splits_r6: data/splits_r6         # the published-fold manifest built by calibrate_r6.py
                                     # (kept out of data/splits so the curator's
                                     #  MANIFEST.sha256 stays authoritative)
@@ -48,20 +50,11 @@ splits:
   fold_ids_are_zero_based: true   # as produced: fold 0..4 (and 0..2 for A5)
   n_strat_bins: 10           # used by tune.py for the KIBA training subsample only
 
-# design 8.2, A5 matched control. The recipe in design.md 8.2 is internally
-# inconsistent (it asks for the parent cold fold's training pool AND an exactly
-# matched training-pair count, which carving test+val out of that pool cannot give:
-# Davis cold-drug gets 13,942 of the parent's 20,332 pairs = 68.6 %). The manifests
-# therefore record SIZE_MATCH_EXACT = false with the achieved ratio, and
-# experiment-designer is repairing the definition. Nothing about the matching is
-# hard-coded in a5_control.py; it reads these keys and the manifests.
-a5:
-  # extra diagnostic: evaluate the SAME trained control model on the parent cold
-  # fold's test block as well, which yields a novelty gap at matched training size.
-  # It is reported ALONGSIDE the design 8.2 decomposition, never instead of it.
-  evaluate_parent_cold_test: true
-  min_acceptable_train_pair_ratio: 0.60   # abort if a ctrl fold is below this
-  expected_size_match_exact: false        # updated when the design is repaired
+# design 8.2 was REWRITTEN in revision 2 (changelog C1-C3): three arms (COLD, WARM,
+# FULL) scored on one shared evaluation set E(k). All A5 parameters live in
+# configs/a5.json (design 8.5.2) -- NOT here and not in code. The old
+# *_ctrl-C*_k3.json manifests are superseded (design 8.5.4) and any manifest carrying
+# SUPERSEDED_BY is refused by the runner.
 
 features:
   ecfp:

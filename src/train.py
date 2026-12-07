@@ -51,6 +51,7 @@ from models.graphdta import GraphDTA
 from models.mlp import FeatureMLP
 
 ALL_SETTINGS = NEURAL_SETTINGS + TREE_SETTINGS + ANALYTIC_SETTINGS
+ARMS = ["cold", "warm", "full"]      # design 8.2.1; only trainable arms are passed here
 QUICK_PAIRS = 1500
 QUICK_EPOCHS = 1
 
@@ -304,8 +305,7 @@ def run_analytic(setting: str, enc, fold, log) -> dict:
                 continue
             preds[name], info = constant_predictor(y[fold.train], idx.size)
     elif setting == "Z2_nn_copy":
-        base = fold.regime.replace("a5-", "")
-        side = "target" if base == "coldtarget" else "drug"
+        side = "target" if fold.regime in ("coldtarget", "a5-C2") else "drug"
         b = enc.bundle
         if side == "drug":
             sim = datamod.drug_group_tanimoto(b)
@@ -356,16 +356,21 @@ def run_one(
     processed_dir: Path | None = None,
     tag: str | None = None,
     save_checkpoint: bool | None = None,
+    arm: str | None = None,
 ) -> dict:
     if setting not in ALL_SETTINGS:
         raise KeyError(f"unknown setting {setting!r}; known: {ALL_SETTINGS}")
     git = utils.require_clean_repo(allow_dirty)          # design 9.6 git gate
     datamod.verify_manifest_checksums(splits_dir)        # design 4.4 checksum gate
-    # design 9.6 seed formula, with the manifests' zero-based fold ids
-    seed = utils.seed_for(fold_id, setting)
+    # design 9.6 seed formula with the manifests' zero-based fold ids; design 8.2.3
+    # makes the A5 seed a function of (fold, setting, arm)
+    seed = utils.seed_for(fold_id, setting) + (0 if arm is None
+                                               else 500_000 * (1 + ARMS.index(arm)))
     utils.set_seed(seed)
 
     run_id = utils.make_run_id(dataset, regime, fold_id, setting, git["commit7"])
+    if arm:
+        run_id = f"{run_id}_arm-{arm}"
     if tag:
         run_id = f"{run_id}_{tag}"
     if quick:
@@ -377,9 +382,7 @@ def run_one(
 
     # --- step 1-3 of design 5.1: data and the pre-built manifest
     bundle = datamod.load_bundle(dataset, processed_dir)
-    fold = datamod.load_fold(dataset, regime, fold_id, splits_dir)
-    if regime.startswith("a5-") and not CFG["a5"]["evaluate_parent_cold_test"]:
-        fold.test_unseen = None     # config.yaml switch, see a5_control.py docstring
+    fold = datamod.load_fold(dataset, regime, fold_id, splits_dir, arm=arm)
     split_audit = datamod.assert_fold_is_leak_free(bundle, fold)
     if quick:
         fold = _subsample_fold(fold, QUICK_PAIRS, seed)
@@ -407,6 +410,7 @@ def run_one(
 
     # --- step 7: the test subset is touched exactly once, here
     y_all = bundle.y.astype(np.float64)
+    cells_all = M.cell_keys(bundle.drug_groups, bundle.target_groups)
     metrics_out: dict = {}
     ci_val: dict = {}
     pred_rows = []
@@ -419,6 +423,10 @@ def run_one(
             target_ids=bundle.target_ids[idx],
             is_censored=bundle.is_censored[idx] if bundle.cfg["has_censored"] else None,
         )
+        # design 11.0: the two reference levels are MANDATORY next to every MSE and
+        # are computed on THIS evaluation set, plus design 2.5's noise floor/ceiling
+        metrics_out[split_name]["reference_levels"] = M.reference_levels(
+            yv, cells_all[idx], y_all[fold.train])
         ci_val[split_name] = M.validate_ci_implementation(
             yv, pred,
             n_sub=int(CFG["evaluation"]["ci_validation_subsample"]),
@@ -430,6 +438,10 @@ def run_one(
             pred_rows.append({"split": split_name, "pair_id": int(p_), "drug_id": str(d_),
                               "target_id": str(t_), "y": float(yy), "y_pred": float(pp),
                               "is_censored": bool(cc)})
+        log.info("[%s] const-floor %.4f  noise-floor %.5f",
+                 split_name,
+                 metrics_out[split_name]["reference_levels"]["const_predictor_mse"],
+                 metrics_out[split_name]["reference_levels"]["noise_floor"]["mse_floor"])
         log.info("[%s] MSE %.4f  CI %.4f  Pearson %.4f  Spearman %.4f  tau-b %.4f",
                  split_name, metrics_out[split_name]["global"]["mse"],
                  metrics_out[split_name]["global"]["ci"],
@@ -448,6 +460,7 @@ def run_one(
         "regime": regime,
         "fold": fold_id,
         "setting": setting,
+        "arm": arm,
         "setting_index": utils.seed_for(0, setting),
         "seed": seed,
         "params": params,
@@ -462,7 +475,7 @@ def run_one(
     write_json(run_dir / "env.json", utils.env_report())
     write_json(run_dir / "metrics.json", {
         "run_id": run_id, "dataset": dataset, "regime": regime, "fold": fold_id,
-        "setting": setting, "cost": res["cost"], "timings": timings,
+        "setting": setting, "arm": arm, "cost": res["cost"], "timings": timings,
         "splits": {k: int(v.size) for k, v in
                    (("train", fold.train), ("val", fold.val), ("test", fold.test))},
         # the measured truncation cost travels with every run: these numbers are
@@ -510,12 +523,14 @@ def main(argv=None) -> int:
     ap.add_argument("--splits-dir", type=Path, default=None)
     ap.add_argument("--processed-dir", type=Path, default=None)
     ap.add_argument("--tag", default=None)
+    ap.add_argument("--arm", default=None, choices=ARMS,
+                    help="required for the A5 regimes a5-C1 / a5-C2 (design 8.2.1)")
     a = ap.parse_args(argv)
     out = run_one(
         a.dataset, a.regime, a.fold, a.setting,
         params=json.loads(a.params_json) if a.params_json else None,
         quick=a.quick, allow_dirty=a.allow_dirty, run_root=a.run_root,
-        splits_dir=a.splits_dir, processed_dir=a.processed_dir, tag=a.tag,
+        splits_dir=a.splits_dir, processed_dir=a.processed_dir, tag=a.tag, arm=a.arm,
     )
     print(json.dumps({k: v for k, v in out.items() if k != "metrics"}, indent=2))
     return 0

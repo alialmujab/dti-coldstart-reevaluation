@@ -11,13 +11,15 @@ names the `design.md` clause it implements. Python: **the research environment o
 
 | Owner | Files |
 |---|---|
-| `dataset-curator` | `src/data_prep.py`, `src/data_splits.py`, `src/data_leakage.py`, `src/data_eda.py`, `src/eda.py`, everything under `data/` |
-| `ml-engineer` | `src/utils.py`, `src/metrics.py`, `src/data.py`, `src/models/`, `src/train.py`, `src/tune.py`, `src/a5_control.py`, `src/calibrate_r6.py`, `src/aggregate.py`, `src/run_all.py`, `src/config.yaml`, `tests/`, `runs/` |
+| `dataset-curator` | `src/data_prep.py`, `src/data_splits.py`, `src/data_leakage.py`, `src/data_eda.py`, `src/eda.py`, everything under `data/` except the four A5 manifests |
+| `ml-engineer` | `src/utils.py`, `src/metrics.py`, `src/data.py`, `src/models/`, `src/train.py`, `src/tune.py`, `src/a5_control.py`, `src/noise_ceiling.py`, `src/calibrate_r6.py`, `src/aggregate.py`, `src/run_all.py`, `src/config.yaml`, `configs/a5.json`, `tests/`, `runs/` |
 
-**There is exactly one split generator (`src/data_splits.py`) and the modelling code
-never creates a split.** It reads `data/splits/*.json`, verifies them against
-`data/splits/MANIFEST.sha256` before every run, and aborts on any mismatch. Two
-generators would silently break the "folds identical across all settings" guarantee
+**Split generators (`design.md` R10).** `src/data_splits.py` is authoritative for the
+six main manifests; `src/a5_control.py --build` is authoritative for the four A5
+manifests; `src/splits.py` is deleted and must not come back. Everything else only
+*reads* `data/splits/*.json` after verifying `data/splits/MANIFEST.sha256`, and aborts
+on any mismatch or on any manifest carrying `SUPERSEDED_BY`. Two generators for the
+same split would silently break the "folds identical across all settings" guarantee
 that every paired statistic in `design.md` § 7 rests on.
 
 ## Settings (`design.md` § 3 + researcher decisions 3 and 4)
@@ -35,18 +37,48 @@ that every paired statistic in `design.md` § 7 rests on.
 | `Z2_nn_copy` | nearest-neighbour copier (Tanimoto on drugs, alignment identity on targets) |
 
 Regimes: `random`, `colddrug`, `coldtarget` (5 folds each, **fold ids are zero-based**),
-plus `a5-colddrug` / `a5-coldtarget` (3 folds) and `published6` (the R6 calibration).
+plus `a5-C1` / `a5-C2` (3 folds, `--arm cold|warm` required) and `published6` (R6).
+
+## A5 — three arms on one shared evaluation set (`design.md` § 8.2, revision 2)
+
+For each parent cold fold `k`: `E(k) = test(cold k) ∩ test(random k)` is the shared
+evaluation set and `V(k) = val(cold k)` the shared validation set. Three training
+conditions are scored on exactly `E(k)`:
+
+| arm | training pairs | evaluated entities seen? | cost |
+|---|---|---|---|
+| `cold` | parent cold training pairs, subsampled to `N*` | no | free where the deficit ≤ `cold_arm_reuse_tolerance_frac` (all of KIBA) |
+| `warm` | `S(k) ∪ pairs(fillers)`, subsampled to `N*` | yes | 1 run per cell |
+| `full` | the parent random fold's training pairs | yes | free (re-analysis of the main-grid run) |
+
+`cold` and `warm` are matched exactly on training-pair count, distinct grouping
+entities, other-side coverage, validation set, evaluation set and hyperparameters
+(both reuse the parent cold regime's HPO configuration — no new HPO), so
+`ν + δ = T_E` is an exact identity; `assert_identity` in `configs/a5.json` makes a
+residual above `identity_tolerance` fail the aggregation. `T_E` is **not** the main
+table's between-regime gap — a reconciliation column shows `MSE_cold` on the full cold
+test fold beside `MSE_cold(E)`.
+
+All 18 A5 parameters live in **`configs/a5.json`** (`design.md` § 8.5.2); nothing about
+matching is hard-coded, and a unit test enforces that. The old `*_ctrl-C*_k3.json`
+manifests stay on disk stamped `SUPERSEDED_BY` and are refused by the loader.
+
+```
+python src\a5_control.py --dry-run     # the design 8.2.4 feasibility table
+python src\a5_control.py --build       # the four manifests + audits + MANIFEST.sha256
+python src\a5_control.py --run --decompose
+```
 
 ## Order of operations
 
 ```
 1  python tests\run_checks.py                     # unit tests (pytest not installed)
 2  python src\run_all.py --dry-run                # print the plan
-3  python src\run_all.py --blocks preflight       # checksum + test gate
+3  python src\run_all.py --blocks preflight noise # checksum + tests + noise ceiling
 4  python src\run_all.py --blocks hpo             # Optuna TPE, B = 12 per cell
 5  python src\run_all.py --blocks cheap           # M3/C1a/C1b/C2/C3/Z1/Z2 everywhere
 6  python src\run_all.py --blocks davis_deep kiba_deep
-7  python src\run_all.py --blocks a5 r6 aggregate
+7  python src\run_all.py --blocks a5_manifests a5 r6 aggregate
 ```
 
 or simply `python src\run_all.py` for all of it (resumable: a cell with a
@@ -75,7 +107,9 @@ Never `git push` without the researcher's request.
 config.json          resolved params, manifest path + SHA-256, git hash, seed, data provenance
 env.json             python / torch / cuda / rdkit / sklearn versions, GPU, driver
 metrics.json         MSE RMSE MAE CI τ-b Pearson Spearman r_m², per-target & per-drug
-                     breakdowns, the non-censored (pKd > 5) block, cost, truncation stats
+                     breakdowns, the non-censored (pKd > 5) block, cost, truncation
+                     stats, and `reference_levels` (the constant-predictor MSE of the
+                     SAME evaluation set + the design 2.5 noise floor / CI ceiling)
 predictions.parquet  pair_id, drug_id, target_id, y, y_pred, is_censored, split
 train_log.csv        per-epoch train/val MSE, lr, seconds
 stdout.log           the run log
@@ -86,6 +120,23 @@ best.pt              first fold of each cell only
 
 Aggregation is a single script: `python src\aggregate.py` → `results/all_runs.parquet`,
 `results/per_fold.csv`, `results/main_table.csv`. Every row carries its `run_id`.
+
+## Two reporting rules the code enforces structurally (`design.md` § 11.0)
+
+Every MSE row carries, **as mandatory columns**, the constant-predictor MSE of the
+same evaluation set and the irreducible noise floor; `aggregate.py` refuses to
+aggregate a run that lacks them. Measured levels (regenerated by
+`python src\noise_ceiling.py` → `results/noise_ceiling.json`):
+
+| level | Davis (all) | Davis (pKd > 5) | KIBA |
+|---|---|---|---|
+| constant predictor | 0.8005 | 1.0963 | 0.7005 |
+| noise floor (§ 2.5) | 0.03223 | 0.08413 | 0.00092 |
+
+Davis duplicate-input leakage of the random split: 5,508 pairs (18.33 %) sit in
+multi-measurement cells; ≈ 17.3–17.7 % of each random test fold has its cell
+straddling the boundary (KIBA: 1,070 pairs, 0.90 %). Those numbers go to Limitations
+and are written to `results/duplicate_input_leakage.json`.
 
 ## Three measured facts the code enforces
 
@@ -98,27 +149,36 @@ Aggregation is a single script: `python src\aggregate.py` → `results/all_runs.
   (Davis @1200: 13.80 % of targets, mean 260.6 residues lost; KIBA @1000: 19.21 %,
   mean 377.3) for the limitations section.
 
-## Known deviations from `design.md`
+## Known deviations from `design.md` (revision 2)
 
-1. **A5 (§ 8.2) is internally inconsistent** — it requires both the parent cold
-   fold's training pool and an exactly matched training-pair count, which carving
-   test+val out of that pool cannot deliver (Davis cold-drug: 13,942 of 20,332 pairs
-   = 0.6857). The manifests record `SIZE_MATCH_EXACT: false` with the achieved ratio;
-   `a5_control.py` propagates it, refuses folds below
-   `a5.min_acceptable_train_pair_ratio`, and reports the § 8.2 decomposition as
-   specified **plus** a clearly labelled extra diagnostic (the same trained control
-   model also evaluated on the parent cold fold's test block, which gives a novelty
-   gap at matched training size). `experiment-designer` is repairing the definition;
-   nothing about the matching is hard-coded here.
+1. **Davis C2 / KIBA WARM capacities differ from the § 8.2.4 table.** `--dry-run`
+   reproduces Davis C1 exactly (|E| 1265/1224/1319, `N*` 19067/19108/19013, deficit
+   6.22/6.02/6.49 %) and reproduces `|E|` and `N_parent` for all 12 fold-cells, but
+   the WARM capacity of the degree-heterogeneous cells comes out differently:
+   Davis C2 20369/20286/20165 (deficit 0.81/1.22/2.13 %) against the document's
+   20505/20694/19757 (0.15/0.00/4.11 %), and KIBA's capacities differ too without
+   changing anything (both readings leave `N* = N_parent`, deficit 0.00 %). Under the
+   § 8.2.1 constraints (fillers ⊂ `U_tr(k)`, `|F| = |U_tr| − |U_te|`, coverage first
+   then descending degree) 20369 is the maximum achievable on Davis C2 fold 0, so the
+   document's 20505 is not reachable; neither pool `U_tr` nor `U_tr ∪ U_va`
+   reproduces the document's three values. **Consequence:** all three Davis C2 folds
+   exceed `cold_arm_reuse_tolerance_frac` and need a trained COLD arm, so matched-COLD
+   runs are **24** (6 Davis fold-cells × 4 settings), not the 16 of § 8.2.5 — roughly
+   +0.3 GPU h. `experiment-designer` should confirm which derivation is intended.
 2. **Fold ids are zero-based** (as produced by `data_splits.py`), so the seed formula
-   `1000 × fold + setting_index` yields fold 0 seeds in 0…8.
+   `1000 × fold + setting_index` yields fold 0 seeds in 0…8; A5 adds an arm offset,
+   making the seed a function of (fold, setting, arm) as § 8.2.3 requires.
 3. **HPO has 42 cells, not 36** (504 trials, not 432), because `C1b` is a seventh
    tunable setting. The two extra cells per dataset × regime are CPU-only forests, so
    the GPU budget of § 9.2 is unchanged.
-4. **The R6 published-fold manifest** is written to `data/splits_r6/`, not into
+4. **The Davis non-censored noise floor has two readings.** § 2.5.3's 0.08413 is
+   reproduced only with cell means taken over the whole dataset; the § 2.5.2 formula
+   applied literally to the subset gives 0.07124. Both are in
+   `results/noise_ceiling.json` and the JSON says which matches the document.
+5. **The R6 published-fold manifest** is written to `data/splits_r6/`, not into
    `data/splits/`, so the curator's `MANIFEST.sha256` stays authoritative. Its
    protocol (train = published training folds 1–4, val = fold 5, test = the published
    test fold) is a documented reading of the release, which prescribes none.
-5. **`pytest` is not installed**; `tests/run_checks.py` runs the same test files
+6. **`pytest` is not installed**; `tests/run_checks.py` runs the same test files
    through a small shim (`tests/_minipytest.py`). Install pytest and the files run
    unchanged.

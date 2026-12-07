@@ -301,5 +301,7 @@
         "censored_frac": 0.699587
       }
     }
-  ]
+  ],
+  "SUPERSEDED_BY": "davis_a5-C2_k3.json",
+  "SUPERSEDED_REASON": "design.md revision 2, section 8.2 was rewritten and section 8.5.4 supersedes this file: the old recipe could not match training-pair count and diversity simultaneously (SIZE_MATCH_EXACT=false, ratio 0.6857). Any run loading this manifest must abort."
 }

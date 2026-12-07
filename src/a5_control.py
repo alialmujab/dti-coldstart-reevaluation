@@ -1,230 +1,739 @@
 """
-a5_control.py -- the A5 matched-size / matched-diversity control (design.md 8.2).
+a5_control.py -- the A5 confound control of design.md 8.2 (REVISION 2) and the
+generator of its four manifests (design 8.5; hand-offs 9a and 9b).
 
-This is the most important block of the design: without it the whole paper is
-confounded, because a cold split changes three things at once
-  (i)  test entities are unseen,
-  (ii) the number of training pairs may differ,
-  (iii) the number of DISTINCT training entities drops (diversity),
-and only (i) is the phenomenon of interest.
+Per design R10 this script is the AUTHORITATIVE generator for the four A5 manifests
+(`src/data_splits.py` remains authoritative for the six main ones). It therefore obeys
+design 4.4: manifests are artefacts written once, training code only loads them.
 
-The manifests are NOT built here. They are read from `data/splits/`:
-`<ds>_ctrl-C1_k3.json` (cold-drug control) and `<ds>_ctrl-C2_k3.json` (cold-target
-control), produced once by `src/data_splits.py` (dataset-curator).
+------------------------------------------------------------------ the construction
+For each parent cold fold k (grouping unit u = drug_group for C1, target_group for C2):
 
-What those files actually contain, and the known inconsistency in design 8.2
-(recorded, not silently repaired -- `experiment-designer` is fixing the definition):
-design 8.2 asks for (a) the parent cold fold's training entities, (b) the parent's
-pool of pairs, and (c) a training-pair count "matched exactly on Davis". Carving a
-20 % test and 10 % validation block out of that pool cannot give (c): Davis cold-drug
-leaves 13,942 of the parent's 20,332 training pairs, a ratio of 0.6857. Every ctrl
-fold therefore carries `SIZE_MATCH_EXACT: false` plus
-`train_pair_count_ratio_ctrl_over_parent`, and this script
-  * propagates those fields into every run's metrics.json and into the decomposition
-    table, so no reader can mistake the control for size-matched,
-  * refuses to run a fold whose ratio is below `a5.min_acceptable_train_pair_ratio`
-    in config.yaml (no matching constant is hard-coded here).
+    E(k) = test_pairs(cold fold k) INTERSECT test_pairs(random fold k)   shared eval set
+    V(k) = val_pairs(cold fold k)                                        shared val set
+    S(k) = pairs(U_te(k)) \\ E(k)        U_te(k) = the cold fold's held-out entities
+    F(k) subset of U_tr(k)              fillers, |U_te(k) union F(k)| = |U_tr(k)|
+    N*(k) = min( |train_pairs(cold k)| , |S(k)| + max pairs from |U_tr|-|U_te| fillers )
 
-Two decompositions are reported side by side:
-  (1) THE DESIGN 8.2 DEFINITION, unchanged:
-        novelty_gap_design   = MSE(cold fold k, main grid) - MSE(ctrl k)
-        diversity_gap_design = MSE(ctrl k)                 - MSE(random full)
-        total_gap_design     = novelty + diversity = MSE(cold k) - MSE(random full)
-      (the cold and random terms come from the main grid, as the design prescribes)
-  (2) an EXTRA DIAGNOSTIC, free and clearly labelled, enabled by
-      `a5.evaluate_parent_cold_test`: the same trained control model is also
-      evaluated on the parent cold fold's test block, giving
-        novelty_gap_matched_train = MSE(parent cold test) - MSE(ctrl test)
-      in which training size and entity diversity are identical by construction.
-      It is additional evidence, NOT a redefinition of A5, and it is free: one
-      training, two evaluations. The run count stays at design 9.3's
-      4 settings x 2 datasets x 2 controls x 3 folds = 48 (36 GPU + 12 CPU).
+    COLD : parent cold training pairs, subsampled to N*   -> evaluated entities UNSEEN
+    WARM : S(k) union pairs(F(k)), subsampled to N*       -> evaluated entities SEEN
+    FULL : the parent RANDOM fold k's training pairs      -> reused from the main grid
 
-Scope: 4 settings x 2 datasets x 2 controls x 3 folds (design 8.2/9.3-3). The forest
-setting used is C1b (ECFP4 || AAC) because C1a cannot see the target at all and its
-cold-target decomposition would be vacuous (researcher decision 4).
+COLD and WARM are matched exactly on training-pair count, distinct training entities
+of the grouping side, other-side coverage, validation set, evaluation set and
+hyperparameters (both use the parent cold regime's HPO configuration -- no new HPO).
+They differ in exactly one thing: whether the evaluated entities appear in training.
 
-CLI:
-    python a5_control.py                 # run the block (resumable)
-    python a5_control.py --decompose-only   # rebuild results/a5_decomposition.csv
+    T_E = MSE_COLD(E) - MSE_FULL(E)        shared-evaluation-set total gap
+    nu  = MSE_COLD(E) - MSE_WARM(E)        NOVELTY
+    delta = MSE_WARM(E) - MSE_FULL(E)      SIZE + DIVERSITY
+    nu + delta = T_E                       arithmetically exact (same pairs)
+
+`assert_identity` in configs/a5.json makes `|nu + delta - T_E| > identity_tolerance`
+FAIL the aggregation (design 8.5.5 / 12 hand-off 9b). T_E is NOT the main table's
+between-regime gap; a reconciliation column reports MSE_COLD on the full cold test
+fold beside MSE_COLD(E) (design 8.2.2).
+
+Cost: FULL is free (re-analysis of the random run's predictions.parquet restricted to
+E(k)); COLD is free wherever the deficit is within `cold_arm_reuse_tolerance_frac`
+(all of KIBA). Trained runs = 48 WARM + the Davis matched-COLD runs.
+
+CLI
+    python a5_control.py --dry-run        # reproduce the design 8.2.4 feasibility table
+    python a5_control.py --build          # write the four manifests + audits, restamp
+                                          # MANIFEST.sha256, mark the old files superseded
+    python a5_control.py --run            # the A5 runs (resumable)
+    python a5_control.py --decompose      # results/a5_decomposition.csv
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import polars as pl
 
 import utils
-from utils import CFG, repo_path, write_json
+from utils import CFG, repo_path, sha256_file, write_json
 
 import aggregate as agg
 import data as datamod
-import train as trainmod
+import metrics as M
 
-A5_SETTINGS = ["M1_deepdta", "M2_graphdta", "M3_mlp", "C1b_rf_ecfp_aac"]
-A5_REGIMES = ["a5-colddrug", "a5-coldtarget"]
+SUPERSEDED = ["davis_ctrl-C1_k3.json", "davis_ctrl-C2_k3.json",
+              "kiba_ctrl-C1_k3.json", "kiba_ctrl-C2_k3.json"]
+A5_REGIMES = ["a5-C1", "a5-C2"]
 
 
-def run_block(
-    datasets: list[str], settings: list[str], regimes: list[str], quick: bool,
-    allow_dirty: bool, hpo_selected: dict | None, splits_dir: Path | None = None,
-    processed_dir: Path | None = None, run_root: Path | None = None,
-) -> list[dict]:
-    log = utils.get_logger("a5")
-    datamod.verify_manifest_checksums(splits_dir)
-    done = agg.completed_cells(run_root)
-    min_ratio = float(CFG["a5"]["min_acceptable_train_pair_ratio"])
-    out = []
+# ------------------------------------------------------------------------- config
+def load_a5_config(path: Path | None = None) -> dict:
+    p = Path(path or repo_path("a5_config"))
+    if not p.is_file():
+        raise FileNotFoundError(f"{p} missing (design 8.5.2)")
+    cfg = json.loads(p.read_text(encoding="utf-8"))
+    if cfg["match_train_pairs"] == "report_deficit":
+        print("WARNING: match_train_pairs='report_deficit' is DEBUG ONLY and is "
+              "forbidden for publication (design 8.5.2).")
+    cfg["_resolved_from"] = str(p)
+    cfg["_sha256"] = sha256_file(p)
+    return cfg
+
+
+def parent_regime_key(control: str) -> str:
+    return {"C1": "colddrug", "C2": "coldtarget"}[control]
+
+
+def grouping_attr(control: str) -> str:
+    return {"C1": "drug_groups", "C2": "target_groups"}[control]
+
+
+def other_attr(control: str) -> str:
+    return {"C1": "target_groups", "C2": "drug_groups"}[control]
+
+
+# ------------------------------------------------------------- fold-level mechanics
+def _y_bins(y: np.ndarray, n_bins: int) -> np.ndarray:
+    qs = np.unique(np.quantile(y, np.linspace(0, 1, n_bins + 1)[1:-1]))
+    return np.digitize(y, qs, right=True)
+
+
+def _stratified_subsample(
+    pool: np.ndarray, target_n: int, keys: list[np.ndarray], y: np.ndarray,
+    n_bins: int, seed: int, stratify_on: list[str],
+) -> np.ndarray:
+    """Seeded subsample of `pool` to exactly `target_n` pairs.
+
+    design 8.5.2 `stratify_subsample_on = ["entity", "y_bin"]`: every entity that
+    occurs in the pool (grouping side AND other side, so coverage is preserved) keeps
+    at least one pair, and the y-bin histogram of the pool is preserved in the rest.
+    """
+    rng = np.random.default_rng(seed)
+    pool = np.asarray(pool, dtype=np.int64)
+    if target_n >= pool.size:
+        return np.sort(pool)
+    protected: list[int] = []
+    if "entity" in stratify_on:
+        for key in keys:                     # grouping side first, then other side
+            vals = key[pool]
+            order = rng.permutation(pool.size)
+            seen: set = set()
+            for j in order:
+                v = vals[j]
+                if v not in seen:
+                    seen.add(v)
+                    protected.append(int(pool[j]))
+    protected = np.unique(np.asarray(protected, dtype=np.int64))
+    if protected.size > target_n:            # cannot protect everything: keep a seeded
+        protected = np.sort(rng.choice(protected, size=target_n, replace=False))
+        return protected
+    rest = np.setdiff1d(pool, protected, assume_unique=False)
+    need = target_n - protected.size
+    if need <= 0:
+        return np.sort(protected)
+    if "y_bin" in stratify_on and rest.size:
+        bins = _y_bins(y[pool], n_bins)[np.searchsorted(np.sort(pool), rest)] \
+            if False else _y_bins(y, n_bins)[rest]
+        take: list[np.ndarray] = []
+        uniq, counts = np.unique(bins, return_counts=True)
+        quota = np.floor(counts / rest.size * need).astype(int)
+        for b, q in zip(uniq, quota):
+            cand = rest[bins == b]
+            q = min(q, cand.size)
+            if q > 0:
+                take.append(rng.choice(cand, size=q, replace=False))
+        chosen = np.concatenate(take) if take else np.array([], dtype=np.int64)
+        short = need - chosen.size
+        if short > 0:
+            leftover = np.setdiff1d(rest, chosen)
+            chosen = np.concatenate([chosen,
+                                     rng.choice(leftover, size=short, replace=False)])
+    else:
+        chosen = rng.choice(rest, size=need, replace=False)
+    return np.sort(np.concatenate([protected, chosen]))
+
+
+def _select_fillers(
+    bundle, control: str, U_tr: np.ndarray, U_te: np.ndarray, S: np.ndarray,
+    n_fill: int, other_target: set, seed: int,
+) -> tuple[np.ndarray, dict]:
+    """design 8.5.2 `filler_selection = "coverage_then_lpt_degree"`.
+
+    Coverage first: pick fillers that bring in the other-side entities the WARM arm
+    would otherwise miss (greedy set cover, ties by descending degree, seeded).
+    Then fill the remaining slots by descending degree, which maximises the WARM
+    capacity and so minimises any training-pair deficit.
+    """
+    g = getattr(bundle, grouping_attr(control))
+    o = getattr(bundle, other_attr(control))
+    rng = np.random.default_rng(seed)
+    pairs_of = {e: np.flatnonzero(g == e) for e in U_tr}
+    degree = {e: int(p.size) for e, p in pairs_of.items()}
+    covers = {e: set(o[p].tolist()) for e, p in pairs_of.items()}
+
+    have = set(o[S].tolist())
+    missing = set(other_target) - have
+    chosen: list = []
+    cand = list(U_tr)
+    jitter = {e: float(rng.random()) for e in cand}
+    while missing and len(chosen) < n_fill:
+        best = max(cand, key=lambda e: (len(covers[e] & missing), degree[e], jitter[e]))
+        if not (covers[best] & missing):
+            break
+        chosen.append(best)
+        cand.remove(best)
+        missing -= covers[best]
+        have |= covers[best]
+    cand.sort(key=lambda e: (-degree[e], jitter[e]))
+    for e in cand:
+        if len(chosen) >= n_fill:
+            break
+        chosen.append(e)
+    chosen_arr = np.array(sorted(chosen), dtype=object)
+    warm_pool = np.sort(np.concatenate(
+        [S] + [pairs_of[e] for e in chosen])) if len(chosen) else np.sort(S)
+    info = {
+        "n_fillers": len(chosen),
+        "n_fillers_requested": int(n_fill),
+        "coverage_missing_after_selection": len(set(other_target) - set(o[warm_pool].tolist())),
+        "warm_pool_pairs": int(warm_pool.size),
+    }
+    return chosen_arr, {"pool": warm_pool, **info}
+
+
+def build_fold(bundle, control: str, k: int, a5cfg: dict, splits_dir: Path | None,
+               log) -> dict:
+    """One fold entry of the A5 manifest (design 8.5.3)."""
+    ds = bundle.name
+    regime = parent_regime_key(control)
+    cold = datamod.load_fold(ds, regime, k, splits_dir)
+    rnd = datamod.load_fold(ds, "random", k, splits_dir)
+    g = getattr(bundle, grouping_attr(control))
+    o = getattr(bundle, other_attr(control))
+    y = bundle.y
+    seeds = {
+        "eval_subset": int(a5cfg["master_seed"]) + 11 * k,
+        "filler": int(a5cfg["master_seed"]) + 23 * k + (0 if control == "C1" else 7),
+        "subsample_cold": int(a5cfg["master_seed"]) + 31 * k,
+        "subsample_warm": int(a5cfg["master_seed"]) + 47 * k,
+    }
+
+    # --- E(k)
+    if a5cfg["eval_set_source"] != "intersect_random_test":
+        raise NotImplementedError(
+            f"eval_set_source={a5cfg['eval_set_source']!r} is specified in design "
+            "8.5.2 but costs a trained FULL arm per cell, which is NOT budgeted "
+            "(design 10 R9c). Refusing silently to spend it.")
+    E = np.intersect1d(cold.test, rnd.test)
+    if a5cfg.get("eval_pairs_max"):
+        cap = int(a5cfg["eval_pairs_max"])
+        if E.size > cap:
+            E = np.sort(np.random.default_rng(seeds["eval_subset"]).choice(
+                E, size=cap, replace=False))
+    if E.size < int(a5cfg["eval_pairs_min"]):
+        raise SystemExit(
+            f"ABORT: |E({k})| = {E.size} < eval_pairs_min = {a5cfg['eval_pairs_min']} "
+            f"for {ds}/{control} (design 8.5.2; R9 fallback needed)")
+
+    V = cold.val
+    U_te = np.unique(g[cold.test])
+    U_tr = np.unique(g[cold.train])
+    S = np.setdiff1d(cold.test, E)
+    n_fill = int(U_tr.size - U_te.size)
+    other_cold = set(o[cold.train].tolist())
+
+    # --- WARM pool and capacity
+    fillers, finfo = _select_fillers(bundle, control, U_tr, U_te, S, n_fill,
+                                     other_cold, seeds["filler"])
+    warm_pool = finfo["pool"]
+    capacity = int(warm_pool.size)
+    n_parent = int(cold.train.size)
+    mode = a5cfg["match_train_pairs"]
+    if mode == "subsample_both_arms":
+        n_star = min(n_parent, capacity)
+    elif mode == "exact_by_extra_entities":
+        # zero-cost Davis fallback (design 8.2.4 item 4): allow extra fillers so the
+        # pair count matches, at the price of extra diversity in WARM (ANTI-CONSERVATIVE)
+        extra = []
+        pool = warm_pool
+        remaining = [e for e in U_tr if e not in set(fillers.tolist())]
+        remaining.sort(key=lambda e: -int((g == e).sum()))
+        for e in remaining:
+            if pool.size >= n_parent:
+                break
+            pool = np.union1d(pool, np.flatnonzero(g == e))
+            extra.append(e)
+        warm_pool = pool
+        capacity = int(pool.size)
+        n_star = min(n_parent, capacity)
+        finfo["extra_filler_entities"] = [str(e) for e in extra]
+    elif mode == "report_deficit":
+        n_star = capacity
+    else:
+        raise KeyError(f"unknown match_train_pairs={mode!r}")
+
+    deficit_pairs = n_parent - n_star
+    deficit_frac = deficit_pairs / n_parent if n_parent else 0.0
+
+    # --- arms
+    keys_c = [g, o]
+    cold_train = _stratified_subsample(cold.train, n_star, keys_c, y,
+                                       int(a5cfg["n_y_bins"]), seeds["subsample_cold"],
+                                       a5cfg["stratify_subsample_on"])
+    warm_train = _stratified_subsample(warm_pool, n_star, keys_c, y,
+                                       int(a5cfg["n_y_bins"]), seeds["subsample_warm"],
+                                       a5cfg["stratify_subsample_on"])
+    reuse_cold = deficit_frac <= float(a5cfg["cold_arm_reuse_tolerance_frac"])
+    if reuse_cold:
+        cold_train = np.sort(cold.train)
+
+    warm_seen_frac = {}
+    if U_te.size:
+        fr = []
+        for e in U_te:
+            tot = int((g == e).sum())
+            got = int((g[warm_train] == e).sum())
+            fr.append(got / tot if tot else 0.0)
+        warm_seen_frac = {"min": float(np.min(fr)), "median": float(np.median(fr)),
+                          "max": float(np.max(fr))}
+
+    arms = {
+        "cold": {
+            "source": "reuse_main_grid" if reuse_cold else "train",
+            "train_pairs": None if reuse_cold else cold_train.tolist(),
+            "main_grid_selector": ({"manifest": Path(cold.manifest_path).name,
+                                    "regime": regime, "fold": k} if reuse_cold else None),
+            "n_train": int(cold_train.size),
+            "n_distinct_group_entities": int(np.unique(g[cold_train]).size),
+            "n_distinct_other_side_entities": int(np.unique(o[cold_train]).size),
+            "group_entities": [str(e) for e in np.unique(g[cold_train])],
+        },
+        "warm": {
+            "source": "train",
+            "train_pairs": warm_train.tolist(),
+            "main_grid_selector": None,
+            "n_train": int(warm_train.size),
+            "n_distinct_group_entities": int(np.unique(g[warm_train]).size),
+            "n_distinct_other_side_entities": int(np.unique(o[warm_train]).size),
+            "group_entities": [str(e) for e in np.unique(g[warm_train])],
+            "filler_entities": [str(e) for e in fillers],
+            "seen_entities": [str(e) for e in U_te],
+            "seen_fraction_per_entity": warm_seen_frac,
+        },
+        "full": {
+            "source": "reuse_main_grid",
+            "train_pairs": None,
+            "main_grid_selector": {"manifest": Path(rnd.manifest_path).name,
+                                   "regime": "random", "fold": k},
+            "n_train": int(rnd.train.size),
+            "n_distinct_group_entities": int(np.unique(g[rnd.train]).size),
+            "n_distinct_other_side_entities": int(np.unique(o[rnd.train]).size),
+            "group_entities": [str(e) for e in np.unique(g[rnd.train])],
+        },
+    }
+
+    sE, sV = set(E.tolist()), set(V.tolist())
+    matching = {
+        "n_parent_train": n_parent,
+        "n_eval": int(E.size),
+        "warm_capacity": capacity,
+        "matched_train_pair_count": int(n_star),
+        "deficit_pairs": int(deficit_pairs),
+        "deficit_frac": round(float(deficit_frac), 6),
+        "cold_arm_source": arms["cold"]["source"],
+        "PAIR_COUNT_MATCH_COLD_WARM_EXACT":
+            arms["cold"]["n_train"] == arms["warm"]["n_train"],
+        "ENTITY_COUNT_MATCH_COLD_WARM_EXACT":
+            arms["cold"]["n_distinct_group_entities"]
+            == arms["warm"]["n_distinct_group_entities"],
+        "OTHER_SIDE_COVERAGE_MATCH_EXACT":
+            arms["cold"]["n_distinct_other_side_entities"]
+            == arms["warm"]["n_distinct_other_side_entities"],
+        "VAL_SET_IDENTICAL": True,          # one V(k) is stored and used by both arms
+        "EVAL_SET_IDENTICAL": True,         # one E(k) is stored and used by all arms
+        "EVAL_DISJOINT_FROM_COLD_TRAIN": not (sE & set(cold_train.tolist())),
+        "EVAL_DISJOINT_FROM_WARM_TRAIN": not (sE & set(warm_train.tolist())),
+        "EVAL_DISJOINT_FROM_FULL_TRAIN": not (sE & set(rnd.train.tolist())),
+        "EVAL_SUBSET_OF_PARENT_COLD_TEST": bool(np.isin(E, cold.test).all()),
+        "EVAL_SUBSET_OF_RANDOM_TEST": bool(np.isin(E, rnd.test).all()),
+        "WARM_CONTAINS_ALL_EVALUATED_ENTITIES":
+            set(np.unique(g[E]).tolist()) <= set(np.unique(g[warm_train]).tolist()),
+        "COLD_CONTAINS_NO_EVALUATED_ENTITY":
+            not (set(np.unique(g[E]).tolist()) & set(np.unique(g[cold_train]).tolist())),
+        "EVAL_DISJOINT_FROM_VAL": not (sE & sV),
+        "VAL_ENTITIES_DISJOINT_FROM_BOTH_TRAIN_ARMS":
+            not (set(np.unique(g[V]).tolist())
+                 & (set(np.unique(g[cold_train]).tolist())
+                    | set(np.unique(g[warm_train]).tolist()))),
+    }
+    flags = [k_ for k_, v in matching.items() if isinstance(v, bool)]
+    matching["ALL_CHECKS_PASS"] = all(matching[f] for f in flags)
+
+    log.info("%s %s fold %d: |E|=%d N_parent=%d capacity=%d N*=%d deficit=%.2f%% "
+             "cold=%s ALL_CHECKS_PASS=%s", ds, control, k, E.size, n_parent, capacity,
+             n_star, 100 * deficit_frac, arms["cold"]["source"],
+             matching["ALL_CHECKS_PASS"])
+
+    return {
+        "fold": k,
+        "parent_cold_fold": k,
+        "parent_random_fold": k,
+        "eval_pairs": E.tolist(),
+        "val_pairs": V.tolist(),
+        "matched_train_pair_count": int(n_star),
+        "arms": arms,
+        "matching": matching,
+        "seeds": seeds,
+        "filler_selection_info": {k_: v for k_, v in finfo.items() if k_ != "pool"},
+        "reconciliation": {
+            "n_cold_test_pairs_full_fold": int(cold.test.size),
+            "eval_frac_of_cold_test": round(float(E.size / cold.test.size), 6),
+        },
+    }
+
+
+def build_manifest(bundle, control: str, a5cfg: dict, splits_dir: Path | None,
+                   log) -> dict:
+    ds = bundle.name
+    regime = parent_regime_key(control)
+    cold_name = a5cfg["control_parents"][control]["manifest"].format(ds=ds)
+    rnd_name = a5cfg["parent_random_manifest"].format(ds=ds)
+    sdir = Path(splits_dir or repo_path("splits"))
+    folds = [build_fold(bundle, control, k, a5cfg, splits_dir, log)
+             for k in range(int(a5cfg["n_folds"]))]
+    return {
+        "dataset": ds,
+        "regime": "A5",
+        "control": control,
+        "grouping": a5cfg["control_parents"][control]["grouping"],
+        "n_folds": int(a5cfg["n_folds"]),
+        "n_pairs_dataset": int(bundle.n_pairs),
+        "parent_cold_manifest": cold_name,
+        "parent_cold_manifest_sha256": sha256_file(sdir / cold_name),
+        "parent_random_manifest": rnd_name,
+        "parent_random_manifest_sha256": sha256_file(sdir / rnd_name),
+        "config": a5cfg,
+        "env": utils.env_report()["packages"] | {
+            "generator": "src/a5_control.py",
+            "git_commit": utils.git_commit(),
+            "created": datetime.now().isoformat(timespec="seconds"),
+        },
+        "design_ref": "design.md 8.2.1-8.2.6, 8.5",
+        "folds": folds,
+    }
+
+
+def audit_of(man: dict) -> dict:
+    folds = []
+    for f in man["folds"]:
+        m = f["matching"]
+        folds.append({"fold": f["fold"],
+                      **{k: v for k, v in m.items()}})
+    return {
+        "manifest": f"{man['dataset']}_a5-{man['control']}_k{man['n_folds']}.json",
+        "dataset": man["dataset"],
+        "control": man["control"],
+        "design_ref": "design.md 8.5.3",
+        "ALL_CHECKS_PASS": all(f["ALL_CHECKS_PASS"] for f in folds),
+        "n_folds_failing": sum(0 if f["ALL_CHECKS_PASS"] else 1 for f in folds),
+        "folds": folds,
+    }
+
+
+# ----------------------------------------------------------------------- dry run
+def feasibility_table(a5cfg: dict, datasets: list[str], splits_dir: Path | None,
+                      log) -> pl.DataFrame:
+    """design 12 hand-off 9a: `--dry-run` reproduces the table of design 8.2.4."""
+    rows = []
     for ds in datasets:
-        for regime in regimes:
-            for fold in datamod.fold_ids(ds, regime, splits_dir):
-                info = datamod.load_fold(ds, regime, fold, splits_dir).info
-                ratio = float(info.get("train_pair_count_ratio_ctrl_over_parent", 1.0))
-                if ratio < min_ratio:
-                    raise SystemExit(
-                        f"ABORT: {ds}/{regime} fold {fold} has a ctrl/parent training "
-                        f"pair ratio of {ratio} < {min_ratio} "
-                        "(config.yaml a5.min_acceptable_train_pair_ratio)")
-                log.info("%s/%s fold %d: ctrl train pairs %s of parent %s "
-                         "(ratio %.4f, SIZE_MATCH_EXACT=%s)", ds, regime, fold,
-                         info.get("ctrl_train_pair_count"),
-                         info.get("parent_train_pair_count"), ratio,
-                         info.get("SIZE_MATCH_EXACT"))
-                for setting in settings:
-                    key = (ds, regime, fold, setting)
-                    if key in done and not quick:
-                        log.info("skip (already done): %s", key)
-                        continue
-                    # the A5 run reuses the hyperparameters selected for the matching
-                    # COLD regime, so it differs from the cold run in the split only
-                    base = regime.replace("a5-", "")
-                    params = None
-                    if hpo_selected:
-                        cell = f"{ds}_{base}_{setting}"
-                        if cell in hpo_selected:
-                            params = hpo_selected[cell]["best_params"]
-                    log.info("A5 run %s params=%s", key, params)
-                    res = trainmod.run_one(
-                        ds, regime, fold, setting, params=params, quick=quick,
-                        allow_dirty=allow_dirty, run_root=run_root,
-                        splits_dir=splits_dir, processed_dir=processed_dir,
-                    )
-                    out.append(res)
+        b = datamod.load_bundle(ds)
+        g_all = {c: getattr(b, grouping_attr(c)) for c in a5cfg["controls"]}
+        for control in a5cfg["controls"]:
+            regime = parent_regime_key(control)
+            g = g_all[control]
+            for k in range(int(a5cfg["n_folds"])):
+                cold = datamod.load_fold(ds, regime, k, splits_dir)
+                rnd = datamod.load_fold(ds, "random", k, splits_dir)
+                E = np.intersect1d(cold.test, rnd.test)
+                U_te = np.unique(g[cold.test])
+                U_tr = np.unique(g[cold.train])
+                S = np.setdiff1d(cold.test, E)
+                n_fill = int(U_tr.size - U_te.size)
+                o = getattr(b, other_attr(control))
+                fillers, finfo = _select_fillers(
+                    b, control, U_tr, U_te, S, n_fill,
+                    set(o[cold.train].tolist()),
+                    int(a5cfg["master_seed"]) + 23 * k + (0 if control == "C1" else 7))
+                cap = int(finfo["pool"].size)
+                n_parent = int(cold.train.size)
+                n_star = min(n_parent, cap)
+                deficit = 1 - n_star / n_parent
+                rows.append({
+                    "dataset": ds, "control": control, "fold": k,
+                    "n_parent_train": n_parent, "n_eval": int(E.size),
+                    "n_S": int(S.size), "n_U_tr": int(U_tr.size),
+                    "n_U_te": int(U_te.size), "n_fillers": n_fill,
+                    "warm_capacity": cap, "matched_N_star": n_star,
+                    "deficit_pairs": n_parent - n_star,
+                    "deficit_pct": round(100 * deficit, 2),
+                    "cold_arm": ("reuse_main_grid"
+                                 if deficit <= float(a5cfg["cold_arm_reuse_tolerance_frac"])
+                                 else "train"),
+                })
+    tab = pl.DataFrame(rows)
+    out = repo_path("results") / "a5_feasibility.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tab.write_csv(out)
+    log.info("wrote %s", out)
+    return tab
+
+
+# -------------------------------------------------------------------- build & stamp
+def stamp_superseded(splits_dir: Path | None, log) -> list[str]:
+    """design 8.5.4: the old ctrl manifests stay on disk but get SUPERSEDED_BY."""
+    sdir = Path(splits_dir or repo_path("splits"))
+    done = []
+    for name in SUPERSEDED:
+        for p in (sdir / name, sdir / name.replace(".json", ".audit.json")):
+            if not p.is_file():
+                continue
+            obj = json.loads(p.read_text(encoding="utf-8"))
+            new = name.replace("ctrl-C", "a5-C")
+            obj["SUPERSEDED_BY"] = new
+            obj["SUPERSEDED_REASON"] = (
+                "design.md revision 2, section 8.2 was rewritten and section 8.5.4 "
+                "supersedes this file: the old recipe could not match training-pair "
+                "count and diversity simultaneously (SIZE_MATCH_EXACT=false, ratio "
+                "0.6857). Any run loading this manifest must abort.")
+            write_json(p, obj)
+            done.append(p.name)
+            log.info("stamped SUPERSEDED_BY=%s into %s", new, p.name)
+    return done
+
+
+def regenerate_checksums(splits_dir: Path | None, log) -> Path:
+    sdir = Path(splits_dir or repo_path("splits"))
+    lines = [f"{sha256_file(p)}  {p.name}" for p in sorted(sdir.glob("*.json"))]
+    out = sdir / "MANIFEST.sha256"
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    log.info("regenerated %s over %d files", out, len(lines))
     return out
 
 
-PARENT_REGIME = {"a5-colddrug": "colddrug", "a5-coldtarget": "coldtarget"}
+def build_all(a5cfg: dict, datasets: list[str], splits_dir: Path | None, log,
+              overwrite: bool = False) -> list[Path]:
+    sdir = Path(splits_dir or repo_path("splits"))
+    written = []
+    for ds in datasets:
+        b = datamod.load_bundle(ds)
+        for control in a5cfg["controls"]:
+            out = sdir / f"{ds}_a5-{control}_k{int(a5cfg['n_folds'])}.json"
+            if out.exists() and not overwrite:
+                raise SystemExit(f"{out.name} exists; pass --overwrite "
+                                 "(manifests are artefacts, design 4.4)")
+            man = build_manifest(b, control, a5cfg, splits_dir, log)
+            audit = audit_of(man)
+            if not audit["ALL_CHECKS_PASS"]:
+                # design 8.5.3: honest reporting -- the files are still written with
+                # the false flag and the achieved numbers, and the RUN is what aborts.
+                log.error("%s: ALL_CHECKS_PASS is FALSE on %d fold(s); the manifest is "
+                          "written with the false flags and no A5 run may use it",
+                          out.name, audit["n_folds_failing"])
+            write_json(out, man)
+            write_json(out.with_suffix(".audit.json"), audit)
+            written += [out, out.with_suffix(".audit.json")]
+    stamp_superseded(splits_dir, log)
+    regenerate_checksums(splits_dir, log)
+    return written
 
 
-def decompose(run_root: Path | None = None, out_csv: Path | None = None,
-              splits_dir: Path | None = None) -> pl.DataFrame:
-    """Both decompositions of the module docstring, from saved metrics.json only."""
+# -------------------------------------------------------------------------- runs
+def run_block(a5cfg: dict, datasets: list[str], quick: bool, allow_dirty: bool,
+              hpo: dict | None, splits_dir: Path | None = None,
+              processed_dir: Path | None = None, run_root: Path | None = None) -> list:
+    import train as trainmod
+
+    log = utils.get_logger("a5.run")
+    datamod.verify_manifest_checksums(splits_dir)
+    done = agg.completed_cells(run_root)
+    settings = [a5cfg["settings_map"][s] for s in a5cfg["settings"]]
+    out = []
+    for ds in datasets:
+        for control in a5cfg["controls"]:
+            regime = f"a5-{control}"
+            man = datamod.read_manifest(ds, regime, splits_dir)
+            for fentry in man["folds"]:
+                k = int(fentry["fold"])
+                if not fentry["matching"]["ALL_CHECKS_PASS"]:
+                    raise SystemExit(
+                        f"ABORT: {ds}/{regime} fold {k} has ALL_CHECKS_PASS=false; "
+                        "design 8.5.3 forbids running on such a manifest.")
+                arms = ["warm"] + (["cold"] if fentry["arms"]["cold"]["source"] == "train"
+                                   else [])
+                for arm in arms:
+                    for setting in settings:
+                        key = (ds, regime, k, setting, arm)
+                        if key in done and not quick:
+                            log.info("skip (done): %s", key)
+                            continue
+                        params = None
+                        if hpo:
+                            cell = f"{ds}_{parent_regime_key(control)}_{setting}"
+                            params = hpo.get(cell, {}).get("best_params")
+                            if params is None:
+                                log.warning("no HPO entry for %s: A5 must reuse the "
+                                            "parent cold regime's configuration "
+                                            "(design 8.2.1 item 2)", cell)
+                        res = trainmod.run_one(
+                            ds, regime, k, setting, params=params, quick=quick,
+                            allow_dirty=allow_dirty, run_root=run_root,
+                            splits_dir=splits_dir, processed_dir=processed_dir, arm=arm)
+                        out.append(res)
+    return out
+
+
+# ------------------------------------------------------------------- decomposition
+def _mse_on(run_dir: Path, pair_ids: np.ndarray, y_lookup: np.ndarray) -> float:
+    """MSE restricted to `pair_ids`, read from a saved predictions.parquet."""
+    p = Path(run_dir) / "predictions.parquet"
+    df = pl.read_parquet(p).filter(pl.col("pair_id").is_in(pair_ids.tolist()))
+    if df.height != pair_ids.size:
+        raise SystemExit(f"ABORT: {p} covers {df.height} of the {pair_ids.size} "
+                         "evaluation pairs -- the arms are not scored on the same set")
+    y = df["y"].to_numpy().astype(np.float64)
+    f = df["y_pred"].to_numpy().astype(np.float64)
+    assert np.allclose(y, y_lookup[df["pair_id"].to_numpy()]), "label mismatch"
+    return float(np.mean((f - y) ** 2))
+
+
+def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
+              splits_dir: Path | None = None, out_csv: Path | None = None) -> pl.DataFrame:
+    """results/a5_decomposition.csv exactly as design 8.5.5 specifies."""
+    log = utils.get_logger("a5.decompose")
     df = agg.collect_runs(run_root)
     if df.is_empty():
         raise SystemExit("no runs found -- nothing to decompose")
+    tol = float(a5cfg.get("identity_tolerance", 1e-9))
+    settings = [a5cfg["settings_map"][s] for s in a5cfg["settings"]]
     rows = []
-    for ds in sorted(df["dataset"].unique().to_list()):
-        for regime in A5_REGIMES:
-            sub = df.filter((pl.col("dataset") == ds) & (pl.col("regime") == regime))
-            if sub.is_empty():
+    for ds in datasets:
+        b = datamod.load_bundle(ds)
+        cells = M.cell_keys(b.drug_groups, b.target_groups)
+        for control in a5cfg["controls"]:
+            regime = f"a5-{control}"
+            try:
+                man = datamod.read_manifest(ds, regime, splits_dir)
+            except FileNotFoundError:
+                log.warning("%s/%s manifest missing -- skipped", ds, regime)
                 continue
-            cold_regime = PARENT_REGIME[regime]
-            for setting in sorted(sub["setting"].unique().to_list()):
-                rnd = df.filter((pl.col("dataset") == ds)
-                                & (pl.col("regime") == "random")
-                                & (pl.col("setting") == setting)
-                                & (pl.col("split") == "test"))
-                mse_random = float(rnd["mse"].mean()) if not rnd.is_empty() else float("nan")
-                for fold in sorted(sub["fold"].unique().to_list()):
-                    seen = sub.filter((pl.col("setting") == setting)
-                                      & (pl.col("fold") == fold)
-                                      & (pl.col("split") == "test"))
-                    if seen.is_empty():
+            cold_regime = parent_regime_key(control)
+            for fentry in man["folds"]:
+                k = int(fentry["fold"])
+                E = np.asarray(fentry["eval_pairs"], dtype=np.int64)
+                for setting in settings:
+                    def pick(regime_, arm_=None, fold_=k):
+                        sel = df.filter((pl.col("dataset") == ds)
+                                        & (pl.col("regime") == regime_)
+                                        & (pl.col("fold") == fold_)
+                                        & (pl.col("setting") == setting)
+                                        & (pl.col("split") == "test"))
+                        if arm_ is not None:
+                            sel = sel.filter(pl.col("arm") == arm_)
+                        return None if sel.is_empty() else sel.row(0, named=True)
+
+                    warm = pick(regime, "warm")
+                    cold_src = fentry["arms"]["cold"]["source"]
+                    cold = (pick(regime, "cold") if cold_src == "train"
+                            else pick(cold_regime))
+                    full = pick("random")
+                    if not (warm and cold and full):
+                        log.info("incomplete arms for %s/%s/f%d/%s -- row skipped "
+                                 "(warm=%s cold=%s full=%s)", ds, control, k, setting,
+                                 bool(warm), bool(cold), bool(full))
                         continue
-                    m_ctrl = float(seen["mse"][0])
-                    # design 8.2 terms: the cold and random MSEs come from the main grid
-                    cold = df.filter((pl.col("dataset") == ds)
-                                     & (pl.col("regime") == cold_regime)
-                                     & (pl.col("setting") == setting)
-                                     & (pl.col("fold") == fold)
-                                     & (pl.col("split") == "test"))
-                    m_cold = float(cold["mse"][0]) if not cold.is_empty() else float("nan")
-                    nov_d = m_cold - m_ctrl
-                    div_d = m_ctrl - mse_random
-                    row = {
-                        "dataset": ds, "control": regime, "setting": setting, "fold": fold,
-                        "mse_ctrl_test_seen": m_ctrl,
-                        "mse_cold_fold_main_grid": m_cold,
-                        "mse_random_full_mean": mse_random,
-                        "novelty_gap_design": nov_d,
-                        "diversity_gap_design": div_d,
-                        "total_gap_design": nov_d + div_d,
-                        "identity_check_abs_error": abs((nov_d + div_d)
-                                                        - (m_cold - mse_random)),
-                        "run_id_ctrl": seen["run_id"][0],
-                        "run_id_cold": (cold["run_id"][0] if not cold.is_empty() else None),
-                    }
-                    # extra diagnostic (same checkpoint, parent cold test block)
-                    unseen = sub.filter((pl.col("setting") == setting)
-                                        & (pl.col("fold") == fold)
-                                        & (pl.col("split") == "test_unseen"))
-                    if not unseen.is_empty():
-                        m_un = float(unseen["mse"][0])
-                        row["mse_parent_cold_test_same_model"] = m_un
-                        row["novelty_gap_matched_train"] = m_un - m_ctrl
-                        row["diagnostic_note"] = ("matched-training-size novelty gap; "
-                                                  "extra evidence, not the design 8.2 "
-                                                  "definition")
-                    rows.append(row)
+                    root = Path(run_root or repo_path("runs"))
+                    m_cold = _mse_on(root / cold["run_dir"], E, b.y)
+                    m_warm = _mse_on(root / warm["run_dir"], E, b.y)
+                    m_full = _mse_on(root / full["run_dir"], E, b.y)
+                    T_E = m_cold - m_full
+                    nu = m_cold - m_warm
+                    delta = m_warm - m_full
+                    resid = abs(nu + delta - T_E)
+                    ref = M.reference_levels(b.y[E], cells[E], b.y[
+                        np.asarray(fentry["arms"]["warm"]["train_pairs"], dtype=np.int64)])
+                    rows.append({
+                        "dataset": ds, "control": control, "fold": k, "setting": setting,
+                        "mse_cold_E": m_cold, "mse_warm_E": m_warm, "mse_full_E": m_full,
+                        "T_E": T_E, "nu": nu, "delta": delta,
+                        "nu_share": (nu / T_E if abs(T_E) > 1e-6 else None),
+                        "identity_residual": resid,
+                        "n_eval": int(E.size),
+                        "matched_train_pairs": int(fentry["matched_train_pair_count"]),
+                        "deficit_frac": float(fentry["matching"]["deficit_frac"]),
+                        "cold_arm_source": cold_src,
+                        "mse_cold_full_test": float(cold["mse"]),
+                        # design 11.0: the two mandatory reference columns, recomputed
+                        # on E(k) because E(k) is a subset of the fold
+                        "const_floor_mse_E": ref["const_predictor_mse"],
+                        "noise_floor_mse_E": ref["noise_floor"]["mse_floor"],
+                        "ci_ceiling_E": ref["ci_ceiling"]["ci_ceiling"],
+                        "run_id_cold": cold["run_id"], "run_id_warm": warm["run_id"],
+                        "run_id_full": full["run_id"],
+                    })
     tab = pl.DataFrame(rows)
     out = out_csv or (repo_path("results") / "a5_decomposition.csv")
     out.parent.mkdir(parents=True, exist_ok=True)
     tab.write_csv(out)
-    bad = (tab.filter(pl.col("identity_check_abs_error") > 1e-9)
-           if not tab.is_empty() else tab)
-    write_json(out.with_suffix(".audit.json"), {
-        "design_ref": "design.md 8.2 / 12 step 9",
-        "n_rows": tab.height,
-        "identity_holds_for_all_rows": bool(bad.is_empty()),
-        "n_rows_failing_identity": int(bad.height),
-        "size_match_exact": CFG["a5"]["expected_size_match_exact"],
-        "size_match_note": "ctrl training sets are strict subsets of the parent cold "
-                           "fold's training pairs; see the manifests' "
-                           "train_pair_count_ratio_ctrl_over_parent field",
-    })
+    if not tab.is_empty() and a5cfg.get("assert_identity", True):
+        worst = float(tab["identity_residual"].max())
+        if worst > tol:
+            raise SystemExit(f"ABORT: identity_residual {worst:.3e} > {tol:.0e} "
+                             "(design 8.5.5 / 12 hand-off 9b)")
+        log.info("identity holds on all %d rows (max residual %.3e)", tab.height, worst)
     return tab
 
 
+# -------------------------------------------------------------------------- main
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="A5 confound control (design 8.2).")
+    ap = argparse.ArgumentParser(description="A5 control (design 8.2 rev 2 / 8.5).")
     ap.add_argument("--datasets", nargs="+", default=["davis", "kiba"])
-    ap.add_argument("--settings", nargs="+", default=A5_SETTINGS)
-    ap.add_argument("--regimes", nargs="+", default=A5_REGIMES)
+    ap.add_argument("--config", type=Path, default=None)
+    ap.add_argument("--dry-run", action="store_true",
+                    help="reproduce the design 8.2.4 feasibility table; write nothing "
+                         "to data/splits")
+    ap.add_argument("--build", action="store_true", help="write the four manifests")
+    ap.add_argument("--overwrite", action="store_true")
+    ap.add_argument("--run", action="store_true", help="execute the A5 runs")
+    ap.add_argument("--decompose", action="store_true")
     ap.add_argument("--quick", action="store_true")
     ap.add_argument("--allow-dirty", action="store_true")
-    ap.add_argument("--decompose-only", action="store_true")
     ap.add_argument("--splits-dir", type=Path, default=None)
     ap.add_argument("--processed-dir", type=Path, default=None)
     ap.add_argument("--run-root", type=Path, default=None)
     a = ap.parse_args(argv)
 
-    if not a.decompose_only:
-        sel_path = repo_path("results") / "hpo_selected.json"
-        hpo = utils.read_json(sel_path) if sel_path.is_file() else None
-        if hpo is None:
-            utils.get_logger("a5").warning(
-                "results/hpo_selected.json not found -- A5 would run with the published "
-                "default hyperparameters, which breaks the equal-budget guarantee of "
-                "design 6. Run tune.py first, or accept this explicitly."
-            )
-        run_block(a.datasets, a.settings, a.regimes, a.quick, a.allow_dirty, hpo,
-                  a.splits_dir, a.processed_dir, a.run_root)
-    tab = decompose(a.run_root)
-    print(tab.head(20))
+    log = utils.get_logger("a5")
+    a5cfg = load_a5_config(a.config)
+    if a.dry_run:
+        tab = feasibility_table(a5cfg, a.datasets, a.splits_dir, log)
+        with pl.Config(tbl_rows=30, tbl_cols=20, tbl_width_chars=200):
+            print(tab)
+        return 0
+    if a.build:
+        build_all(a5cfg, a.datasets, a.splits_dir, log, overwrite=a.overwrite)
+    if a.run:
+        sel = repo_path("results") / "hpo_selected.json"
+        hpo = utils.read_json(sel) if sel.is_file() else None
+        run_block(a5cfg, a.datasets, a.quick, a.allow_dirty, hpo, a.splits_dir,
+                  a.processed_dir, a.run_root)
+    if a.decompose:
+        tab = decompose(a5cfg, a.datasets, a.run_root, a.splits_dir)
+        print(tab.head(20))
+    if not any([a.dry_run, a.build, a.run, a.decompose]):
+        ap.print_help()
     return 0
 
 

@@ -5,13 +5,20 @@ Blocks, in the order design 12 prescribes (names are the --blocks arguments):
 
   preflight  git gate + the metric unit tests + data presence + VERIFICATION of
              data/splits/MANIFEST.sha256 against the manifests on disk
+  noise      src/noise_ceiling.py -> results/noise_ceiling.json (design 2.5, 8b).
+             No GPU. Must run before `aggregate`, which prints its numbers.
   hpo        equal-budget tuning, B = 12 per cell, re-tuned per regime (design 6)
   cheap      main grid for the cheap settings first -- M3, C1a, C1b, C2, C3, Z1, Z2
              across every cell, so the pipeline is validated before any expensive run
              (design 12, hand-off 5)
   davis_deep main grid, Davis, M1 + M2                        (hand-off 7)
   kiba_deep  main grid, KIBA,  M1 + M2                        (hand-off 8)
-  a5         the matched-size / matched-diversity control      (hand-off 9)
+  a5_manifests  src/a5_control.py --build: the four design 8.5.1 manifests, the
+             SUPERSEDED_BY stamps on the old ctrl files and a regenerated
+             MANIFEST.sha256                                       (hand-off 9a)
+  a5         the three-arm confound control: WARM everywhere + matched COLD where the
+             deficit exceeds the tolerance; FULL and KIBA-COLD are re-analyses of
+             saved predictions, then the decomposition                (hand-off 9b)
   r6         the calibration replication on the published folds (hand-off 10)
   aggregate  results/all_runs.parquet, per_fold.csv, main_table.csv (design 9.6)
 
@@ -38,9 +45,13 @@ Full grid, as this runner enumerates it (verify with --dry-run):
   deep       2 settings x 2 datasets x 3 regimes x 5 folds =  60 GPU runs
   HPO        42 cells x 12 trials = 504 trials (36 cells / 432 trials in design 9.2;
              the 6 extra cells are the CPU-only C1b forests)
-  A5         4 settings x 2 datasets x 2 controls x 3 folds =  48 runs (36 GPU)
+  A5         48 WARM runs (4 settings x 2 datasets x 2 controls x 3 folds) + the
+             matched-COLD runs on the fold-cells whose deficit exceeds
+             `cold_arm_reuse_tolerance_frac` (design 8.2.5 expects 16 Davis runs;
+             `a5_control.py --dry-run` prints the number this code actually derives)
   R6         2 settings x 2 datasets                        =   4 GPU runs
-i.e. about 25 GPU hours with the CPU forests running concurrently (design 9.2).
+i.e. 202 GPU runs, about 25.4 GPU hours (design 9.2 after revision 2), with roughly
+19.5 CPU hours of forests running concurrently.
 
 CLI:
     python run_all.py --dry-run                   # print the plan, run nothing
@@ -66,8 +77,8 @@ CHEAP = ["M3_mlp", "C1a_rf_ecfp", "C1b_rf_ecfp_aac", "C2_ligand_only",
          "C3_target_only", "Z1_constant", "Z2_nn_copy"]
 DEEP = ["M1_deepdta", "M2_graphdta"]
 NO_HPO = ["Z1_constant", "Z2_nn_copy"]
-BLOCKS = ["preflight", "hpo", "cheap", "davis_deep", "kiba_deep",
-          "a5", "r6", "aggregate"]
+BLOCKS = ["preflight", "noise", "hpo", "cheap", "davis_deep", "kiba_deep",
+          "a5_manifests", "a5", "r6", "aggregate"]
 
 
 def plan_main_grid(datasets, settings, regimes, splits_dir=None) -> list[tuple]:
@@ -87,7 +98,7 @@ def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
 
     done = agg.completed_cells(run_root)
     for (ds, regime, fold, setting) in cells:
-        key = (ds, regime, fold, setting)
+        key = (ds, regime, fold, setting, None)      # main-grid runs have no arm
         if key in done and not quick:
             log.info("skip (done): %s", key)
             status["skipped"].append(list(key))
@@ -136,17 +147,33 @@ def main(argv=None) -> int:
               "completed": [], "failed": [], "skipped": []}
 
     if a.dry_run:
+        total = 0
         for name, settings in (("cheap", CHEAP), ("deep", DEEP)):
             cells = plan_main_grid(a.datasets, settings, a.regimes, a.splits_dir)
             log.info("%s block: %d runs", name, len(cells))
+            total += len(cells)
         log.info("HPO cells: %d (7 tunable settings x %d datasets x %d regimes), "
                  "%d trials each", 7 * len(a.datasets) * len(a.regimes),
                  len(a.datasets), len(a.regimes), CFG["tuning"]["n_trials"])
-        log.info("A5: 4 settings x %d datasets x 2 controls x %d folds = %d runs",
-                 len(a.datasets), CFG["splits"]["a5_folds"],
-                 4 * len(a.datasets) * 2 * int(CFG["splits"]["a5_folds"]))
+        try:
+            import a5_control
+
+            a5cfg = a5_control.load_a5_config()
+            tab = a5_control.feasibility_table(a5cfg, a.datasets, a.splits_dir, log)
+            n_warm = tab.height * len(a5cfg["settings"])
+            n_cold = int((tab["cold_arm"] == "train").sum()) * len(a5cfg["settings"])
+            log.info("A5: %d WARM runs + %d matched-COLD runs "
+                     "(FULL and reused-COLD arms are free re-analyses)",
+                     n_warm, n_cold)
+            total += n_warm + n_cold
+        except Exception as exc:
+            log.warning("A5 plan unavailable (%r); design 8.2.5 expects 48 WARM + 16 "
+                        "matched-COLD runs", exc)
         log.info("R6: 2 settings x %d datasets = %d runs", len(a.datasets),
                  2 * len(a.datasets))
+        total += 2 * len(a.datasets)
+        log.info("TOTAL planned runs (GPU + CPU): %d; design 9.2 after revision 2 "
+                 "budgets 202 GPU runs ~ 25.4 GPU h + ~19.5 CPU h concurrent", total)
         return 0
 
     git = utils.require_clean_repo(a.allow_dirty)      # design 9.6, once per batch
@@ -175,6 +202,12 @@ def main(argv=None) -> int:
             datamod.load_bundle(ds, a.processed_dir)
         log.info("preflight OK")
 
+    if "noise" in a.blocks:
+        import noise_ceiling
+
+        noise_ceiling.main(["--datasets", *a.datasets]
+                           + (["--splits-dir", str(a.splits_dir)] if a.splits_dir else []))
+
     if "hpo" in a.blocks:
         import tune
 
@@ -202,13 +235,23 @@ def main(argv=None) -> int:
                   hpo, a.quick, a.allow_dirty, status, log, a.splits_dir,
                   a.processed_dir, a.run_root)
 
+    if "a5_manifests" in a.blocks:
+        import a5_control
+
+        a5cfg = a5_control.load_a5_config()
+        sdir = Path(a.splits_dir or repo_path("splits"))
+        if (sdir / f"{a.datasets[0]}_a5-C1_k{a5cfg['n_folds']}.json").is_file():
+            log.info("A5 manifests already present -- NOT rebuilt (design 4.4)")
+        else:
+            a5_control.build_all(a5cfg, a.datasets, a.splits_dir, log)
+
     if "a5" in a.blocks:
         import a5_control
 
-        a5_control.run_block(a.datasets, a5_control.A5_SETTINGS, a5_control.A5_REGIMES,
-                             a.quick, a.allow_dirty, hpo, a.splits_dir,
-                             a.processed_dir, a.run_root)
-        a5_control.decompose(a.run_root, splits_dir=a.splits_dir)
+        a5cfg = a5_control.load_a5_config()
+        a5_control.run_block(a5cfg, a.datasets, a.quick, a.allow_dirty, hpo,
+                             a.splits_dir, a.processed_dir, a.run_root)
+        a5_control.decompose(a5cfg, a.datasets, a.run_root, a.splits_dir)
 
     if "r6" in a.blocks:
         import calibrate_r6

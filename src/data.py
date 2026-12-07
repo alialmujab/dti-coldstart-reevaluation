@@ -166,6 +166,11 @@ def manifest_path(dataset: str, regime: str, splits_dir: Path | None = None) -> 
         "random": f"{dataset}_random_k{k}.json",
         "colddrug": f"{dataset}_colddrug_k{k}.json",
         "coldtarget": f"{dataset}_coldtarget_k{k}.json",
+        # design 8.5.1 (revision 2)
+        "a5-C1": f"{dataset}_a5-C1_k{k_a5}.json",
+        "a5-C2": f"{dataset}_a5-C2_k{k_a5}.json",
+        # design 8.5.4: superseded names kept only so that asking for them hits the
+        # explicit SUPERSEDED_BY refusal instead of a confusing KeyError
         "a5-colddrug": f"{dataset}_ctrl-C1_k{k_a5}.json",
         "a5-coldtarget": f"{dataset}_ctrl-C2_k{k_a5}.json",
         "published6": f"{dataset}_published6.json",
@@ -173,6 +178,23 @@ def manifest_path(dataset: str, regime: str, splits_dir: Path | None = None) -> 
     if regime not in names:
         raise KeyError(f"unknown regime {regime!r}; known: {sorted(names)}")
     return sdir / names[regime]
+
+
+def read_manifest(dataset: str, regime: str, splits_dir: Path | None = None) -> dict:
+    """Parse a manifest and REFUSE any file marked superseded (design 8.5.4)."""
+    p = manifest_path(dataset, regime, splits_dir)
+    if not p.is_file():
+        raise FileNotFoundError(
+            f"{p} missing. The six main manifests come from `data_splits.py` and the "
+            "four A5 manifests from `a5_control.py --build` (design 4.4 / 8.5.1)."
+        )
+    man = json.loads(p.read_text(encoding="utf-8"))
+    if man.get("SUPERSEDED_BY"):
+        raise SystemExit(
+            f"ABORT: {p.name} is SUPERSEDED by {man['SUPERSEDED_BY']} and must not be "
+            f"loaded by any run (design 8.5.4).\nreason: {man.get('SUPERSEDED_REASON')}"
+        )
+    return man
 
 
 def verify_manifest_checksums(splits_dir: Path | None = None) -> dict:
@@ -219,7 +241,7 @@ def _group_lists(entry: dict, prefix: str) -> dict:
 
 
 def load_fold(dataset: str, regime: str, fold: int,
-              splits_dir: Path | None = None) -> Fold:
+              splits_dir: Path | None = None, arm: str | None = None) -> Fold:
     """Read one fold from the manifests produced by `data_splits.py`.
 
     The on-disk schema (read from the actual files, 2026-12-07):
@@ -229,47 +251,57 @@ def load_fold(dataset: str, regime: str, fold: int,
         fold      : fold (ZERO-BASED), train_pairs, val_pairs, test_pairs,
                     train/val/test_drug_groups, train/val/test_target_groups,
                     achieved {n_*, frac_*}
-        A5 fold   : fold, parent_cold_manifest, parent_cold_fold,
-                    parent_train_pair_count, pool_pair_count, ctrl_train_pair_count,
-                    train_pair_count_ratio_ctrl_over_parent, SIZE_MATCH_EXACT,
-                    size_match_note, subsample_seed, train/val/test_pairs
-    For the A5 regimes the parent cold fold's TEST block is loaded as `test_unseen`
-    from the parent manifest named in the fold entry -- it is read, never re-derived.
+        A5 fold   : fold, parent_cold_fold, parent_random_fold, eval_pairs, val_pairs,
+                    matched_train_pair_count, arms{cold,warm,full}, matching{16 flags},
+                    seeds, reconciliation                       (design 8.5.3, rev 2)
+    For an A5 manifest `arm` is REQUIRED and selects the training condition; all arms
+    share `eval_pairs` as the test set and `val_pairs` as the validation set, which is
+    what makes the decomposition of design 8.2.2 exactly additive. An arm whose
+    `source` is `reuse_main_grid` carries no `train_pairs` and must not be trained --
+    it is a re-analysis of a saved main-grid `predictions.parquet`.
     """
     p = manifest_path(dataset, regime, splits_dir)
-    if not p.is_file():
-        raise FileNotFoundError(
-            f"{p} missing. Split manifests are produced ONCE by `data_splits.py` "
-            "(dataset-curator). This module never creates them (design 4.4)."
-        )
-    man = json.loads(p.read_text(encoding="utf-8"))
+    man = read_manifest(dataset, regime, splits_dir)
     entry = next((f for f in man["folds"] if int(f["fold"]) == int(fold)), None)
     if entry is None:
         raise KeyError(f"fold {fold} not in {p.name} (has "
                        f"{[f['fold'] for f in man['folds']]}; folds are ZERO-BASED)")
 
-    test_unseen = None
-    parent = None
-    if "parent_cold_manifest" in entry:
-        pp = p.parent / entry["parent_cold_manifest"]
-        if not pp.is_file():
-            raise FileNotFoundError(f"A5 parent manifest {pp} missing")
-        pman = json.loads(pp.read_text(encoding="utf-8"))
-        pentry = next(f for f in pman["folds"]
-                      if int(f["fold"]) == int(entry["parent_cold_fold"]))
-        test_unseen = np.asarray(pentry["test_pairs"], dtype=np.int64)
-        parent = {"manifest": pp.name, "sha256": sha256_file(pp),
-                  "fold": int(entry["parent_cold_fold"]),
-                  "regime": pman.get("regime"),
-                  "n_test_pairs": int(test_unseen.size),
-                  "n_train_pairs": int(len(pentry["train_pairs"]))}
+    if "arms" in entry:                       # an A5 manifest (design 8.5.3)
+        if arm is None:
+            raise ValueError(f"{p.name} is an A5 manifest: `arm` is required "
+                             f"(one of {sorted(entry['arms'])})")
+        if not entry["matching"]["ALL_CHECKS_PASS"]:
+            raise SystemExit(
+                f"ABORT: {p.name} fold {fold} has ALL_CHECKS_PASS=false; design 8.5.3 "
+                "forbids any run on such a manifest.")
+        armd = entry["arms"][arm]
+        if armd["source"] != "train" or armd["train_pairs"] is None:
+            raise SystemExit(
+                f"ABORT: arm {arm!r} of {p.name} fold {fold} has source="
+                f"{armd['source']!r}: it is a re-analysis of {armd['main_grid_selector']}"
+                " and must not be retrained (design 8.2.1).")
+        info = {k: v for k, v in entry.items() if k not in ("eval_pairs", "val_pairs")}
+        info["arm"] = arm
+        info["manifest_regime"] = man.get("regime")
+        info["control"] = man.get("control")
+        info["grouping"] = man.get("grouping")
+        info["a5_config"] = man.get("config")
+        info["arms"] = {k: {kk: vv for kk, vv in v.items() if kk != "train_pairs"}
+                        for k, v in entry["arms"].items()}
+        return Fold(
+            dataset=dataset, regime=regime, fold=int(fold),
+            train=np.asarray(armd["train_pairs"], dtype=np.int64),
+            val=np.asarray(entry["val_pairs"], dtype=np.int64),
+            test=np.asarray(entry["eval_pairs"], dtype=np.int64),
+            test_unseen=None,
+            manifest_path=str(p), manifest_sha256=sha256_file(p), info=info,
+        )
 
     info = {k: v for k, v in entry.items() if not k.endswith("_pairs")}
     info["manifest_regime"] = man.get("regime")
     info["manifest_method"] = man.get("method")
     info["manifest_seed"] = man.get("seed")
-    if parent:
-        info["parent"] = parent
     return Fold(
         dataset=dataset,
         regime=regime,
@@ -277,7 +309,7 @@ def load_fold(dataset: str, regime: str, fold: int,
         train=np.asarray(entry["train_pairs"], dtype=np.int64),
         val=np.asarray(entry["val_pairs"], dtype=np.int64),
         test=np.asarray(entry["test_pairs"], dtype=np.int64),
-        test_unseen=test_unseen,
+        test_unseen=None,
         manifest_path=str(p),
         manifest_sha256=sha256_file(p),
         info=info,
@@ -286,9 +318,7 @@ def load_fold(dataset: str, regime: str, fold: int,
 
 def fold_ids(dataset: str, regime: str, splits_dir: Path | None = None) -> list[int]:
     """The fold identifiers actually present in the manifest (zero-based)."""
-    p = manifest_path(dataset, regime, splits_dir)
-    man = json.loads(p.read_text(encoding="utf-8"))
-    return [int(f["fold"]) for f in man["folds"]]
+    return [int(f["fold"]) for f in read_manifest(dataset, regime, splits_dir)["folds"]]
 
 
 def n_folds_in(dataset: str, regime: str, splits_dir: Path | None = None) -> int:
@@ -307,22 +337,28 @@ def assert_fold_is_leak_free(bundle: Bundle, fold: Fold) -> dict:
     res["checks"]["pairs_train_val_disjoint"] = not (s_tr & s_va)
     res["checks"]["pairs_val_test_disjoint"] = not (s_va & s_te)
 
-    base = fold.regime.replace("a5-", "")
-    if base in ("colddrug", "coldtarget"):
-        g = bundle.drug_groups if base == "colddrug" else bundle.target_groups
+    if fold.regime in ("a5-C1", "a5-C2"):
+        # design 8.2.1 property 1 and 8.2.3: the evaluated pairs were never trained on
+        # by any arm; the WARM arm must contain all evaluated ENTITIES and the COLD arm
+        # none of them.
+        g = (bundle.drug_groups if fold.regime == "a5-C1" else bundle.target_groups)
         g_tr, g_va, g_te = (set(g[a].tolist()) for a in (fold.train, fold.val, fold.test))
-        if fold.regime.startswith("a5-"):
-            # design 8.2: the control's test entities are deliberately SEEN; that is
-            # the whole point of the control. What must hold is that the control is
-            # carved out of the parent cold fold's own training pairs.
-            res["checks"]["a5_test_seen_entities_in_train"] = g_te.issubset(g_tr)
-            if fold.test_unseen is not None:
-                g_tu = set(g[fold.test_unseen].tolist())
-                res["checks"]["a5_parent_test_entities_not_in_ctrl_train"] = \
-                    not (g_tu & (g_tr | g_va))
-        else:
-            res["checks"]["cold_test_entities_not_in_train_or_val"] = not (g_te & (g_tr | g_va))
-            res["checks"]["cold_val_entities_not_in_train"] = not (g_va & g_tr)
+        arm = fold.info.get("arm")
+        res["checks"]["a5_eval_pairs_not_in_train"] = not (
+            set(fold.test.tolist()) & set(fold.train.tolist()))
+        res["checks"]["a5_eval_pairs_not_in_val"] = not (
+            set(fold.test.tolist()) & set(fold.val.tolist()))
+        res["checks"]["a5_val_entities_not_in_train"] = not (g_va & g_tr)
+        if arm == "warm":
+            res["checks"]["a5_warm_contains_all_evaluated_entities"] = g_te <= g_tr
+        elif arm == "cold":
+            res["checks"]["a5_cold_contains_no_evaluated_entity"] = not (g_te & g_tr)
+        res["arm"] = arm
+    elif fold.regime in ("colddrug", "coldtarget"):
+        g = bundle.drug_groups if fold.regime == "colddrug" else bundle.target_groups
+        g_tr, g_va, g_te = (set(g[a].tolist()) for a in (fold.train, fold.val, fold.test))
+        res["checks"]["cold_test_entities_not_in_train_or_val"] = not (g_te & (g_tr | g_va))
+        res["checks"]["cold_val_entities_not_in_train"] = not (g_va & g_tr)
     failed = [k for k, v in res["checks"].items() if not v]
     res["all_passed"] = not failed
     res["failed"] = failed

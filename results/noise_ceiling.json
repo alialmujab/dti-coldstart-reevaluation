@@ -1,0 +1,518 @@
+{
+  "design_ref": "design.md 2.5 (definition), 2.5.3 (values), 11.0 (reporting), 12 hand-off 8b",
+  "generated": "2026-12-07T15:37:10",
+  "git": {
+    "commit": "5fa474f6e43748f86bcb5b5d933634a0663ac29c"
+  },
+  "unit": "cell = (drug_group, target_group)",
+  "datasets": {
+    "davis": {
+      "n_pairs": 30056,
+      "n_cells": 25772,
+      "n_cells_multi_measurement": 1224,
+      "n_cells_conflicting": 546,
+      "max_spread_within_cell": 4.745270023988987,
+      "median_spread_conflicting_cells": 0.9586073148417746,
+      "median_spread_multi_cells": 0.0,
+      "n_pairs_in_multi_cells": 5508,
+      "pct_pairs_in_multi_cells": 18.3258,
+      "mse_floor_all_pairs": 0.03223121705352491,
+      "mse_floor_multi_cells_only": 0.1758789868846668,
+      "ci_ceiling_all_pairs": 0.9999791571502679,
+      "const_predictor_mse_all_pairs": 0.8004917191382349,
+      "floor_pct_of_const_predictor": 4.0264,
+      "noncensored": {
+        "n_pairs": 9125,
+        "mse_floor_cellmeans_from_subset": 0.07123717075570052,
+        "mse_floor_cellmeans_from_whole_dataset": 0.08412688715928819,
+        "mse_floor": 0.08412688715928819,
+        "const_predictor_mse": 1.0962515377508952,
+        "ci_ceiling": 0.99990745093058,
+        "which_matches_design_2_5_3": "mse_floor_cellmeans_from_whole_dataset",
+        "note": "design 2.5.3 quotes 0.08413 for the Davis non-censored subset; that value is reproduced ONLY with the cell means taken over the whole dataset, i.e. the floor of a single function that must also fit the censored members of the same cell -- which is the actual constraint on our models, since one model is scored on the whole fold. Applying the formula of 2.5.2 literally to the subset (means from S) gives the smaller 0.07124. Both are reported; the paper must say which it prints."
+      }
+    },
+    "kiba": {
+      "n_pairs": 118254,
+      "n_cells": 117657,
+      "n_cells_multi_measurement": 473,
+      "n_cells_conflicting": 288,
+      "max_spread_within_cell": 2.777782287999999,
+      "median_spread_conflicting_cells": 0.41007048300000015,
+      "median_spread_multi_cells": 0.1512676749999997,
+      "n_pairs_in_multi_cells": 1070,
+      "pct_pairs_in_multi_cells": 0.9048,
+      "mse_floor_all_pairs": 0.0009228296966194493,
+      "mse_floor_multi_cells_only": 0.1019890681719966,
+      "ci_ceiling_all_pairs": 0.9999999452396909,
+      "const_predictor_mse_all_pairs": 0.7004737376611138,
+      "floor_pct_of_const_predictor": 0.1317
+    }
+  },
+  "per_fold": [
+    {
+      "dataset": "davis",
+      "regime": "random",
+      "fold": 0,
+      "n_test_pairs": 6012,
+      "mse_floor": 0.020144784268693147,
+      "mse_floor_multi_cells_only": 0.16727961743561218,
+      "n_pairs_in_multi_cells": 724,
+      "ci_ceiling": 0.999978551482141,
+      "const_predictor_mse_train_mean": 0.8018458884226362,
+      "const_predictor_mse_best": 0.8018458784026539,
+      "mse_floor_cellmeans_from_whole_dataset": 0.035817326613083504,
+      "duplicate_input_leakage_term": 0.015672542344390358
+    },
+    {
+      "dataset": "davis",
+      "regime": "random",
+      "fold": 1,
+      "n_test_pairs": 6011,
+      "mse_floor": 0.017886146883360654,
+      "mse_floor_multi_cells_only": 0.15250160129912185,
+      "n_pairs_in_multi_cells": 705,
+      "ci_ceiling": 0.9999809040835246,
+      "const_predictor_mse_train_mean": 0.7989403373946529,
+      "const_predictor_mse_best": 0.7989398664589807,
+      "mse_floor_cellmeans_from_whole_dataset": 0.03330078168955879,
+      "duplicate_input_leakage_term": 0.015414634806198133
+    },
+    {
+      "dataset": "davis",
+      "regime": "random",
+      "fold": 2,
+      "n_test_pairs": 6011,
+      "mse_floor": 0.015785994934902757,
+      "mse_floor_multi_cells_only": 0.13812171114075758,
+      "n_pairs_in_multi_cells": 687,
+      "ci_ceiling": 0.999981226025527,
+      "const_predictor_mse_train_mean": 0.7988445557077379,
+      "const_predictor_mse_best": 0.7988413896773369,
+      "mse_floor_cellmeans_from_whole_dataset": 0.03137663706909289,
+      "duplicate_input_leakage_term": 0.015590642134190133
+    },
+    {
+      "dataset": "davis",
+      "regime": "random",
+      "fold": 3,
+      "n_test_pairs": 6011,
+      "mse_floor": 0.021164717914979186,
+      "mse_floor_multi_cells_only": 0.16289515926624829,
+      "n_pairs_in_multi_cells": 781,
+      "ci_ceiling": 0.999976816442489,
+      "const_predictor_mse_train_mean": 0.8143955328101027,
+      "const_predictor_mse_best": 0.8143906582664135,
+      "mse_floor_cellmeans_from_whole_dataset": 0.032803676275744584,
+      "duplicate_input_leakage_term": 0.011638958360765398
+    },
+    {
+      "dataset": "davis",
+      "regime": "random",
+      "fold": 4,
+      "n_test_pairs": 6011,
+      "mse_floor": 0.015777762844812086,
+      "mse_floor_multi_cells_only": 0.1261171974204328,
+      "n_pairs_in_multi_cells": 752,
+      "ci_ceiling": 0.9999791195825811,
+      "const_predictor_mse_train_mean": 0.788439532784975,
+      "const_predictor_mse_best": 0.7884291345632394,
+      "mse_floor_cellmeans_from_whole_dataset": 0.027857067028968684,
+      "duplicate_input_leakage_term": 0.012079304184156599
+    },
+    {
+      "dataset": "davis",
+      "regime": "colddrug",
+      "fold": 0,
+      "n_test_pairs": 6188,
+      "mse_floor": 0.04286909940363985,
+      "mse_floor_multi_cells_only": 0.23392767822726931,
+      "n_pairs_in_multi_cells": 1134,
+      "ci_ceiling": 0.9999109113351475,
+      "const_predictor_mse_train_mean": 1.011186514185495,
+      "const_predictor_mse_best": 0.9800220594515063
+    },
+    {
+      "dataset": "davis",
+      "regime": "colddrug",
+      "fold": 1,
+      "n_test_pairs": 6188,
+      "mse_floor": 0.029375235000492963,
+      "mse_floor_multi_cells_only": 0.16029449222491224,
+      "n_pairs_in_multi_cells": 1134,
+      "ci_ceiling": 0.9998789280388831,
+      "const_predictor_mse_train_mean": 0.664328916826572,
+      "const_predictor_mse_best": 0.6449783036507925
+    },
+    {
+      "dataset": "davis",
+      "regime": "colddrug",
+      "fold": 2,
+      "n_test_pairs": 6188,
+      "mse_floor": 0.02645332551815637,
+      "mse_floor_multi_cells_only": 0.14435024542006317,
+      "n_pairs_in_multi_cells": 1134,
+      "ci_ceiling": 0.9999069298343197,
+      "const_predictor_mse_train_mean": 0.6390218584302669,
+      "const_predictor_mse_best": 0.6347219468193631
+    },
+    {
+      "dataset": "davis",
+      "regime": "colddrug",
+      "fold": 3,
+      "n_test_pairs": 5746,
+      "mse_floor": 0.030143510128018695,
+      "mse_floor_multi_cells_only": 0.16448680835289214,
+      "n_pairs_in_multi_cells": 1053,
+      "ci_ceiling": 0.9998798548924601,
+      "const_predictor_mse_train_mean": 0.8519700628359049,
+      "const_predictor_mse_best": 0.8492091506192971
+    },
+    {
+      "dataset": "davis",
+      "regime": "colddrug",
+      "fold": 4,
+      "n_test_pairs": 5746,
+      "mse_floor": 0.03216076069718479,
+      "mse_floor_multi_cells_only": 0.17549452133525528,
+      "n_pairs_in_multi_cells": 1053,
+      "ci_ceiling": 0.9998960715737727,
+      "const_predictor_mse_train_mean": 0.8665141838888856,
+      "const_predictor_mse_best": 0.8661056393037259
+    },
+    {
+      "dataset": "davis",
+      "regime": "coldtarget",
+      "fold": 0,
+      "n_test_pairs": 6052,
+      "mse_floor": 0.04653834790051355,
+      "mse_floor_multi_cells_only": 0.24364193900857095,
+      "n_pairs_in_multi_cells": 1156,
+      "ci_ceiling": 0.9997662597145707,
+      "const_predictor_mse_train_mean": 0.8323221352438054,
+      "const_predictor_mse_best": 0.8315578562527468
+    },
+    {
+      "dataset": "davis",
+      "regime": "coldtarget",
+      "fold": 1,
+      "n_test_pairs": 6052,
+      "mse_floor": 0.027395535096016298,
+      "mse_floor_multi_cells_only": 0.15238766397159065,
+      "n_pairs_in_multi_cells": 1088,
+      "ci_ceiling": 0.9998796948133225,
+      "const_predictor_mse_train_mean": 0.7563746446811577,
+      "const_predictor_mse_best": 0.7562692613076044
+    },
+    {
+      "dataset": "davis",
+      "regime": "coldtarget",
+      "fold": 2,
+      "n_test_pairs": 5984,
+      "mse_floor": 0.013230323243944195,
+      "mse_floor_multi_cells_only": 0.07276677784169307,
+      "n_pairs_in_multi_cells": 1088,
+      "ci_ceiling": 0.9999811628287475,
+      "const_predictor_mse_train_mean": 0.6956326342374124,
+      "const_predictor_mse_best": 0.6930487011131358
+    },
+    {
+      "dataset": "davis",
+      "regime": "coldtarget",
+      "fold": 3,
+      "n_test_pairs": 5984,
+      "mse_floor": 0.04596503594047881,
+      "mse_floor_multi_cells_only": 0.23793665663306676,
+      "n_pairs_in_multi_cells": 1156,
+      "ci_ceiling": 0.99992659253027,
+      "const_predictor_mse_train_mean": 0.8756577933933678,
+      "const_predictor_mse_best": 0.8708985944410002
+    },
+    {
+      "dataset": "davis",
+      "regime": "coldtarget",
+      "fold": 4,
+      "n_test_pairs": 5984,
+      "mse_floor": 0.02791921298565489,
+      "mse_floor_multi_cells_only": 0.16379271618250868,
+      "n_pairs_in_multi_cells": 1020,
+      "ci_ceiling": 0.9999359630808358,
+      "const_predictor_mse_train_mean": 0.8468369030905573,
+      "const_predictor_mse_best": 0.8441695405279003
+    },
+    {
+      "dataset": "kiba",
+      "regime": "random",
+      "fold": 0,
+      "n_test_pairs": 23651,
+      "mse_floor": 0.000274304456640639,
+      "mse_floor_multi_cells_only": 0.11185473627599572,
+      "n_pairs_in_multi_cells": 58,
+      "ci_ceiling": 0.9999999431840493,
+      "const_predictor_mse_train_mean": 0.7024775053332636,
+      "const_predictor_mse_best": 0.7024720719019677,
+      "mse_floor_cellmeans_from_whole_dataset": 0.0009480234922570059,
+      "duplicate_input_leakage_term": 0.0006737190356163669
+    },
+    {
+      "dataset": "kiba",
+      "regime": "random",
+      "fold": 1,
+      "n_test_pairs": 23651,
+      "mse_floor": 0.00026684242315098787,
+      "mse_floor_multi_cells_only": 0.10179177661200021,
+      "n_pairs_in_multi_cells": 62,
+      "ci_ceiling": 0.9999999507828202,
+      "const_predictor_mse_train_mean": 0.7165226176649478,
+      "const_predictor_mse_best": 0.7165200536216713,
+      "mse_floor_cellmeans_from_whole_dataset": 0.0007515235917026114,
+      "duplicate_input_leakage_term": 0.00048468116855162355
+    },
+    {
+      "dataset": "kiba",
+      "regime": "random",
+      "fold": 2,
+      "n_test_pairs": 23651,
+      "mse_floor": 0.0001285380556838748,
+      "mse_floor_multi_cells_only": 0.07069891988324006,
+      "n_pairs_in_multi_cells": 43,
+      "ci_ceiling": 0.999999960235082,
+      "const_predictor_mse_train_mean": 0.6953618329320679,
+      "const_predictor_mse_best": 0.695361301152626,
+      "mse_floor_cellmeans_from_whole_dataset": 0.00083707565408638,
+      "duplicate_input_leakage_term": 0.0007085375984025051
+    },
+    {
+      "dataset": "kiba",
+      "regime": "random",
+      "fold": 3,
+      "n_test_pairs": 23651,
+      "mse_floor": 0.0003104493105742101,
+      "mse_floor_multi_cells_only": 0.12036781384246954,
+      "n_pairs_in_multi_cells": 61,
+      "ci_ceiling": 0.9999999412935074,
+      "const_predictor_mse_train_mean": 0.6905378713107747,
+      "const_predictor_mse_best": 0.6905376316750852,
+      "mse_floor_cellmeans_from_whole_dataset": 0.001096697184052974,
+      "duplicate_input_leakage_term": 0.0007862478734787639
+    },
+    {
+      "dataset": "kiba",
+      "regime": "random",
+      "fold": 4,
+      "n_test_pairs": 23650,
+      "mse_floor": 0.0003698783413597082,
+      "mse_floor_multi_cells_only": 0.15082108229581206,
+      "n_pairs_in_multi_cells": 58,
+      "ci_ceiling": 0.9999999431923156,
+      "const_predictor_mse_train_mean": 0.6974781070779216,
+      "const_predictor_mse_best": 0.6974687972604032,
+      "mse_floor_cellmeans_from_whole_dataset": 0.0009808310133815475,
+      "duplicate_input_leakage_term": 0.0006109526720218393
+    },
+    {
+      "dataset": "kiba",
+      "regime": "colddrug",
+      "fold": 0,
+      "n_test_pairs": 23645,
+      "mse_floor": 0.0016462768470075174,
+      "mse_floor_multi_cells_only": 0.12476351297273318,
+      "n_pairs_in_multi_cells": 312,
+      "ci_ceiling": 0.9999990823755357,
+      "const_predictor_mse_train_mean": 0.7171739556181487,
+      "const_predictor_mse_best": 0.7169038941974414
+    },
+    {
+      "dataset": "kiba",
+      "regime": "colddrug",
+      "fold": 1,
+      "n_test_pairs": 23655,
+      "mse_floor": 0.00030420279736019214,
+      "mse_floor_multi_cells_only": 0.03426627224550165,
+      "n_pairs_in_multi_cells": 210,
+      "ci_ceiling": 0.9999999660096015,
+      "const_predictor_mse_train_mean": 0.6916320850282046,
+      "const_predictor_mse_best": 0.6904679644742342
+    },
+    {
+      "dataset": "kiba",
+      "regime": "colddrug",
+      "fold": 2,
+      "n_test_pairs": 23655,
+      "mse_floor": 0.0010309074889705116,
+      "mse_floor_multi_cells_only": 0.12441896250815024,
+      "n_pairs_in_multi_cells": 196,
+      "ci_ceiling": 0.9999998214283007,
+      "const_predictor_mse_train_mean": 0.6381575378990759,
+      "const_predictor_mse_best": 0.6370313570113225
+    },
+    {
+      "dataset": "kiba",
+      "regime": "colddrug",
+      "fold": 3,
+      "n_test_pairs": 23655,
+      "mse_floor": 0.0006062591403583916,
+      "mse_floor_multi_cells_only": 0.10864439367558906,
+      "n_pairs_in_multi_cells": 132,
+      "ci_ceiling": 0.9999999224182327,
+      "const_predictor_mse_train_mean": 0.7340824708326641,
+      "const_predictor_mse_best": 0.7340396226102854
+    },
+    {
+      "dataset": "kiba",
+      "regime": "colddrug",
+      "fold": 4,
+      "n_test_pairs": 23644,
+      "mse_floor": 0.0010268564163514234,
+      "mse_floor_multi_cells_only": 0.1103590595827866,
+      "n_pairs_in_multi_cells": 220,
+      "ci_ceiling": 0.999999835674353,
+      "const_predictor_mse_train_mean": 0.7227308090436603,
+      "const_predictor_mse_best": 0.7218682074509049
+    },
+    {
+      "dataset": "kiba",
+      "regime": "coldtarget",
+      "fold": 0,
+      "n_test_pairs": 23653,
+      "mse_floor": 0.001084521504760224,
+      "mse_floor_multi_cells_only": 0.10688411313372326,
+      "n_pairs_in_multi_cells": 240,
+      "ci_ceiling": 0.9999997792251212,
+      "const_predictor_mse_train_mean": 0.7640002945040607,
+      "const_predictor_mse_best": 0.7586032318855661
+    },
+    {
+      "dataset": "kiba",
+      "regime": "coldtarget",
+      "fold": 1,
+      "n_test_pairs": 23642,
+      "mse_floor": 0.0011649826783888529,
+      "mse_floor_multi_cells_only": 0.11524067147476678,
+      "n_pairs_in_multi_cells": 239,
+      "ci_ceiling": 0.9999995849859156,
+      "const_predictor_mse_train_mean": 0.6866931978969557,
+      "const_predictor_mse_best": 0.6721082152900218
+    },
+    {
+      "dataset": "kiba",
+      "regime": "coldtarget",
+      "fold": 2,
+      "n_test_pairs": 23653,
+      "mse_floor": 0.0007864817165781632,
+      "mse_floor_multi_cells_only": 0.08455750928283313,
+      "n_pairs_in_multi_cells": 220,
+      "ci_ceiling": 0.9999997449305523,
+      "const_predictor_mse_train_mean": 0.6951159323498179,
+      "const_predictor_mse_best": 0.6933896495878051
+    },
+    {
+      "dataset": "kiba",
+      "regime": "coldtarget",
+      "fold": 3,
+      "n_test_pairs": 23653,
+      "mse_floor": 0.0004347968964197074,
+      "mse_floor_multi_cells_only": 0.06810762245705523,
+      "n_pairs_in_multi_cells": 151,
+      "ci_ceiling": 0.9999998495692654,
+      "const_predictor_mse_train_mean": 0.5927818970634199,
+      "const_predictor_mse_best": 0.5924619045072025
+    },
+    {
+      "dataset": "kiba",
+      "regime": "coldtarget",
+      "fold": 4,
+      "n_test_pairs": 23653,
+      "mse_floor": 0.0011434783019589438,
+      "mse_floor_multi_cells_only": 0.1229395103465222,
+      "n_pairs_in_multi_cells": 220,
+      "ci_ceiling": 0.9999996651041004,
+      "const_predictor_mse_train_mean": 0.7743312906070523,
+      "const_predictor_mse_best": 0.7737113485569698
+    }
+  ],
+  "random_split_straddling": {
+    "davis": {
+      "n_pairs_in_multi_cells": 5508,
+      "pct_pairs_in_multi_cells": 18.3258,
+      "per_fold": [
+        {
+          "fold": 0,
+          "n_test_pairs": 6012,
+          "n_test_pairs_whose_cell_straddles": 1063,
+          "n_test_pairs_whose_cell_straddles_and_conflicts": 575,
+          "pct_of_test": 17.6813
+        },
+        {
+          "fold": 1,
+          "n_test_pairs": 6011,
+          "n_test_pairs_whose_cell_straddles": 1041,
+          "n_test_pairs_whose_cell_straddles_and_conflicts": 547,
+          "pct_of_test": 17.3182
+        },
+        {
+          "fold": 2,
+          "n_test_pairs": 6011,
+          "n_test_pairs_whose_cell_straddles": 987,
+          "n_test_pairs_whose_cell_straddles_and_conflicts": 532,
+          "pct_of_test": 16.4199
+        },
+        {
+          "fold": 3,
+          "n_test_pairs": 6011,
+          "n_test_pairs_whose_cell_straddles": 1037,
+          "n_test_pairs_whose_cell_straddles_and_conflicts": 565,
+          "pct_of_test": 17.2517
+        },
+        {
+          "fold": 4,
+          "n_test_pairs": 6011,
+          "n_test_pairs_whose_cell_straddles": 1059,
+          "n_test_pairs_whose_cell_straddles_and_conflicts": 553,
+          "pct_of_test": 17.6177
+        }
+      ]
+    },
+    "kiba": {
+      "n_pairs_in_multi_cells": 1070,
+      "pct_pairs_in_multi_cells": 0.9048,
+      "per_fold": [
+        {
+          "fold": 0,
+          "n_test_pairs": 23651,
+          "n_test_pairs_whose_cell_straddles": 187,
+          "n_test_pairs_whose_cell_straddles_and_conflicts": 129,
+          "pct_of_test": 0.7907
+        },
+        {
+          "fold": 1,
+          "n_test_pairs": 23651,
+          "n_test_pairs_whose_cell_straddles": 160,
+          "n_test_pairs_whose_cell_straddles_and_conflicts": 113,
+          "pct_of_test": 0.6765
+        },
+        {
+          "fold": 2,
+          "n_test_pairs": 23651,
+          "n_test_pairs_whose_cell_straddles": 178,
+          "n_test_pairs_whose_cell_straddles_and_conflicts": 124,
+          "pct_of_test": 0.7526
+        },
+        {
+          "fold": 3,
+          "n_test_pairs": 23651,
+          "n_test_pairs_whose_cell_straddles": 193,
+          "n_test_pairs_whose_cell_straddles_and_conflicts": 130,
+          "pct_of_test": 0.816
+        },
+        {
+          "fold": 4,
+          "n_test_pairs": 23650,
+          "n_test_pairs_whose_cell_straddles": 188,
+          "n_test_pairs_whose_cell_straddles_and_conflicts": 124,
+          "pct_of_test": 0.7949
+        }
+      ]
+    }
+  }
+}

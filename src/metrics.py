@@ -36,6 +36,10 @@ import numpy as np
 from scipy import stats
 
 __all__ = [
+    "cell_keys",
+    "mse_floor",
+    "ci_ceiling",
+    "reference_levels",
     "concordance_index",
     "concordance_index_bruteforce",
     "ci_components",
@@ -45,6 +49,124 @@ __all__ = [
     "grouped_breakdown",
     "all_metrics",
 ]
+
+
+# ================================= irreducible label-noise ceiling (design 2.5) ===
+def cell_keys(drug_groups, target_groups) -> np.ndarray:
+    """The cell of design 2.5: `(drug_group, target_group)`.
+
+    Every setting in design 3 is a function of (canonical SMILES, sequence) only, so
+    all pairs inside one cell have byte-identical inputs and every model is forced to
+    emit one single prediction for them.
+    """
+    d = np.asarray(drug_groups).astype(str)
+    t = np.asarray(target_groups).astype(str)
+    return np.char.add(np.char.add(d, "\x1f"), t)
+
+
+def mse_floor(y, cells, ref_means: dict | None = None) -> dict:
+    """design 2.5.2, verbatim:
+
+        y_bar_c      = mean{ y_p : p in S, cell(p) = c }
+        MSE_floor(S) = (1/|S|) * sum_p ( y_p - y_bar_{cell(p)} )^2
+
+    i.e. the within-cell label variance pooled over the evaluated set `S`. It is a
+    LOWER BOUND on the MSE of any function of (SMILES, sequence) -- not a modelling
+    assumption but a property of the released files.
+
+    `ref_means` lets the cell means be taken from a wider set (the whole dataset)
+    instead of from `S`. design 2.5.2 requires both numbers for the RANDOM split,
+    where a cell can straddle the train/test boundary; their difference is the
+    duplicate-input leakage term.
+    """
+    y = np.asarray(y, dtype=np.float64).ravel()
+    cells = np.asarray(cells).ravel()
+    if y.size == 0:
+        return {"n": 0, "mse_floor": float("nan")}
+    uniq, inv, counts = np.unique(cells, return_inverse=True, return_counts=True)
+    if ref_means is None:
+        sums = np.bincount(inv, weights=y, minlength=uniq.size)
+        means = sums / counts
+        ybar = means[inv]
+    else:
+        ybar = np.array([ref_means.get(c, np.nan) for c in cells], dtype=np.float64)
+        miss = ~np.isfinite(ybar)
+        if miss.any():                      # unseen cell: fall back to its own value
+            ybar[miss] = y[miss]
+    resid = y - ybar
+    multi = counts[inv] > 1
+    return {
+        "n": int(y.size),
+        "n_cells": int(uniq.size),
+        "n_cells_multi": int((counts > 1).sum()),
+        "n_pairs_in_multi_cells": int(multi.sum()),
+        "pct_pairs_in_multi_cells": round(100.0 * float(multi.mean()), 4),
+        "mse_floor": float(np.mean(resid**2)),
+        "mse_floor_multi_cells_only": (float(np.mean(resid[multi] ** 2))
+                                       if multi.any() else 0.0),
+        "means_from": "evaluated_set" if ref_means is None else "whole_dataset",
+    }
+
+
+def ci_ceiling(y, cells) -> dict:
+    """design 2.5.2:
+
+        CI_ceiling(S) = 1 - 0.5 * (# comparable pairs (i,j) with cell(i) = cell(j)) / Z
+
+    Input-identical pairs must receive identical predictions, so each such
+    comparable pair can contribute at most zeta(0) = 0.5.
+    """
+    y = np.asarray(y, dtype=np.float64).ravel()
+    cells = np.asarray(cells).ravel()
+    n = y.size
+    if n < 2:
+        return {"n": int(n), "ci_ceiling": float("nan")}
+    total = n * (n - 1) // 2
+    _, ycnt = np.unique(y, return_counts=True)
+    tied_label = int(np.sum(ycnt * (ycnt - 1) // 2))
+    Z = total - tied_label
+    # comparable pairs that live inside one cell
+    order = np.argsort(cells, kind="mergesort")
+    c_sorted, y_sorted = cells[order], y[order]
+    bounds = np.flatnonzero(c_sorted[1:] != c_sorted[:-1]) + 1
+    within = 0
+    for blk in np.split(np.arange(n), bounds):
+        m = blk.size
+        if m < 2:
+            continue
+        _, cnt = np.unique(y_sorted[blk], return_counts=True)
+        within += m * (m - 1) // 2 - int(np.sum(cnt * (cnt - 1) // 2))
+    return {
+        "n": int(n),
+        "Z": int(Z),
+        "n_comparable_pairs_within_cells": int(within),
+        "ci_ceiling": float(1.0 - 0.5 * within / Z) if Z else float("nan"),
+    }
+
+
+def reference_levels(y_eval, cells_eval, y_train=None) -> dict:
+    """The two columns design 11.0 makes MANDATORY next to every MSE:
+
+      * the constant predictor on the SAME evaluation set, and
+      * the irreducible noise floor of that evaluation set.
+
+    `y_train` gives the realistic constant predictor `mean(y_train)`; the
+    best-possible constant (`mean(y_eval)`, i.e. Var(y_eval)) is reported too.
+    """
+    y_eval = np.asarray(y_eval, dtype=np.float64).ravel()
+    out = {
+        "n_eval": int(y_eval.size),
+        "const_predictor_best_mse": float(np.var(y_eval)) if y_eval.size else float("nan"),
+    }
+    if y_train is not None and len(y_train):
+        mu = float(np.mean(np.asarray(y_train, dtype=np.float64)))
+        out["const_predictor_train_mean"] = mu
+        out["const_predictor_mse"] = float(np.mean((y_eval - mu) ** 2))
+    else:
+        out["const_predictor_mse"] = out["const_predictor_best_mse"]
+    out["noise_floor"] = mse_floor(y_eval, cells_eval)
+    out["ci_ceiling"] = ci_ceiling(y_eval, cells_eval)
+    return out
 
 
 # --------------------------------------------------------------------- Fenwick tree

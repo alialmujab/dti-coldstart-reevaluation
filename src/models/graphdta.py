@@ -2,9 +2,10 @@
 graphdta.py -- M2 of design.md section 3 (table row M2).
 
 Re-implementation following the published description of
-  Nguyen, Le, Quinn, Nguyen, Le & Venkatesh (2020), "GraphDTA: predicting drug-target
+  Nguyen, Le, Quinn, Nguyen, Le & Venkatesh (2021), "GraphDTA: predicting drug-target
   binding affinity with graph neural networks", Bioinformatics 37(8):1140-1147,
   10.1093/bioinformatics/btaa921  (the GIN variant, which design 3 pins).
+  Year 2021 per design.md changelog C7 (CrossRef-verified; the advance article is 2020).
 Not the authors' code (design 3(b)).
 
 Drug view : GIN over the RDKit molecular graph; atoms are nodes with the 78-dim

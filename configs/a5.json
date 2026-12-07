@@ -1,0 +1,38 @@
+{
+  "_doc": "A5 confound-control configuration. design.md section 8.5.2 defines every key below; src/a5_control.py reads them and hard-codes NO matching parameter. The fully resolved dict is echoed into each A5 manifest and into every run's config.json. Switching match_train_pairs requires no code change.",
+  "_design_ref": "design.md 8.2.1-8.2.6, 8.5.2, 8.5.3",
+
+  "master_seed": 20261205,
+  "n_folds": 3,
+  "controls": ["C1", "C2"],
+  "parent_random_manifest": "{ds}_random_k5.json",
+  "eval_set_source": "intersect_random_test",
+  "eval_pairs_max": null,
+  "eval_pairs_min": 500,
+  "val_set": "inherit_parent_cold_val",
+  "match_distinct_entities": "exact",
+  "match_other_side_coverage": "exact",
+  "match_train_pairs": "subsample_both_arms",
+  "cold_arm_reuse_tolerance_frac": 0.005,
+  "warm_seen_fraction": "all",
+  "filler_selection": "coverage_then_lpt_degree",
+  "settings": ["M1", "M2", "M3", "C1"],
+  "stratify_subsample_on": ["entity", "y_bin"],
+  "tolerance_pp": 2.0,
+  "assert_identity": true,
+
+  "_ml_engineer_additions": "The three keys below are implementation bindings, not design parameters; they exist so that nothing is hard-coded in a5_control.py either.",
+  "settings_map": {
+    "M1": "M1_deepdta",
+    "M2": "M2_graphdta",
+    "M3": "M3_mlp",
+    "C1": "C1b_rf_ecfp_aac"
+  },
+  "settings_map_note": "design 8.5.2 lists the A5 settings as M1/M2/M3/C1. 'C1' is bound to C1b_rf_ecfp_aac (ECFP4 || AAC) rather than C1a_rf_ecfp, because C1a cannot see the target at all, which makes its cold-target decomposition vacuous (researcher decision 4).",
+  "control_parents": {
+    "C1": {"manifest": "{ds}_colddrug_k5.json", "grouping": "drug_group"},
+    "C2": {"manifest": "{ds}_coldtarget_k5.json", "grouping": "target_group"}
+  },
+  "n_y_bins": 10,
+  "identity_tolerance": 1e-9
+}
