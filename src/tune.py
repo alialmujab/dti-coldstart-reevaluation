@@ -184,23 +184,39 @@ def tune_cell(
             study_name=cell, direction="minimize", sampler=sampler, pruner=pruner,
             storage=storage, load_if_exists=True,
         )
+    # resumption counts SPENT trials (complete + pruned), for the same reason the
+    # budget does: otherwise a resumed cell would re-spend the pruned trials
     done = len([t for t in study.trials
-                if t.state == optuna.trial.TrialState.COMPLETE])
+                if t.state in (optuna.trial.TrialState.COMPLETE,
+                               optuna.trial.TrialState.PRUNED)])
     todo = max(0, n_trials - done)
-    log.info("cell %s: %d/%d trials complete, running %d more", cell, done, n_trials, todo)
+    log.info("cell %s: %d/%d trials spent, running %d more", cell, done, n_trials, todo)
     if todo:
         study.optimize(objective, n_trials=todo, gc_after_trial=True)
 
     complete = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
-    if len(complete) < n_trials:
-        log.warning("cell %s has only %d/%d completed trials -- NOT silently accepted",
-                    cell, len(complete), n_trials)
+    pruned = [t for t in study.trials if t.state == optuna.trial.TrialState.PRUNED]
+    # design 6.4 item 1 + item 4 (revision 4): the budget is EQUAL TRIAL COUNT under an
+    # equal per-trial allowance. A pruned trial IS a spent trial -- ASHA stopped it
+    # because it was already losing to its peers at the same epoch count -- so it
+    # counts toward B. Counting only COMPLETE trials (the pre-pruning definition)
+    # would mark every properly pruned cell as budget_equal=false and make
+    # run_all.resolve_params abort on the entire grid.
+    n_spent = len(complete) + len(pruned)
+    if n_spent < n_trials:
+        log.warning("cell %s has only %d/%d spent trials (%d complete + %d pruned) "
+                    "-- NOT silently accepted", cell, n_spent, n_trials,
+                    len(complete), len(pruned))
     best = study.best_trial
     result = {
         "cell": cell, "dataset": dataset, "regime": regime, "setting": setting,
         "n_trials_target": n_trials,
         "n_trials_complete": len(complete),
-        "budget_equal": len(complete) == n_trials,
+        "n_trials_spent": n_spent,
+        "budget_equal": n_spent == n_trials,
+        "budget_equal_definition": "complete + pruned == B (design 6.4 items 1 and 4: "
+                                   "a pruned trial is a spent trial under an equal "
+                                   "per-trial allowance)",
         "best_value_val_mse": float(best.value),
         "best_params": dict(best.params),
         "trials": [{"number": t.number, "value": t.value, "params": t.params,
@@ -213,8 +229,7 @@ def tune_cell(
         # design 6.4 item 4: the Methods must publish trials completed, trials pruned
         # and epochs consumed per cell, so a reviewer can verify that no setting
         # received a larger ALLOWANCE even though consumed epochs differ
-        "n_trials_pruned": len([t for t in study.trials
-                                if t.state == optuna.trial.TrialState.PRUNED]),
+        "n_trials_pruned": len(pruned),
         "n_trials_failed": len([t for t in study.trials
                                 if t.state == optuna.trial.TrialState.FAIL]),
         "epochs_consumed_this_invocation": int(epochs_consumed["total"]),

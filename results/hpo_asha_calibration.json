@@ -1,0 +1,124 @@
+{
+  "design_ref": "design.md 6.4 (ASHA), 12 step 5b",
+  "generated": "2026-12-08T23:34:12",
+  "git_commit": "a8d437ba6ab7c90e55ffa1b899e30321eb985418",
+  "cell": "kiba_coldtarget_M2_graphdta",
+  "wall_seconds": 3704.4,
+  "wall_hours": 1.029,
+  "n_trials_target": 12,
+  "n_trials_complete": 6,
+  "n_trials_pruned": 6,
+  "n_trials_failed": 1,
+  "n_trials_spent_complete_plus_pruned": 12,
+  "budget_equal": true,
+  "budget_equal_definition": "complete + pruned == B (design 6.4 items 1 and 4: a pruned trial is a spent trial under an equal per-trial allowance)",
+  "max_epochs_per_trial": 150,
+  "patience": 15,
+  "min_epochs_before_early_stop": 30,
+  "pruner": {
+    "name": "asha",
+    "min_resource": 30,
+    "reduction_factor": 3
+  },
+  "epochs_consumed_measured": 441,
+  "epochs_consumed_derivation": "sum of the last reported epoch over the COMPLETE and PRUNED trials, read from study.db",
+  "epochs_if_no_pruning_upper_bound": 1800,
+  "measured_epoch_fraction_vs_unpruned": 0.245,
+  "n_orphan_trials": 0,
+  "orphan_epochs_not_counted": 51,
+  "epochs_consumed_including_orphans": 492,
+  "measured_epoch_fraction_including_orphans": 0.2733,
+  "orphan_note": "a power cut killed an earlier invocation mid-trial, leaving trial(s) in RUNNING state. Their epochs were really spent on the GPU but Optuna never recorded a value for them, so `epochs_consumed_measured` excludes them and therefore UNDERSTATES the true cost by 51 epoch(s). `*_including_orphans` is the conservative figure. The orphan trials are kept in `per_trial` as the audit trail; --mark-orphans-failed only fixes their state so the study is consistent.",
+  "seconds_per_epoch_implied": 8.4,
+  "best_value_val_mse": 0.46924451177455634,
+  "best_params": {
+    "gin_hidden": 64,
+    "lr": 0.00013155976660670965,
+    "dropout": 0.2,
+    "n_gin_layers": 5
+  },
+  "per_trial": [
+    {
+      "number": 0,
+      "state": "TrialState.FAIL",
+      "last_step": 51,
+      "value": null
+    },
+    {
+      "number": 1,
+      "state": "TrialState.PRUNED",
+      "last_step": 30,
+      "value": 0.8331359385263233
+    },
+    {
+      "number": 2,
+      "state": "TrialState.COMPLETE",
+      "last_step": 30,
+      "value": 0.7408004022631499
+    },
+    {
+      "number": 3,
+      "state": "TrialState.COMPLETE",
+      "last_step": 40,
+      "value": 0.5434651137078749
+    },
+    {
+      "number": 4,
+      "state": "TrialState.COMPLETE",
+      "last_step": 59,
+      "value": 0.47496655881980326
+    },
+    {
+      "number": 5,
+      "state": "TrialState.PRUNED",
+      "last_step": 30,
+      "value": 0.6307012438653828
+    },
+    {
+      "number": 6,
+      "state": "TrialState.COMPLETE",
+      "last_step": 35,
+      "value": 0.4709113276115716
+    },
+    {
+      "number": 7,
+      "state": "TrialState.COMPLETE",
+      "last_step": 62,
+      "value": 0.49030849480247607
+    },
+    {
+      "number": 8,
+      "state": "TrialState.PRUNED",
+      "last_step": 30,
+      "value": 0.763247372634107
+    },
+    {
+      "number": 9,
+      "state": "TrialState.PRUNED",
+      "last_step": 30,
+      "value": 0.7645844485963537
+    },
+    {
+      "number": 10,
+      "state": "TrialState.PRUNED",
+      "last_step": 30,
+      "value": 0.7969099472607538
+    },
+    {
+      "number": 11,
+      "state": "TrialState.PRUNED",
+      "last_step": 30,
+      "value": 0.8287625076191942
+    },
+    {
+      "number": 12,
+      "state": "TrialState.COMPLETE",
+      "last_step": 35,
+      "value": 0.46924451177455634
+    }
+  ],
+  "interpretation": [
+    "the fraction is measured against the full ALLOWANCE (12 x 150 epochs); without pruning, early stopping would still have ended some trials sooner, so the fraction is an upper bound on the saving and the implied budget is an upper bound on the cost",
+    "one cell only -- the worst-behaved cell measured so far; other cells may prune more or less, and this file says which cell it was"
+  ]
+}
