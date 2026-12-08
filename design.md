@@ -10,6 +10,21 @@
 
 ## Changelog
 
+### Revision 5 — 2026-12-08 (`experiment-designer`) — the pre-registered test family is pinned, before any grid run exists
+
+> **Why this is urgent rather than tidy.** `results-analyst` finished `src/stats.py`, implemented § 7, and then stopped: § 7.3 declared a family of "36 pre-registered tests" without saying which control each model is tested against, and named "C1" without choosing between `C1a_rf_ecfp` and `C1b_rf_ecfp_aac`. He made both explicit parameters with documented defaults and refused to treat the family as pre-registered until the designer confirmed them, writing that *the essence of § 7.3 is that the family was declared before the runs, so the implementer must not settle it after the fact.* **That refusal was correct and is recorded here as such.** A family resolved after seeing code — still worse, after seeing results — is not a pre-registered family, it is a selection. It is pinned below while the grid has not been run.
+
+| # | Change | Decision and basis |
+|---|---|---|
+| F1 | **§ 7.3 rewritten: the 36 primary tests are enumerated by an explicit generating rule.** 2 datasets × 3 regimes × 3 models × 2 controls = 36, **on MSE only**. | The count is unchanged, so the α structure approved on 2026-12-05 is untouched. Fixing the primary metric to MSE closes a second hole: with 4 metrics the family would have been 144 tests |
+| F2 | **`C1` is pinned to `C1b_rf_ecfp_aac`.** | `C1a` sees no target information, so it is informationally identical to `C2_ligand_only`; testing against it would spend α twice on one hypothesis. `C1b` has exactly `M3`'s inputs, making the comparison a clean learner swap. This is the reasoning the researcher approved in § 13 item 4 and the binding already used by A5 (`configs/a5.json → settings_map`). `C1a` stays in the grid as the **secondary**, #39-analogous row |
+| F3 | **The "matched single-view control" is pinned to `C2_ligand_only` for all three models in all six cells**; `C3_target_only` becomes a pre-registered **secondary**. | The shortcut the literature documents for these benchmarks is the ligand/drug-identity one (#53, #55, Atas Guvenilir & Doğan's `only-ecfp4`). A regime-dependent control would be one step from a result-dependent one and unverifiable by a reader. `C3` remains load-bearing descriptively (§ 8.1 A3; § 13 item 7) |
+| F4 | **§ 7.3.3 (new): the complete primary/secondary table**, with the rule that no test outside it may carry a p-value. | Closes the gap through which "secondary" analyses drift into significance claims |
+| F5 | **§ 7.2.1 (new): cross-dataset pooling of MSE is now forbidden outright**, not "a sensitivity analysis only"; three scale-free poolings are permitted instead (rank metrics, a sign test over the 10 fold signs, within-fold ratios). `src/stats.py` must expose only those three and **no** generic pooling helper. | `results-analyst` refused to write the convenience function; **upheld and tightened**. Davis pKd (5.000–10.796) and KIBA score (0.0–17.200) are different units: a pooled MSE is not a weak estimate, it is not an estimate |
+| F6 | **§ 7.2.2 (new): the critical-difference diagram is a required deliverable**, drawn in § 12 step 11 and placed in the **supplement** (not among the three figures locked by `profile.md`). | The inputs are already computed; Friedman/Nemenyi is designated a descriptive ranking aid, which belongs in a supplement, but a reviewer who sees the test will look for the diagram |
+| F7 | **Cohen's d: `d_pooled` is published**, `d_z_paired` goes to the supplement — **and § 7.4's "for comparability with #39" justification is withdrawn**, because #39 does not state its convention. Any reference to its 1.31 / 4.56 is qualitative only. | `d_z` is inflated by the pairing; `d_pooled` is the conservative choice and the one an uninformed reader assumes |
+| F8 | **§ 7.4.1 (new): three implementation facts to disclose** — blocked-jackknife BCa for the random regime (affects the acceleration constant only; `accel_method` records it), percentile intervals for τ, and the numerically verified `p = 0.0625` Wilcoxon floor. | Reported by `results-analyst`; no decision needed, but each is a place a reader could assume something stronger than was computed |
+
 ### Revision 4 — 2026-12-08 (`experiment-designer`) — the HPO trial budget, the early-stopping rule, and the budget re-estimated from measured per-epoch times
 
 > **Headline correction, and it goes against the premise I was given.** I was asked to re-estimate § 9 on the grounds that *"the heaviest real cell took 132 s instead of the 18 min estimated — an 8× difference, so the 25 h ceiling that forced the five trims may not bind at all."* **The measured data do not support that, and the opposite is true.** `results/parallel_calibration.json` and `runs/kiba_coldtarget_f0_M2_graphdta_…_MEASURE/train_log.csv` give **`seconds_per_epoch = 8.26`** (steady state 7.91–8.08 s; first epoch 12.48 s with warm-up) over **16 epochs**. The cell was not fast — **it died early**: early stopping fired at epoch 16 because epoch 1 was a spurious validation minimum (val 0.6687, then 0.78–2.32 for fifteen consecutive epochs). At the protocol's own epoch budget the same cell costs `150 × 8.0 s ≈ 20.0 min`, i.e. § 9.1's 18 min estimate was **slightly optimistic, not 8× conservative**. The 8× is an artefact of a failed run, and **no GPU hours can be harvested from it.** Worse, both fixes demanded below (longer trials, and a run that actually trains) *increase* epochs consumed, so the budget rises. Full arithmetic in § 9.0.
@@ -498,17 +513,91 @@ Pre-registered direction: two-sided throughout. No directional hypothesis is tes
 ### 7.2 Secondary — fold-level paired tests
 
 - **Wilcoxon signed-rank** on the 5 paired fold-level metric values, exact p, **with the n = 5 floor of 0.0625 stated in the caption**. Reported as corroboration only.
-- When comparing **all six settings at once** within a (dataset × regime) cell: **Friedman test over the 5 folds × 6 settings**, followed by **Nemenyi** post-hoc with a critical-difference diagram. Six settings and five blocks is low power; it is reported as a descriptive ranking aid, labelled as such.
-- Pooling the two datasets (10 fold-level observations) is reported as a sensitivity analysis only, since Davis and KIBA are different label scales.
+- When comparing **all settings at once** within a (dataset × regime) cell: **Friedman test over the 5 folds × settings**, followed by **Nemenyi** post-hoc with a critical-difference diagram. Low power with five blocks; reported as a descriptive ranking aid, labelled as such. **Revision 5: the CD diagram is a required deliverable** — see § 7.2.2.
+- ~~Pooling the two datasets (10 fold-level observations) is reported as a sensitivity analysis only, since Davis and KIBA are different label scales.~~ **Superseded by § 7.2.1 (revision 5): pooling MSE across the two datasets is now forbidden outright, and only scale-free poolings are permitted.**
 
-### 7.3 Multiplicity
+#### 7.2.1 Cross-dataset pooling — `results-analyst`'s refusal is upheld, and tightened (revision 5)
 
-The comparison family is **declared before any run**:
+`results-analyst` declined to implement a convenience function for the pooled two-dataset comparison, on the grounds that the design itself calls it "a sensitivity analysis only because Davis and KIBA are on different label scales", and that he did not want to make pooling two scales the easy default. **Upheld — and I am going further than he did, because "sensitivity analysis only" was too weak a guard for a quantity that is simply not defined.**
 
-- per (dataset × regime) cell: M1/M2/M3 each vs C1 (3 tests) + each model vs its matched single-view control (3 tests) = **6 primary tests per cell**;
-- 2 datasets × 3 regimes = 6 cells → **36 primary tests**.
+**Forbidden, with no exception:** pooling, averaging, or testing **MSE, RMSE, MAE, `Δ_MSE`, `ν`, `δ`, `T_E` or the noise floors** across Davis and KIBA. Davis labels are pKd (range 5.000–10.796) and KIBA labels are the shifted integrated score (range 0.0–17.200); their squared errors are quantities in different units, so a mean over the ten fold values is not an estimate of anything. A pooled MSE is not a weak result — it is a meaningless number, and no caveat makes it reportable.
 
-**Holm–Bonferroni within each cell** (6 tests per family) is the primary correction; a Benjamini–Hochberg FDR over all 36 is reported alongside as the more liberal view. Both are shown; neither is chosen after the fact.
+**Permitted, as explicitly secondary (no α), and these are the only three:**
+
+1. **Scale-free metrics.** CI, Spearman ρ, Kendall τ-b and `R_CI` (§ 7.4) are rank-based or already normalised, so the 10 fold-level values may be pooled. Reported as a pooled Wilcoxon/bootstrap over 10 observations, labelled "pooled across two benchmarks of different label scales; rank-based metrics only".
+2. **The direction of the paired difference.** A **sign test** over the 10 fold-level signs of `MSE(A) − MSE(B)` is scale-free by construction (it uses only which model won in that fold). This is the honest way to ask "does the same model win on both benchmarks" and it is the one I expect to be most useful.
+3. **Ratios within a fold.** `MSE(A)/MSE(B)` and `MSE(model)/MSE(Z1_constant)` — the floor-normalised ratio — are dimensionless. The floor-normalised form is preferred because § 11.0 already requires the floor to be printed next to every MSE, so the reader can verify the ratio by eye.
+
+Any pooled number in the manuscript must name which of the three forms it is. `src/stats.py` should expose **only** these three; a generic "pool two datasets" helper must not exist, so that the forbidden operation has no convenient implementation. That is the correct engineering expression of a methodological rule, and it is why the refusal was right.
+
+#### 7.2.2 The critical-difference diagram is required (revision 5)
+
+All the inputs exist (`critical_difference` and the pairwise Nemenyi values are computed). The figure must be **drawn** — by `ml-engineer`/`results-analyst` as part of step 11 of § 12 — and placed in the **supplement**, not among the three main figures locked by `profile.md`. Reasons: the three locked figures are already committed (collapse, convergence, similarity), § 8.2's A5 decomposition is already queued as the natural fourth panel, and § 7.2 itself designates Friedman/Nemenyi a *descriptive ranking aid* — which belongs in a supplement. It must nevertheless be produced and checked in, because a reviewer who sees a Friedman test in the Methods will look for the CD diagram, and "the numbers are in a CSV" is not an answer. If a reviewer asks for it in the main text, it is promoted without re-computation.
+
+### 7.3 Multiplicity — the pre-registered family, pinned setting by setting (**fixed in revision 5**)
+
+> **Why this section was rewritten.** Revision 1–4 said *"each model vs its matched single-view control"* without saying **which** control matches **which** model, and said *"vs C1"* without choosing between `C1a_rf_ecfp` and `C1b_rf_ecfp_aac`. `results-analyst` implemented § 7 correctly but refused to resolve either ambiguity himself, on the grounds that **a "pre-registered" family resolved by the implementer after reading the code is not pre-registered** — and he is right. It is pinned here, before any grid run exists, and it may not be changed afterwards.
+
+#### 7.3.1 The primary family — exactly 36 tests
+
+**Primary metric: MSE only.** The 36 tests below are on MSE, which § 1.2 fixes as the primary metric. The same 36 comparisons on CI, Pearson and Spearman are **secondary** (§ 7.3.3) and do **not** consume α — otherwise the family would be 144 tests and nothing would survive Holm.
+
+**Generating rule (a reader can rebuild the list from this alone):**
+
+```
+for dataset in [davis, kiba]:                                  # 2
+  for regime in [random, colddrug, coldtarget]:                # 3   -> 6 cells
+    for model in [M1_deepdta, M2_graphdta, M3_mlp]:            # 3
+        test  model  vs  C1b_rf_ecfp_aac      (family A: "does a shallow learner close the gap?")
+        test  model  vs  C2_ligand_only       (family B: "did the model use the protein at all?")
+                                                               # 6 tests per cell
+6 cells × 6 tests = 36 primary tests
+```
+
+Written out for one cell (the other five are identical in structure):
+
+| # | comparison | question it answers |
+|---|---|---|
+| 1 | `M1_deepdta` vs `C1b_rf_ecfp_aac` | A — RQ2 |
+| 2 | `M2_graphdta` vs `C1b_rf_ecfp_aac` | A — RQ2 |
+| 3 | `M3_mlp` vs `C1b_rf_ecfp_aac` | A — RQ2, and the **only pure learner-swap** in the family (identical inputs, § 7.3.2) |
+| 4 | `M1_deepdta` vs `C2_ligand_only` | B — RQ3 shortcut diagnostic |
+| 5 | `M2_graphdta` vs `C2_ligand_only` | B — RQ3 shortcut diagnostic |
+| 6 | `M3_mlp` vs `C2_ligand_only` | B — RQ3, and the **true one-factor ablation** (same ECFP4 features, same MLP family, target view deleted) |
+
+The count is unchanged from the approved 36, so the α structure the researcher signed off on 2026-12-05 is untouched: **Holm–Bonferroni within each cell** (6 tests per family) primary, **Benjamini–Hochberg over all 36** reported alongside as the more liberal view. Both shown; neither chosen after the fact.
+
+#### 7.3.2 The two resolutions, with their reasons
+
+**(1) `C1` = `C1b_rf_ecfp_aac`, not `C1a_rf_ecfp`.**
+
+- `C1a` sees **ECFP4 only — no target information at all**, so it is *informationally identical* to `C2_ligand_only` and differs from it only in the learner. Spending α on `model vs C1a` would buy a second test of the same hypothesis already covered by family B, and would make the Holm correction punish us for asking one question twice.
+- `C1b` has **exactly M3's inputs** (ECFP4 ‖ AAC) with a different learner, so comparison 3 isolates *the learner* as the single factor. That is the only form in which "does a shallow model close the gap?" is a clean question.
+- This is the rationale on which the researcher approved adding `C1b` (§ 13 item 4), and it is already the binding used by the A5 control (`configs/a5.json → settings_map.C1 = C1b_rf_ecfp_aac`). Pinning `C1b` here makes § 7 consistent with § 8.2 instead of silently divergent.
+- **`C1a` is not dropped**: it is run across the whole grid (it is the literal wording of the locked scope) and reported as a **secondary** comparison, because it is the configuration closest to #39's claim that RF-ECFP4 beat its own deep model under cold-drug LOO. When quoting #39 we must therefore quote the `C1a` row, while the α-consuming statement rests on `C1b`. Both numbers appear in the main table.
+
+**(2) The "matched single-view control" is `C2_ligand_only`, for all three models, in all six cells.**
+
+- The shortcut documented for these benchmarks is the **ligand/drug-identity** one: #53 (Kanakala 2023) explains good *compound-only* performance as a dataset artefact, #55 (Mattsson & Walters 2026) measure a ligand-only model at r = 0.66, and Atas Guvenilir & Doğan's headline control is `only-ecfp4`. § 0 already rests on exactly this literature. The primary family should test the hypothesis the field has actually raised.
+- For `M3` it is a **true single-factor ablation** (identical drug features and learner family, target branch removed), which anchors the family in at least one strictly interpretable comparison; for `M1`/`M2` it is an **information-content** comparison (different drug encoders), and the Methods must say so in those words rather than calling all three "ablations".
+- **It is fixed across regimes on purpose.** A rule like "C2 under cold-drug, C3 under cold-target" is defensible in principle, but a family whose membership depends on the regime is one step from a family whose membership depends on the result, and it would be impossible for a reader to verify that we had not chosen per cell after seeing the numbers. One control, all cells, stated in advance.
+- **`C3_target_only` is pre-registered as secondary, not dropped.** It carries the complementary diagnostic and it is scientifically load-bearing in two places the design already commits to: § 8.1 row A3 (on Davis's complete 442-target matrix, target-only has real predictive mass) and § 13 item 7 (on KIBA, 229 targets vs 2,111 drugs makes target identity very dense, so a strong target-only is itself a publishable result). It is reported for all six cells with bootstrap CIs and effect sizes — just not α-corrected.
+
+#### 7.3.3 Primary vs secondary — the complete list
+
+| tier | what | α |
+|---|---|---|
+| **Primary** | the 36 tests of § 7.3.1, on **MSE**, via the § 7.1 grouped bootstrap | **consumes α**: Holm within cell (6), BH across all 36 |
+| Secondary | the same 36 comparisons on **CI, Pearson, Spearman, Kendall τ-b** | reported with BCa CIs and effect sizes; **no α**; described as "supporting", never as "significant" |
+| Secondary | `M1/M2/M3` vs **`C3_target_only`** (6 cells × 3 = 18) | no α |
+| Secondary | `M1/M2/M3` vs **`C1a_rf_ecfp`** (18) — the #39-analogous comparison | no α |
+| Secondary | `M1/M2/M3` and all controls vs **`Z1_constant`** and **`Z2_nn_copy`** (§ 8.3) | no α. **But note:** the `Z1` comparison is *not* a hypothesis test in this paper — failing to beat `Z1` on validation is a **training failure** under § 8.4.1, handled there, not here |
+| Secondary | between-regime degradations `Δ_MSE`, `R_CI` (§ 7.4) | no α; these are **descriptive effect sizes**, and § 7.4's `R_CI` remains the paper's headline number |
+| Secondary | the A5 decomposition `ν`, `δ`, `T_E` (§ 8.2.2) | no α, and gated by § 8.4.2 |
+| Secondary | Friedman + Nemenyi over all settings within a cell (§ 7.2) | no α; descriptive ranking aid, labelled as such |
+| Secondary | RQ5 rank-stability τ (§ 7.5) | no α |
+
+**No test outside this table may be reported with a p-value.** If a reviewer asks for one, it is run, reported as **post-hoc and exploratory**, and labelled so in the response letter — never folded into the 36.
 
 ### 7.4 Effect size (no p-value stands alone)
 
@@ -518,7 +607,17 @@ The comparison family is **declared before any run**:
 | Relative retention | `R_CI = (CI_regime − 0.5) / (CI_random − 0.5)` — "what fraction of the achieved ranking skill above chance survives"; CI's chance level is 0.5, so this is the natural normalisation and the paper's headline number |
 | Control gap | `G = MSE(model) − MSE(best single-view control)` in the same cell; `G ≥ 0` means the model is not beating a shortcut |
 | Cliff's δ | on the per-pair squared-error differences between two settings (non-parametric, no distributional assumption) |
-| Cohen's d | on fold-level means, for comparability with #39 which reports `d = 1.31` and `d = 4.56` |
+| Cohen's d | **`d_pooled` is the published convention (revision 5):** `d = (mean fold MSE of A − mean fold MSE of B) / s_pooled`, where `s_pooled` is the pooled SD of the two sets of 5 fold means. `d_z_paired = mean(diff)/sd(diff)` is computed and kept in the supplement. **Choice and its honest consequence:** #39 does not state which convention its `d = 1.31` / `d = 4.56` use, so a numerical comparison with it is **not** available in either convention; § 7.4's original justification ("for comparability with #39") cannot be honoured and is withdrawn. `d_pooled` is published because it is what a reader who does not know our pairing structure will assume, and because for positively correlated paired folds it is the **more conservative** of the two (`d_z` is inflated by the pairing and would overstate our effects). Any reference to #39's values is therefore **qualitative** — "the same order of magnitude" at most — and must say so |
+
+### 7.4.1 Implementation facts that must be disclosed in the Methods (revision 5)
+
+`results-analyst` reported three deviations/approximations in `src/stats.py`. None needs a design decision; **all three must appear in the paper**, because each is a place where a reader could otherwise assume something stronger than what was computed.
+
+| fact | what the Methods must say |
+|---|---|
+| **BCa under the random regime uses a *blocked* jackknife** (2,000 blocks) rather than leave-one-pair-out | Leave-one-out over ~25,000 test pairs would cost 25,000 extra evaluations **per comparison**. The approximation affects the **acceleration constant `a` only**; the resampling mechanism itself is exact and the bias-correction `z₀` is exact. The method is recorded per interval in `accel_method`, and that field name should be cited in the supplement so the claim is checkable |
+| **Kendall τ intervals are percentile, not BCa** | τ (§ 7.5) is a function of several independent resampling designs, so no single jackknife defines its acceleration. Percentile is the correct fallback and must be labelled as such in the table, not silently mixed with the BCa columns elsewhere |
+| **The Wilcoxon n = 5 floor was verified numerically, not quoted** | § 4.3 and § 7.2 state the two-sided minimum `p = 0.0625` at n = 5; `src/stats.py` reproduces it exactly for a perfect separation across the five folds. The caption should say "verified numerically for our fold count" rather than citing a table |
 
 ### 7.5 RQ5 — rank stability
 
