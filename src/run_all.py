@@ -74,6 +74,7 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 import traceback
@@ -215,8 +216,8 @@ def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
         # Shared artefacts are built ONCE, before fanning out: the molecular-graph
         # cache is a hard requirement (design 9.3-4) and two processes writing it
         # would corrupt it. The per-file locks in data.py are the second line.
-        import data as datamod
-
+        # (`datamod` is imported at module level -- a local `import data as datamod`
+        # here would shadow it for the WHOLE function and break the resume key.)
         for ds in sorted({k[0] for k, _, _, _ in todo}):
             if any(k[3] == "M2_graphdta" for k, _, _, _ in todo if k[0] == ds):
                 log.info("prebuilding the graph cache for %s before parallel fan-out", ds)

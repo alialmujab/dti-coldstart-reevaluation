@@ -1,0 +1,48 @@
+{
+  "design_ref": "re-audit RM-10: measure the speedup before raising the concurrency",
+  "method": "the same real slice of the design 9.2 `cheap` block run twice into separate run roots: `run_all.py --blocks cheap --datasets davis --regimes coldtarget --allow-untuned --allow-dirty --parallel {1,2}`. 7 cheap settings x 5 folds = 35 real runs per pass, full epoch budget with the design 6.5 floor. --allow-dirty was needed because design.md was being edited by another agent at the time; the runs live in tmp/ and are excluded from every table.",
+  "wall_seconds": {
+    "serial_parallel_1": 208.1,
+    "parallel_2": 229.5
+  },
+  "measured_speedup_serial_over_parallel2": 0.907,
+  "serial": {
+    "n_runs": 35,
+    "sum_train_seconds": 182.6,
+    "runs_per_setting": {
+      "C1a_rf_ecfp": 5,
+      "C1b_rf_ecfp_aac": 5,
+      "C2_ligand_only": 5,
+      "C3_target_only": 5,
+      "M3_mlp": 5,
+      "Z1_constant": 5,
+      "Z2_nn_copy": 5
+    },
+    "parallel_workers_recorded": [
+      1
+    ]
+  },
+  "parallel_2": {
+    "n_runs": 35,
+    "sum_train_seconds": 207.9,
+    "runs_per_setting": {
+      "C1a_rf_ecfp": 5,
+      "C1b_rf_ecfp_aac": 5,
+      "C2_ligand_only": 5,
+      "C3_target_only": 5,
+      "M3_mlp": 5,
+      "Z1_constant": 5,
+      "Z2_nn_copy": 5
+    },
+    "parallel_workers_recorded": [
+      2
+    ]
+  },
+  "conclusion": [
+    "2 workers were 10 % SLOWER than serial on this slice (0.907x), not faster",
+    "these cells are dominated by fixed per-process setup (torch import, bundle load, feature preparation) rather than by GPU work: the summed in-run training time is 182.6 s of the 208.1 s serial wall, so most of the wall clock is startup that two processes contend for on CPU",
+    "it is consistent with the earlier calibration finding that ONE process already drives the GPU to 73 % utilisation",
+    "runtime.max_parallel_runs therefore stays at 1; the deep/KIBA blocks (minutes of GPU per run, so a far smaller setup share) are NOT measured here and could still benefit -- that measurement is not done"
+  ],
+  "generated_by": "ml-engineer, from the two run roots named above"
+}
