@@ -295,20 +295,53 @@ def test_bh_matches_scipy_and_its_hand_computed_rejections():
     assert adj == pytest.approx(list(ref), rel=1e-9)
 
 
-def test_declared_family_is_six_tests_per_cell_and_thirty_six_over_the_grid():
-    """design 7.3: 6 primary tests per cell x 2 datasets x 3 regimes = 36."""
-    fam = S.declared_family()
+def test_the_declared_family_is_exactly_the_pinned_36_of_revision_5():
+    """design 7.3.1: the generating rule, rebuilt from the document and compared.
+
+    Not a restatement of the constants: the expected list below is written out from the
+    design's own table (M1/M2/M3 vs C1b_rf_ecfp_aac and vs C2_ligand_only, six cells),
+    so a future edit that re-points C1 at C1a or makes the control regime-dependent
+    fails here.
+    """
+    expected_pairs = {(m, c) for m in ("M1_deepdta", "M2_graphdta", "M3_mlp")
+                      for c in ("C1b_rf_ecfp_aac", "C2_ligand_only")}
+    fam = S.declared_family("davis", "random")
     assert len(fam) == 6
-    assert sum(1 for f in fam if f["kind"] == "model_vs_rf") == 3
-    assert sum(1 for f in fam if f["kind"] == "model_vs_single_view") == 3
-    assert len(fam) * 2 * 3 == 36
+    assert {(f["setting_a"], f["setting_b"]) for f in fam} == expected_pairs
+    assert all(f["metric"] == "mse" for f in fam)          # MSE only
+    assert all(f["tier"] == "primary" and f["consumes_alpha"] for f in fam)
+    assert all(f["family"] == "davis|random" for f in fam)
+    allcells = S.declared_family_all_cells()
+    assert len(allcells) == 36
+    assert len({f["family"] for f in allcells}) == 6
+    # one control for all three models in every cell, on purpose (design 7.3.2 (2))
+    for cell in {f["family"] for f in allcells}:
+        rows = [f for f in allcells if f["family"] == cell]
+        assert {f["setting_b"] for f in rows} == {"C1b_rf_ecfp_aac", "C2_ligand_only"}
+    assert S.C1_PRIMARY == "C1b_rf_ecfp_aac" and S.C1_SECONDARY == "C1a_rf_ecfp"
+
+
+def test_c1a_and_c3_are_pre_registered_secondary_and_z1_may_carry_no_p_value():
+    """design 7.3.2 / 7.3.3: C1a (the #39-analogous row) and C3_target_only are
+    secondary, not dropped; the Z1 comparison is not a hypothesis test at all."""
+    sec = S.declared_secondary_comparisons("kiba", "coldtarget")
+    pairs = {(f["setting_a"], f["setting_b"]): f for f in sec}
+    assert ("M3_mlp", "C1a_rf_ecfp") in pairs
+    assert ("M1_deepdta", "C3_target_only") in pairs
+    assert all(f["tier"] == "secondary" and not f["consumes_alpha"] for f in sec)
+    assert pairs[("M2_graphdta", "Z1_constant")]["allows_p_value"] is False
+    assert pairs[("M2_graphdta", "Z2_nn_copy")]["allows_p_value"] is True
+    # and none of the secondary comparisons is accidentally inside the alpha family
+    assert not ({(f["setting_a"], f["setting_b"]) for f in sec} & S.DECLARED_PAIRS)
 
 
 def test_apply_multiplicity_corrects_within_cells_and_leaves_secondary_rows_alone():
     rows = []
     for cell, ps in (("davis|random", [0.001, 0.04]), ("kiba|coldtarget", [0.002, 0.3])):
-        for p in ps:
+        for (a, b), p in zip([("M1_deepdta", "C1b_rf_ecfp_aac"),
+                              ("M2_graphdta", "C2_ligand_only")], ps):
             rows.append(S.stats_row(analysis="grouped_bootstrap", family=cell,
+                                    setting_a=a, setting_b=b,
                                     p_value=p, is_primary=True, metric="mse"))
     rows.append(S.stats_row(analysis="wilcoxon", family="davis|random", p_value=0.0625,
                             is_primary=False, metric="mse"))
@@ -322,6 +355,81 @@ def test_apply_multiplicity_corrects_within_cells_and_leaves_secondary_rows_alon
     assert out[4]["p_adj_holm"] is None and out[4]["p_adj_bh"] is None
     # the secondary Wilcoxon row never consumes alpha
     assert out[4]["is_primary"] is False
+
+
+def test_a_non_mse_metric_CANNOT_enter_the_holm_family():
+    """design 7.3.1: "otherwise the family would be 144 tests and nothing would survive
+    Holm". Three independent barriers, each tested:
+
+      1. `stats_row` refuses to even build such a row;
+      2. `apply_multiplicity` raises if one reaches it by another route;
+      3. `bootstrap_rows` downgrades the CI/Pearson/Spearman rows automatically, so the
+         ordinary `compare_from_runs(metrics=("mse","ci",...))` path cannot inflate the
+         family by accident.
+    """
+    pair = {"setting_a": "M1_deepdta", "setting_b": "C1b_rf_ecfp_aac"}
+    with pytest.raises(ValueError):
+        S.stats_row(analysis="grouped_bootstrap", metric="ci", is_primary=True,
+                    p_value=0.01, family="davis|random", **pair)
+    smuggled = S.stats_row(analysis="grouped_bootstrap", metric="mse", is_primary=True,
+                           p_value=0.01, family="davis|random", **pair)
+    smuggled["metric"] = "ci"                      # bypass the constructor
+    with pytest.raises(ValueError):
+        S.apply_multiplicity([smuggled])
+    # and the normal path downgrades rather than raising
+    rng = np.random.default_rng(67)
+    y = np.concatenate([np.full(60, 5.0), rng.uniform(5, 10, 60)])
+    units = np.repeat([f"d{i}" for i in range(12)], 10)
+    res = S.paired_bootstrap(y, y + rng.normal(0, .3, 120), y + rng.normal(0, .6, 120),
+                             units, metrics=("mse", "ci"), n_resamples=100, seed=1,
+                             unit_name="drug")
+    rows = S.bootstrap_rows(res, family="davis|colddrug", **pair)
+    by_metric = {r["metric"]: r for r in rows}
+    assert by_metric["mse"]["is_primary"] is True and by_metric["mse"]["tier"] == "primary"
+    assert by_metric["ci"]["is_primary"] is False
+    assert by_metric["ci"]["tier"] == "secondary"
+    assert by_metric["ci"]["consumes_alpha"] is False
+    assert "7.3.1" in by_metric["ci"]["notes"]
+    # the mixed set still passes through the correction untouched
+    done = S.apply_multiplicity(rows)
+    assert done[0]["p_adj_holm"] is not None
+    assert all(r["p_adj_holm"] is None for r in done if r["metric"] == "ci")
+
+
+def test_a_comparison_outside_the_pinned_36_cannot_consume_alpha():
+    """design 7.3.1: a family resolved after the runs is not pre-registered."""
+    row = S.stats_row(analysis="grouped_bootstrap", metric="mse", is_primary=True,
+                      p_value=0.001, family="davis|random",
+                      setting_a="M1_deepdta", setting_b="C1a_rf_ecfp")
+    with pytest.raises(ValueError):
+        S.apply_multiplicity([row])                      # strict by default
+    relaxed = S.apply_multiplicity([row], strict=False)  # debug only
+    assert relaxed[0]["p_adj_holm"] is not None
+
+
+def test_a_z1_comparison_can_never_carry_a_p_value():
+    """design 7.3.3: the Z1 comparison is not a hypothesis test; failing to beat the
+    constant predictor is a TRAINING FAILURE under design 8.4.1, handled there."""
+    with pytest.raises(ValueError):
+        S.stats_row(analysis="grouped_bootstrap", metric="mse", p_value=0.004,
+                    setting_a="M2_graphdta", setting_b="Z1_constant")
+    # the effect size alone is fine
+    ok = S.stats_row(analysis="effect_size", metric="mse", effect_size=-0.31,
+                     effect_size_name="cliffs_delta",
+                     setting_a="M2_graphdta", setting_b="Z1_constant")
+    assert ok["p_value"] is None
+    # and the bootstrap path strips the p-value instead of exploding mid-grid
+    rng = np.random.default_rng(71)
+    y = rng.uniform(5, 10, 80)
+    units = np.repeat([f"d{i}" for i in range(8)], 10)
+    res = S.paired_bootstrap(y, y + rng.normal(0, .3, 80), np.full(80, y.mean()),
+                             units, metrics=("mse",), n_resamples=100, seed=1,
+                             unit_name="drug")
+    row = S.bootstrap_rows(res, setting_a="M2_graphdta", setting_b="Z1_constant",
+                           family="davis|random")[0]
+    assert row["p_value"] is None and row["p_method"] is None
+    assert row["is_primary"] is False and np.isfinite(row["estimate"])
+    assert "8.4.1" in row["notes"]
 
 
 # ======================================================== fold-level secondary tests
@@ -383,6 +491,78 @@ def test_friedman_refuses_an_incomplete_block_design():
         S.friedman_nemenyi(X)
 
 
+# ============================================== cross-dataset pooling (design 7.2.1)
+def test_a_scale_dependent_quantity_cannot_be_pooled_across_the_two_datasets():
+    """design 7.2.1: forbidden with no exception, because Davis is pKd (5.000-10.796)
+    and KIBA the shifted integrated score (0.0-17.200) -- "a pooled MSE is not a weak
+    result, it is a meaningless number"."""
+    folds = {"davis": ([0.30, 0.31, 0.29, 0.33, 0.30], [0.40] * 5),
+             "kiba": ([0.20, 0.21, 0.19, 0.22, 0.20], [0.25] * 5)}
+    for q in ("mse", "MSE", "rmse", "mae", "delta_mse", "nu", "delta", "T_E",
+              "mse_floor", "const_floor_mse"):
+        with pytest.raises(ValueError):
+            S.pool_scale_free_metric(folds, q)
+    # and a quantity nobody declared scale-free is refused too, rather than assumed
+    with pytest.raises(ValueError):
+        S.pool_scale_free_metric(folds, "rm2")
+
+
+def test_the_three_permitted_pooling_forms_work_and_no_generic_helper_exists():
+    """design 7.2.1 dictates the engineering: "a generic 'pool two datasets' helper must
+    not exist, so that the forbidden operation has no convenient implementation"."""
+    import inspect
+
+    # 1. scale-free metric: CI over the 10 fold values
+    ci = {"davis": ([0.80, 0.81, 0.79, 0.82, 0.80], [0.70] * 5),
+          "kiba": ([0.75, 0.76, 0.74, 0.77, 0.75], [0.68] * 5)}
+    out = S.pool_scale_free_metric(ci, "ci")
+    assert out["n_observations"] == 10 and out["pooling_form"] == "scale_free_metric"
+    assert out["consumes_alpha"] is False and out["tier"] == "secondary"
+    # the ten paired differences are .10 .11 .09 .12 .10 | .07 .08 .06 .09 .07
+    assert out["median_difference"] == pytest.approx(0.09, abs=1e-9)
+    assert out["wilcoxon"]["is_primary"] is False
+
+    # 2. sign test: 7 of 10 folds favour A, and the magnitudes are irrelevant
+    mse = {"davis": ([0.30, 0.31, 0.29, 0.33, 0.50], [0.40] * 5),
+           "kiba": ([0.20, 0.21, 0.19, 0.30, 0.30], [0.25] * 5)}
+    sign = S.sign_test_across_datasets(mse)
+    assert sign["n_effective"] == 10
+    assert sign["n_b_higher_mse"] == 7 and sign["n_a_higher_mse"] == 3
+    assert sign["p_value"] == pytest.approx(
+        float(sps.binomtest(3, 10, 0.5).pvalue))
+    # scale-free by construction: multiplying ONE dataset's values by 100 (a unit
+    # change) must not move the statistic at all
+    scaled = {"davis": ([v * 100 for v in mse["davis"][0]],
+                        [v * 100 for v in mse["davis"][1]]),
+              "kiba": mse["kiba"]}
+    assert S.sign_test_across_datasets(scaled)["p_value"] == sign["p_value"]
+
+    # 3. within-fold ratio, floor-normalised (the preferred form)
+    ratio = S.pool_fold_ratios({"davis": ([0.40] * 5, [0.80] * 5),
+                                "kiba": ([0.35] * 5, [0.70] * 5)},
+                               kind="floor_normalised")
+    assert ratio["median_ratio"] == pytest.approx(0.5)
+    assert ratio["geometric_mean"] == pytest.approx(0.5)
+    assert ratio["pooling_form"] == "fold_ratio:floor_normalised"
+    with pytest.raises(ValueError):
+        S.pool_fold_ratios({"davis": ([0.4], [0.0])}, kind="floor_normalised")
+
+    # no generic pooling function exists, and the exported list is exhaustive
+    assert S.POOLING_PERMITTED == ("pool_scale_free_metric",
+                                   "sign_test_across_datasets", "pool_fold_ratios")
+    pool_like = {n for n, o in vars(S).items()
+                 if callable(o) and not n.startswith("_")
+                 and any(k in n.lower() for k in
+                         ("pool", "aggregate", "combine", "merge", "across_dataset"))}
+    # the only pooling-capable callables are the three permitted forms plus the guard
+    assert pool_like <= set(S.POOLING_PERMITTED) | {"assert_poolable"}
+    assert "pool_scale_free_metric" in pool_like
+    assert callable(S.sign_test_across_datasets)
+    # every permitted entry really is a function, and each one gates on the quantity
+    for name in S.POOLING_PERMITTED:
+        assert inspect.isfunction(getattr(S, name))
+
+
 # ======================================================================= effect sizes
 def test_cliffs_delta_hand_computed_small_example():
     """x = [1,2,3], y = [2,2,5]. The nine comparisons:
@@ -406,18 +586,40 @@ def test_cliffs_delta_is_antisymmetric_and_saturates_on_complete_dominance():
     assert S.cliffs_delta([1, 2], [1, 2])["delta"] == pytest.approx(0.0)
 
 
-def test_cohens_d_hand_computed():
+def test_cohens_d_publishes_d_pooled_and_keeps_d_z_for_the_supplement():
     """a = 1..5 (mean 3, var 2.5), b = 2..6 (mean 4, var 2.5).
        pooled sd = sqrt((4*2.5 + 4*2.5)/8) = sqrt(2.5) = 1.5811 -> d = -0.6325.
        paired differences are all exactly -1 with sd 0 -> d_z undefined (nan).
+
+    design 7.4 revision 5: `d` must be `d_pooled`, there must be no switch promoting
+    `d_z`, and the withdrawn #39 comparability justification must be recorded.
     """
     out = S.cohens_d([1, 2, 3, 4, 5], [2, 3, 4, 5, 6])
     assert out["pooled_sd"] == pytest.approx(np.sqrt(2.5))
     assert out["d_pooled"] == pytest.approx(-1 / np.sqrt(2.5), rel=1e-9)
+    assert out["d"] == out["d_pooled"]
     assert np.isnan(out["d_z_paired"])
-    out2 = S.cohens_d([1, 2, 3, 4, 5], [2, 4, 4, 5, 9], paired=True)
+    assert out["published_convention"] == "d_pooled"
+    assert "qualitative" in out["ref39_note"]
+    # d_z is computed, but only as a supplementary number
+    out2 = S.cohens_d([1, 2, 3, 4, 5], [2, 4, 4, 5, 9])
     diff = np.array([1 - 2, 2 - 4, 3 - 4, 4 - 5, 5 - 9], dtype=float)
-    assert out2["d"] == pytest.approx(diff.mean() / diff.std(ddof=1))
+    assert out2["d_z_paired"] == pytest.approx(diff.mean() / diff.std(ddof=1))
+    assert out2["d"] == out2["d_pooled"] != out2["d_z_paired"]
+    # the API offers no way to publish d_z: there is no `paired` switch any more
+    import inspect
+    assert "paired" not in inspect.signature(S.cohens_d).parameters
+
+
+def test_d_z_is_the_larger_of_the_two_for_positively_correlated_folds():
+    """design 7.4's stated reason for publishing d_pooled: it is the more conservative
+    of the two, because d_z is inflated by the pairing. Verified, not assumed."""
+    a = np.array([0.30, 0.34, 0.28, 0.36, 0.32])
+    b = np.array([0.36, 0.39, 0.35, 0.40, 0.38])   # strongly correlated with a
+    assert np.corrcoef(a, b)[0, 1] > 0.9
+    out = S.cohens_d(a, b)
+    assert abs(out["d_z_paired"]) > abs(out["d_pooled"])
+    assert out["d"] == out["d_pooled"]             # the conservative one is published
 
 
 def test_r_ci_retention_hand_computed_and_refuses_a_chance_level_denominator():
@@ -545,28 +747,58 @@ def test_a5_inference_refuses_arms_scored_on_different_pairs():
 
 
 # ======================================================================= RQ5 stability
+def _tau_input(order):
+    """mean MSE for the 7 pinned settings, in the given rank order (best first)."""
+    return {s: 0.10 * (i + 1) for i, s in enumerate(order)}
+
+
 def test_rank_stability_detects_a_perfect_reversal_and_a_perfect_agreement():
-    """6 settings, lower MSE is better. A reversed ordering must give tau_b = -1 and all
-    15 pairwise reversals; an identical ordering tau_b = +1 and none."""
-    base = {f"S{i}": 0.1 * (i + 1) for i in range(6)}
-    rev = {f"S{i}": 0.1 * (6 - i) for i in range(6)}
+    """7 pinned settings, lower MSE is better. A reversed ordering must give tau_b = -1
+    and all 21 pairwise reversals; an identical ordering tau_b = +1 and none."""
+    order = list(S.TAU_SETTINGS)
+    base = _tau_input(order)
+    rev = _tau_input(order[::-1])
     out = S.rank_stability({"random": base, "colddrug": rev, "coldtarget": dict(base)})
+    assert out["settings"] == list(S.TAU_SETTINGS)
     pairs = {(p["regime_a"], p["regime_b"]): p for p in out["pairs"]}
     rr = pairs[("random", "colddrug")]
     assert rr["kendall_tau_b"] == pytest.approx(-1.0)
-    assert rr["n_reversals"] == 15 == rr["n_comparable_setting_pairs"]
+    assert rr["n_reversals"] == 21 == rr["n_comparable_setting_pairs"]
+    assert rr["n_settings"] == 7
     ok = pairs[("random", "coldtarget")]
     assert ok["kendall_tau_b"] == pytest.approx(1.0) and ok["n_reversals"] == 0
     assert all(p["is_primary"] is False for p in out["pairs"])
 
 
 def test_rank_stability_counts_a_single_adjacent_swap_correctly():
-    a = {"A": 0.1, "B": 0.2, "C": 0.3, "D": 0.4}
-    b = {"A": 0.1, "B": 0.3, "C": 0.2, "D": 0.4}     # B and C swap
+    order = list(S.TAU_SETTINGS)
+    a = _tau_input(order)
+    swapped = order[:2] + [order[3], order[2]] + order[4:]
+    b = _tau_input(swapped)
     out = S.rank_stability({"r1": a, "r2": b})
     p = out["pairs"][0]
     assert p["n_reversals"] == 1
-    assert p["kendall_tau_b"] == pytest.approx(1 - 2 * 1 / 6)   # (6-2*1)/6
+    assert p["kendall_tau_b"] == pytest.approx(1 - 2 * 1 / 21)   # (21-2*1)/21
+
+
+def test_rank_stability_refuses_z1_and_z2_and_refuses_a_subset():
+    """design 7.5 revision 5b: Z1's position is fixed by construction so including it
+    inflates tau, and Z2 does not train. The set may also not be trimmed after the runs.
+    """
+    full = _tau_input(list(S.TAU_SETTINGS))
+    with_z1 = dict(full, Z1_constant=0.80)
+    with pytest.raises(ValueError):
+        S.rank_stability({"random": with_z1, "colddrug": with_z1})
+    with pytest.raises(ValueError):
+        S.rank_stability({"random": dict(full, Z2_nn_copy=0.5),
+                          "colddrug": dict(full, Z2_nn_copy=0.5)})
+    short = {k: v for k, v in full.items() if k != "C3_target_only"}
+    with pytest.raises(ValueError):
+        S.rank_stability({"random": short, "colddrug": short})
+    # and the honest input still works
+    assert S.rank_stability({"random": full, "colddrug": full})["pairs"][0][
+        "kendall_tau_b"] == pytest.approx(1.0)
+    assert S.TAU_EXCLUDED == ("Z1_constant", "Z2_nn_copy")
 
 
 def test_rank_stability_bootstrap_gives_an_interval_that_brackets_the_observed_tau():
@@ -577,8 +809,8 @@ def test_rank_stability_bootstrap_gives_an_interval_that_brackets_the_observed_t
         n_units, per = 15, 8
         units[reg] = np.repeat([f"u{i}" for i in range(n_units)], per)
         y = rng.uniform(5, 10, n_units * per)
-        regimes[reg] = {f"S{j}": (y, y + rng.normal(0, spread * (1 + j), y.size))
-                        for j in range(4)}
+        regimes[reg] = {s: (y, y + rng.normal(0, spread * (1 + j), y.size))
+                        for j, s in enumerate(S.TAU_SETTINGS)}
     out = S.rank_stability_bootstrap(regimes, units, n_resamples=120, seed=2)
     p = out["pairs"][0]
     assert p["n_valid_resamples"] > 50
@@ -684,7 +916,8 @@ def test_bootstrap_rows_carry_the_interval_into_the_contract(tmp_path):
     res = S.paired_bootstrap(y, y + 0.1, y + 0.3, units, metrics=("mse",),
                              n_resamples=100, seed=1, unit_name="drug")
     rows = S.bootstrap_rows(res, dataset="davis", regime="colddrug",
-                            setting_a="A", setting_b="B", family="davis|colddrug")
+                            setting_a="M3_mlp", setting_b="C1b_rf_ecfp_aac",
+                            family="davis|colddrug")
     assert len(rows) == 1
     r = rows[0]
     assert r["metric"] == "mse" and r["is_primary"] is True

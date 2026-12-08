@@ -16,16 +16,33 @@ What is implemented, with the design clause each function serves:
                 n = 5 floor of p = 0.0625 attached to every result), Friedman +
                 Nemenyi with a critical-difference diagram constant.
                 -> `wilcoxon_fold_level`, `friedman_nemenyi`
-  * design 7.3  the 36 pre-declared primary tests, Holm-Bonferroni WITHIN each cell
-                plus a Benjamini-Hochberg view over all 36.
-                -> `declared_family`, `holm_bonferroni`, `benjamini_hochberg`,
-                   `apply_multiplicity`
+  * design 7.2.1 cross-dataset pooling of MSE / RMSE / MAE / Delta_MSE / nu / delta /
+                T_E / the floors is FORBIDDEN outright (Davis pKd 5.000-10.796 vs KIBA
+                0.0-17.200: different units, so a pooled mean estimates nothing). Only
+                the three permitted scale-free forms exist, each secondary and without
+                alpha, and **there is deliberately no generic pooling helper**, so the
+                forbidden operation has no convenient implementation.
+                -> `POOLING_PERMITTED`, `assert_poolable`, `pool_scale_free_metric`,
+                   `sign_test_across_datasets`, `pool_fold_ratios`
+  * design 7.3  the 36 pre-declared primary tests -- PINNED in revision 5, setting by
+                setting, on MSE ONLY (`C1b_rf_ecfp_aac` and `C2_ligand_only` for all
+                three models in all six cells) -- Holm-Bonferroni WITHIN each cell plus
+                a Benjamini-Hochberg view over all 36. A non-MSE metric and a
+                comparison outside the pinned 36 CANNOT enter the alpha-consuming
+                family: `bootstrap_rows` downgrades them and `apply_multiplicity` /
+                `stats_row` raise.
+                -> `declared_family`, `declared_family_all_cells`,
+                   `declared_secondary_comparisons`, `holm_bonferroni`,
+                   `benjamini_hochberg`, `apply_multiplicity`
   * design 7.4  effect sizes: Cliff's delta, Cohen's d, the retention ratio
                 `R_CI = (CI - 0.5) / (CI_rand - 0.5)`, the absolute degradation and the
                 control gap. -> `cliffs_delta`, `cohens_d`, `retention_r_ci`
-  * design 7.5  RQ5 rank stability: Kendall tau-b between regimes over the settings'
-                mean MSE, with a bootstrap CI and the pairwise reversal count.
-                -> `rank_stability`, `rank_stability_bootstrap`
+  * design 7.5  RQ5 rank stability: Kendall tau-b between regimes over the **7
+                trainable settings** (pinned in revision 5b; `Z1_constant` and
+                `Z2_nn_copy` are refused, because Z1's rank is fixed by construction
+                and would inflate tau, and Z2 does not train), with a bootstrap CI and
+                the pairwise reversal count.
+                -> `rank_stability`, `rank_stability_bootstrap`, `TAU_SETTINGS`
   * design 8.2.2 / 8.4.2 condition 3 / 8.5.5
                 the grouped-bootstrap interval on `T_E`, `nu` and `delta`, and the
                 MANDATORY GATE that decides whether `nu_share` may be reported at all.
@@ -67,11 +84,14 @@ Honest limitations of the implementation, all surfaced in the output rows:
   * The bootstrap p-value is the standard two-sided percentile p
     `2 * min( (1 + #{theta* <= 0}) / (B + 1), (1 + #{theta* >= 0}) / (B + 1) )`,
     clipped at 1. It is reported as `p_method = "bootstrap_two_sided_percentile"`.
-  * design 7.3 declares "each model vs its matched single-view control" but does not
-    pin WHICH control matches WHICH model, and names "C1" without choosing between
-    `C1a_rf_ecfp` and `C1b_rf_ecfp_aac`. Both are therefore explicit arguments of
-    `declared_family` with a documented default, and the resolved choice is written into
-    the `notes` column of every row rather than hidden in code.
+  * design 7.4.1 makes all three of the above MANDATORY Methods disclosures, so
+    `accel_method` and `ci_method` are columns of `results/stats.csv` and must be cited
+    in the supplement: a reviewer has to be able to check the claim per interval rather
+    than take it from prose.
+  * Cohen's d publishes `d_pooled` (design 7.4, revision 5); `d_z_paired` is computed
+    for the supplement only. The former "comparability with #39" justification is
+    WITHDRAWN -- #39 states no convention, so no numerical comparison with its values
+    exists in either convention and any reference to them is qualitative.
 """
 
 from __future__ import annotations
@@ -99,12 +119,20 @@ __all__ = [
     "METRIC_FUNCS", "validate_ci_identity",
     "ClusterIndex", "BootstrapResult", "cluster_bootstrap", "paired_bootstrap",
     "compare_from_runs",
-    "holm_bonferroni", "benjamini_hochberg", "declared_family", "apply_multiplicity",
+    "holm_bonferroni", "benjamini_hochberg", "apply_multiplicity",
+    "declared_family", "declared_family_all_cells", "declared_secondary_comparisons",
+    "DECLARED_PAIRS", "PRIMARY_METRIC", "SECONDARY_METRICS", "PRIMARY_MODELS",
+    "C1_PRIMARY", "C1_SECONDARY", "SINGLE_VIEW_CONTROL", "SINGLE_VIEW_SECONDARY",
+    "NOT_A_HYPOTHESIS_TEST", "cell_key", "DATASETS", "REGIMES",
+    # design 7.2.1: the three permitted cross-dataset forms, and nothing generic
+    "POOLING_PERMITTED", "SCALE_FREE_METRICS", "SCALE_DEPENDENT_QUANTITIES",
+    "assert_poolable", "pool_scale_free_metric", "sign_test_across_datasets",
+    "pool_fold_ratios",
     "wilcoxon_fold_level", "friedman_nemenyi", "nemenyi_critical_difference",
     "cliffs_delta", "cohens_d", "retention_r_ci", "absolute_degradation",
     "control_gap",
-    "a5_fold_inference", "t_e_gate",
-    "rank_stability", "rank_stability_bootstrap",
+    "a5_fold_inference", "t_e_gate", "nu_share_interval",
+    "rank_stability", "rank_stability_bootstrap", "TAU_SETTINGS", "TAU_EXCLUDED",
     "STATS_COLUMNS", "stats_row", "write_stats_csv", "stats_csv_contract",
 ]
 
@@ -629,45 +657,156 @@ def benjamini_hochberg(pvals, labels=None, alpha: float = 0.05) -> list[dict]:
              "alpha": float(alpha), "method": "benjamini-hochberg"} for i in range(m)]
 
 
-# design 7.3 declares the family BEFORE any run: per (dataset x regime) cell,
-#   M1/M2/M3 each vs C1                        (3 tests)
-# + each model vs its matched single-view control (3 tests)
-# = 6 primary tests per cell, x 2 datasets x 3 regimes = 36.
+# ---------------------------------------------------------------------------------
+# design 7.3.1 (revision 5) PINS the pre-registered family, setting by setting, before
+# any grid run exists, and it may not be changed afterwards. The generating rule:
 #
-# design 7.3 does NOT say which single-view control is "matched" to which model, nor
-# whether "C1" is C1a (ECFP4 only, as the locked scope words it) or C1b (ECFP4 || AAC,
-# the information-matched counterpart of M3 approved in section 13 item 4). Both are
-# arguments here, with the defaults below, and the resolved mapping is written into the
-# `notes` column of every row by `stats_row`.
+#   for dataset in [davis, kiba]                      # 2
+#     for regime in [random, colddrug, coldtarget]    # 3   -> 6 cells
+#       for model in [M1_deepdta, M2_graphdta, M3_mlp]
+#           model vs C1b_rf_ecfp_aac      family A: "does a shallow learner close the gap?"
+#           model vs C2_ligand_only       family B: "did the model use the protein at all?"
+#   6 cells x 6 tests = 36 primary tests, ON MSE ONLY.
+#
+# Nothing here is an argument any more: a "pre-registered" family that the implementer
+# can re-parameterise is not pre-registered (design 7.3's own words).
 PRIMARY_MODELS = ("M1_deepdta", "M2_graphdta", "M3_mlp")
-RF_COMPARATOR_DEFAULT = "C1b_rf_ecfp_aac"
-SINGLE_VIEW_DEFAULT = {"M1_deepdta": "C2_ligand_only",
-                       "M2_graphdta": "C2_ligand_only",
-                       "M3_mlp": "C2_ligand_only"}
+# design 7.3.2 (1): C1 is C1b, because C1a sees no target information at all and is
+# informationally identical to C2_ligand_only -- spending alpha on it would test one
+# hypothesis twice. C1a is NOT dropped: it is the #39-analogous row and is reported
+# SECONDARY, without alpha (design 7.3.2 and 7.3.3).
+C1_PRIMARY = "C1b_rf_ecfp_aac"
+C1_SECONDARY = "C1a_rf_ecfp"
+# design 7.3.2 (2): one single-view control, all three models, all six cells, fixed in
+# advance on purpose -- "a family whose membership depends on the regime is one step
+# from a family whose membership depends on the result".
+SINGLE_VIEW_CONTROL = "C2_ligand_only"
+SINGLE_VIEW_SECONDARY = "C3_target_only"
+# design 1.2 / 7.3.1: the primary metric, and the ONLY metric that may consume alpha.
+PRIMARY_METRIC = "mse"
+# design 7.3.3: the same 36 comparisons on these are SECONDARY, never "significant".
+SECONDARY_METRICS = ("ci", "pearson", "spearman", "kendall_tau_b")
+# design 7.3.3 / 8.4.1: comparing anything against the constant predictor is NOT a
+# hypothesis test in this paper -- failing to beat it on validation is a TRAINING
+# FAILURE, handled by design 8.4.1. No p-value may be attached to such a row.
+NOT_A_HYPOTHESIS_TEST = ("Z1_constant",)
+DATASETS = ("davis", "kiba")
+REGIMES = ("random", "colddrug", "coldtarget")
 
 
-def declared_family(models=PRIMARY_MODELS, rf: str = RF_COMPARATOR_DEFAULT,
-                    single_view: dict | None = None) -> list[dict]:
-    """The 6 pre-declared primary tests of one cell (design 7.3)."""
-    sv = dict(SINGLE_VIEW_DEFAULT if single_view is None else single_view)
-    fam = [{"setting_a": m, "setting_b": rf, "kind": "model_vs_rf"} for m in models]
-    fam += [{"setting_a": m, "setting_b": sv[m], "kind": "model_vs_single_view"}
-            for m in models]
+def cell_key(dataset: str, regime: str) -> str:
+    """The Holm family label of design 7.3: one (dataset x regime) cell."""
+    return f"{dataset}|{regime}"
+
+
+def declared_family(dataset: str | None = None,
+                    regime: str | None = None) -> list[dict]:
+    """The 6 pre-declared primary tests of one cell (design 7.3.1), on MSE only.
+
+    Takes no setting arguments by design: the membership is pinned in design 7.3.1/7.3.2
+    and reproduced here verbatim. `dataset`/`regime` only stamp the family label.
+    """
+    fam = []
+    for m in PRIMARY_MODELS:
+        fam.append({"setting_a": m, "setting_b": C1_PRIMARY, "kind": "model_vs_rf",
+                    "family_letter": "A", "question": "RQ2: does a shallow learner "
+                                                      "close the gap?"})
+    for m in PRIMARY_MODELS:
+        fam.append({"setting_a": m, "setting_b": SINGLE_VIEW_CONTROL,
+                    "kind": "model_vs_single_view", "family_letter": "B",
+                    "question": "RQ3: did the model use the protein at all?"})
+    for f in fam:
+        f["metric"] = PRIMARY_METRIC
+        f["tier"] = "primary"
+        f["consumes_alpha"] = True
+        if dataset is not None and regime is not None:
+            f["dataset"], f["regime"] = dataset, regime
+            f["family"] = cell_key(dataset, regime)
     return fam
+
+
+def declared_family_all_cells() -> list[dict]:
+    """All 36 pre-registered primary tests (design 7.3.1), in the generating order."""
+    out = []
+    for ds in DATASETS:
+        for rg in REGIMES:
+            out += declared_family(ds, rg)
+    return out
+
+
+DECLARED_PAIRS = frozenset(
+    (f["setting_a"], f["setting_b"]) for f in declared_family())
+
+
+def declared_secondary_comparisons(dataset: str | None = None,
+                                   regime: str | None = None) -> list[dict]:
+    """The pre-registered SECONDARY comparisons of design 7.3.3 (no alpha).
+
+    They are pre-registered too -- "pre-registered as secondary, not dropped" -- so they
+    are listed here rather than improvised at writing time. `Z1_constant` deliberately
+    carries `allows_p_value = False` (design 7.3.3 note / 8.4.1).
+    """
+    out = []
+    for m in PRIMARY_MODELS:
+        out.append({"setting_a": m, "setting_b": SINGLE_VIEW_SECONDARY,
+                    "kind": "model_vs_target_only", "allows_p_value": True})
+        out.append({"setting_a": m, "setting_b": C1_SECONDARY,
+                    "kind": "model_vs_rf_ecfp_only_ref39", "allows_p_value": True})
+        out.append({"setting_a": m, "setting_b": "Z2_nn_copy",
+                    "kind": "model_vs_nn_copy", "allows_p_value": True})
+        out.append({"setting_a": m, "setting_b": "Z1_constant",
+                    "kind": "model_vs_constant_NOT_A_TEST", "allows_p_value": False})
+    for f in out:
+        f["tier"] = "secondary"
+        f["consumes_alpha"] = False
+        if dataset is not None and regime is not None:
+            f["dataset"], f["regime"] = dataset, regime
+            f["family"] = cell_key(dataset, regime)
+    return out
 
 
 def apply_multiplicity(rows: list[dict], alpha: float = 0.05,
                        family_key: str = "family", p_key: str = "p_value",
-                       primary_key: str = "is_primary") -> list[dict]:
+                       primary_key: str = "is_primary", strict: bool = True) -> list[dict]:
     """design 7.3: Holm WITHIN each family, BH over ALL primary rows. Both, always.
 
-    `rows` are stats rows (dicts). Rows whose `is_primary` is falsy are left untouched,
-    so the secondary Wilcoxon / Friedman rows never consume alpha. Returns new dicts.
+    Structural guarantees (design 7.3.1, revision 5), enforced by raising rather than by
+    documentation, because the failure mode is silent alpha inflation:
+
+      1. **Only MSE can consume alpha.** A row marked primary whose `metric` is not
+         `mse` is a 144-test family in disguise ("otherwise the family would be 144
+         tests and nothing would survive Holm") and raises `ValueError`.
+      2. **Only the pinned 36 comparisons can consume alpha.** A primary row whose
+         `(setting_a, setting_b)` is outside `DECLARED_PAIRS` raises, so a comparison
+         invented after the runs cannot enter the family. Pass `strict=False` only for
+         a deliberate methodological experiment, never for the manuscript.
+
+    Rows that are not primary are left untouched, so Wilcoxon / Friedman / CI / the A5
+    decomposition never consume alpha. Returns new dicts.
     """
     out = [dict(r) for r in rows]
-    prim = [i for i, r in enumerate(out)
-            if r.get(primary_key) and r.get(p_key) is not None
-            and np.isfinite(float(r[p_key]))]
+    prim = []
+    for i, r in enumerate(out):
+        if not r.get(primary_key):
+            continue
+        metric = r.get("metric")
+        if metric != PRIMARY_METRIC:
+            raise ValueError(
+                f"row {i} is marked primary with metric={metric!r}. design 7.3.1 pins "
+                f"the primary family to {PRIMARY_METRIC.upper()} ONLY; the same 36 "
+                "comparisons on CI / Pearson / Spearman / Kendall tau-b are SECONDARY "
+                "and consume no alpha (design 7.3.3). Set is_primary=False for this "
+                "row -- `bootstrap_rows` does it automatically.")
+        pair = (r.get("setting_a"), r.get("setting_b"))
+        if strict and pair not in DECLARED_PAIRS:
+            raise ValueError(
+                f"row {i} is marked primary for the comparison {pair}, which is not one "
+                "of the 36 pre-registered tests of design 7.3.1 "
+                f"({sorted(DECLARED_PAIRS)}). A family resolved after the runs is not "
+                "pre-registered: report this comparison as secondary (no alpha), or as "
+                "post-hoc and exploratory per design 7.3.3.")
+        if r.get(p_key) is not None and np.isfinite(float(r[p_key])):
+            prim.append(i)
     families: dict[str, list[int]] = {}
     for i in prim:
         families.setdefault(str(out[i].get(family_key)), []).append(i)
@@ -725,6 +864,154 @@ def wilcoxon_fold_level(a, b, alpha: float = 0.05) -> dict:
     out["statistic"] = float(r.statistic)
     out["p_value"] = float(r.pvalue)
     return out
+
+
+# ================================================ cross-dataset pooling (design 7.2.1)
+# design 7.2.1 (revision 5), verbatim: pooling, averaging or testing MSE, RMSE, MAE,
+# Delta_MSE, nu, delta, T_E or the noise floors ACROSS Davis and KIBA is forbidden with
+# no exception -- "A pooled MSE is not a weak result -- it is a meaningless number, and
+# no caveat makes it reportable" (Davis is pKd 5.000-10.796, KIBA the shifted
+# integrated score 0.0-17.200: different units).
+#
+# The design also dictates the engineering: "`src/stats.py` should expose ONLY these
+# three; a generic 'pool two datasets' helper must not exist, so that the forbidden
+# operation has no convenient implementation." There is therefore NO generic pooling
+# function in this module, and `POOLING_PERMITTED` is the exhaustive list, asserted by
+# the unit tests.
+SCALE_FREE_METRICS = frozenset({"ci", "spearman", "kendall_tau_b", "r_ci", "pearson"})
+SCALE_DEPENDENT_QUANTITIES = frozenset({
+    "mse", "rmse", "mae", "delta_mse", "nu", "delta", "t_e", "T_E",
+    "mse_floor", "noise_floor", "noise_floor_mse", "const_floor", "const_floor_mse",
+    "mse_cold_E", "mse_warm_E", "mse_full_E", "mse_noncensored"})
+POOLING_PERMITTED = ("pool_scale_free_metric", "sign_test_across_datasets",
+                     "pool_fold_ratios")
+
+
+def assert_poolable(quantity: str) -> str:
+    """design 7.2.1: the gate every cross-dataset function passes through first."""
+    q = str(quantity)
+    if q.lower() in {s.lower() for s in SCALE_DEPENDENT_QUANTITIES}:
+        raise ValueError(
+            f"{q!r} is scale-dependent and may NOT be pooled, averaged or tested across "
+            "Davis and KIBA (design 7.2.1, revision 5): Davis labels are pKd "
+            "(5.000-10.796) and KIBA the shifted integrated score (0.0-17.200), so "
+            "their squared errors are quantities in different units and a mean over the "
+            "ten fold values is not an estimate of anything. The three permitted forms "
+            f"are {POOLING_PERMITTED}: a scale-free metric (CI, Spearman, Kendall "
+            "tau-b, R_CI), a SIGN test on the fold-level directions, or a within-fold "
+            "ratio (MSE(A)/MSE(B), or MSE/MSE(Z1_constant) normalised by the floor).")
+    if q not in SCALE_FREE_METRICS:
+        raise ValueError(
+            f"{q!r} is not in the pre-declared scale-free set {sorted(SCALE_FREE_METRICS)} "
+            "(design 7.2.1 form 1). If it really is dimensionless, add it there "
+            "deliberately; this function will not assume it.")
+    return q
+
+
+def pool_scale_free_metric(values_by_dataset: dict, metric: str,
+                           alpha: float = 0.05) -> dict:
+    """design 7.2.1 form 1: pool the 10 fold values of a SCALE-FREE metric only.
+
+    `values_by_dataset = {dataset: (a_folds, b_folds)}` -- the paired fold-level values
+    of settings A and B. Raises on any scale-dependent quantity (that is the point of
+    the function). Secondary, no alpha.
+    """
+    metric = assert_poolable(metric)
+    a_all, b_all, per = [], [], {}
+    for ds, (a, b) in values_by_dataset.items():
+        a = np.asarray(a, dtype=np.float64).ravel()
+        b = np.asarray(b, dtype=np.float64).ravel()
+        if a.size != b.size:
+            raise ValueError(f"{ds}: unpaired fold values ({a.size} vs {b.size})")
+        per[ds] = {"n_folds": int(a.size), "mean_a": float(a.mean()),
+                   "mean_b": float(b.mean()),
+                   "mean_difference": float((a - b).mean())}
+        a_all.append(a)
+        b_all.append(b)
+    a_all = np.concatenate(a_all)
+    b_all = np.concatenate(b_all)
+    w = wilcoxon_fold_level(a_all, b_all, alpha=alpha)
+    return {"pooling_form": "scale_free_metric", "metric": metric,
+            "datasets": sorted(values_by_dataset), "per_dataset": per,
+            "n_observations": int(a_all.size),
+            "median_difference": float(np.median(a_all - b_all)),
+            "wilcoxon": w, "tier": "secondary", "consumes_alpha": False,
+            "label": ("pooled across two benchmarks of different label scales; "
+                      "rank-based metrics only (design 7.2.1 form 1)")}
+
+
+def sign_test_across_datasets(mse_by_dataset: dict, alpha: float = 0.05) -> dict:
+    """design 7.2.1 form 2: an exact SIGN test over the fold-level directions.
+
+    `mse_by_dataset = {dataset: (mse_a_folds, mse_b_folds)}`. Only the SIGN of
+    `MSE(A) - MSE(B)` per fold is used -- the magnitudes are discarded inside this
+    function and never enter the statistic, which is what makes it scale-free by
+    construction. design 7.2.1 expects this to be the most useful cross-dataset
+    statement ("does the same model win on both benchmarks"). Secondary, no alpha.
+    """
+    signs, per = [], {}
+    for ds, (a, b) in mse_by_dataset.items():
+        a = np.asarray(a, dtype=np.float64).ravel()
+        b = np.asarray(b, dtype=np.float64).ravel()
+        if a.size != b.size:
+            raise ValueError(f"{ds}: unpaired fold values ({a.size} vs {b.size})")
+        s = np.sign(a - b)                      # magnitudes end here, on purpose
+        per[ds] = {"n_folds": int(a.size), "n_a_lower": int((s < 0).sum()),
+                   "n_b_lower": int((s > 0).sum()), "n_ties": int((s == 0).sum())}
+        signs.append(s)
+    s = np.concatenate(signs)
+    n_pos, n_neg, n_zero = int((s > 0).sum()), int((s < 0).sum()), int((s == 0).sum())
+    n = n_pos + n_neg
+    p = float(sps.binomtest(n_pos, n, 0.5).pvalue) if n else float("nan")
+    return {"pooling_form": "sign_test", "statistic_name": "n_folds_with_A_higher_MSE",
+            "n_observations": int(s.size), "n_effective": n,
+            "n_a_higher_mse": n_pos, "n_b_higher_mse": n_neg, "n_ties": n_zero,
+            "p_value": p, "p_method": "exact binomial sign test (two-sided)",
+            "per_dataset": per, "tier": "secondary", "consumes_alpha": False,
+            "label": ("sign test over the fold-level directions only; scale-free by "
+                      "construction, magnitudes discarded (design 7.2.1 form 2)")}
+
+
+def pool_fold_ratios(mse_by_dataset: dict, kind: str = "a_over_b",
+                     alpha: float = 0.05) -> dict:
+    """design 7.2.1 form 3: within-fold dimensionless ratios, pooled.
+
+    `mse_by_dataset = {dataset: (num_folds, den_folds)}`. Two kinds:
+      * `"a_over_b"`          -> MSE(A)/MSE(B)
+      * `"floor_normalised"`  -> MSE(model)/MSE(Z1_constant), the PREFERRED form, because
+                                 design 11.0 already requires the floor to be printed
+                                 next to every MSE so the reader can verify it by eye.
+    The ratio is formed INSIDE one fold of ONE dataset, so it is dimensionless before
+    anything is pooled. A signed-rank test on log(ratio) against 0 is reported as
+    corroboration. Secondary, no alpha.
+    """
+    if kind not in ("a_over_b", "floor_normalised"):
+        raise ValueError(f"kind must be 'a_over_b' or 'floor_normalised', got {kind!r}")
+    ratios, per = [], {}
+    for ds, (num, den) in mse_by_dataset.items():
+        num = np.asarray(num, dtype=np.float64).ravel()
+        den = np.asarray(den, dtype=np.float64).ravel()
+        if num.size != den.size:
+            raise ValueError(f"{ds}: unpaired fold values ({num.size} vs {den.size})")
+        if np.any(den <= 0):
+            raise ValueError(f"{ds}: a non-positive denominator makes the ratio "
+                             "undefined; MSE and the floor are both strictly positive "
+                             "in this study, so this is a data error")
+        r = num / den
+        per[ds] = {"n_folds": int(r.size), "median_ratio": float(np.median(r)),
+                   "min": float(r.min()), "max": float(r.max())}
+        ratios.append(r)
+    r = np.concatenate(ratios)
+    logr = np.log(r)
+    w = wilcoxon_fold_level(logr, np.zeros_like(logr), alpha=alpha)
+    return {"pooling_form": f"fold_ratio:{kind}", "n_observations": int(r.size),
+            "median_ratio": float(np.median(r)),
+            "iqr": [float(np.percentile(r, 25)), float(np.percentile(r, 75))],
+            "geometric_mean": float(np.exp(logr.mean())),
+            "per_dataset": per, "wilcoxon_on_log_ratio": w,
+            "tier": "secondary", "consumes_alpha": False,
+            "label": ("within-fold dimensionless ratio, pooled across datasets "
+                      "(design 7.2.1 form 3; the floor-normalised form is preferred)")}
 
 
 def nemenyi_critical_difference(k: int, n_blocks: int, alpha: float = 0.05) -> float:
@@ -814,19 +1101,29 @@ def cliffs_delta(x, y) -> dict:
             "definition": "(#(x>y) - #(x<y)) / (n_x * n_y)"}
 
 
-def cohens_d(a, b, paired: bool = False) -> dict:
-    """design 7.4: Cohen's d on the fold-level means, "for comparability with #39".
+def cohens_d(a, b) -> dict:
+    """design 7.4 (revision 5): `d_pooled` is the PUBLISHED convention.
 
-    Both forms are returned, because they are not the same number and #39's `d = 1.31`
-    convention is not stated: `d` with the pooled SD (the classic Cohen's d) and `d_z`
-    on the paired differences. `paired=True` only switches which one the `d` key holds;
-    both are always present.
+        d_pooled = (mean fold MSE of A - mean fold MSE of B) / s_pooled
+        d_z      = mean(a - b) / sd(a - b)        -- supplement only
+
+    Both are computed; `d` holds `d_pooled`, and there is deliberately no switch to
+    promote `d_z` to the published slot. Two reasons, from design 7.4:
+
+      * **The "#39 comparability" justification is WITHDRAWN.** #39 does not state which
+        convention its `d = 1.31` / `d = 4.56` use, so a numerical comparison with it is
+        not available in EITHER convention. Any reference to its values is therefore
+        QUALITATIVE ("the same order of magnitude" at most) and must say so.
+      * `d_pooled` is what a reader who does not know our pairing structure will assume,
+        and for positively correlated paired folds it is the MORE CONSERVATIVE of the
+        two (`d_z` is inflated by the pairing and would overstate our effects).
     """
     a = np.asarray(a, dtype=np.float64).ravel()
     b = np.asarray(b, dtype=np.float64).ravel()
     na, nb = a.size, b.size
     if na < 2 or nb < 2:
-        return {"d": float("nan"), "n_a": int(na), "n_b": int(nb)}
+        return {"d": float("nan"), "n_a": int(na), "n_b": int(nb),
+                "published_convention": "d_pooled"}
     va, vb = a.var(ddof=1), b.var(ddof=1)
     sp = math.sqrt(((na - 1) * va + (nb - 1) * vb) / (na + nb - 2))
     d_pooled = float((a.mean() - b.mean()) / sp) if sp > 0 else float("nan")
@@ -835,10 +1132,16 @@ def cohens_d(a, b, paired: bool = False) -> dict:
         diff = a - b
         sd = diff.std(ddof=1)
         d_z = float(diff.mean() / sd) if sd > 0 else float("nan")
-    return {"d": d_z if paired else d_pooled, "d_pooled": d_pooled, "d_z_paired": d_z,
+    return {"d": d_pooled, "d_pooled": d_pooled, "d_z_paired": d_z,
+            "published_convention": "d_pooled",
+            "supplement_only": "d_z_paired",
             "pooled_sd": float(sp), "mean_a": float(a.mean()), "mean_b": float(b.mean()),
             "n_a": int(na), "n_b": int(nb),
-            "definition": "d_pooled = (mean_a - mean_b)/s_pooled ; d_z = mean(a-b)/sd(a-b)"}
+            "definition": "d_pooled = (mean_a - mean_b)/s_pooled ; d_z = mean(a-b)/sd(a-b)",
+            "ref39_note": ("design 7.4 revision 5: #39 does not state its convention, "
+                           "so no numerical comparison with its d = 1.31 / 4.56 is "
+                           "available in either convention; any reference to them is "
+                           "qualitative only")}
 
 
 def retention_r_ci(ci_regime: float, ci_random: float, eps: float = 1e-9) -> dict:
@@ -1004,21 +1307,49 @@ def nu_share_interval(y, f_cold, f_warm, f_full, units, n_resamples: int | None 
 
 
 # ===================================================================== RQ5 stability
-def rank_stability(mse_by_regime: dict, lower_is_better: bool = True) -> dict:
-    """design 7.5: Kendall tau-b between regimes over the settings' mean metric.
+# design 7.5 (revision 5b): the ranked set is PINNED, "for the same reason as 7.3: tau
+# depends on the set being ranked, so the set may not be chosen after seeing the ranks".
+TAU_SETTINGS = ("M1_deepdta", "M2_graphdta", "M3_mlp", "C1a_rf_ecfp",
+                "C1b_rf_ecfp_aac", "C2_ligand_only", "C3_target_only")
+# Excluded and drawn as reference lines instead: Z1_constant's MSE *is* the
+# constant-predictor floor, so its rank position is fixed by construction, it cannot
+# reverse against anything, and including it would INFLATE tau; Z2_nn_copy does not
+# train, so it has no architecture to rank in #57's sense.
+TAU_EXCLUDED = ("Z1_constant", "Z2_nn_copy")
 
-    `mse_by_regime = {regime: {setting: value}}`. Settings present in every regime are
-    used (the intersection), ranked within each regime, and tau-b plus the pairwise
-    reversal count are reported for every regime pair -- "the reversal count is reported
-    alongside, as #57 does".
+
+def rank_stability(mse_by_regime: dict, lower_is_better: bool = True) -> dict:
+    """design 7.5: Kendall tau-b between regimes over the 7 trainable settings.
+
+    `mse_by_regime = {regime: {setting: value}}`. The ranked set is **exactly**
+    `TAU_SETTINGS`; it is not inferred from whatever the caller happens to pass, because
+    tau is a function of the set being ranked. Anything missing, or any of
+    `TAU_EXCLUDED`, raises -- that is design 7.5 revision 5b, enforced rather than
+    documented. tau-b plus the pairwise reversal count are reported for every regime
+    pair ("the reversal count is reported alongside, as #57 does").
     """
     regimes = list(mse_by_regime)
-    common = set.intersection(*[set(mse_by_regime[r]) for r in regimes]) if regimes \
-        else set()
-    settings = sorted(common)
-    if len(settings) < 3:
-        raise ValueError(f"only {len(settings)} setting(s) shared by all regimes "
-                         f"({regimes}); tau over fewer than 3 items is meaningless")
+    if len(regimes) < 2:
+        raise ValueError("tau needs at least two regimes to compare")
+    settings = list(TAU_SETTINGS)
+    for r in regimes:
+        got = set(mse_by_regime[r])
+        forbidden = got & set(TAU_EXCLUDED)
+        if forbidden:
+            raise ValueError(
+                f"regime {r!r} carries {sorted(forbidden)}, which design 7.5 "
+                "(revision 5b) EXCLUDES from the tau ranking: Z1_constant's position is "
+                "fixed by construction (its MSE is the floor itself) so including it "
+                "inflates tau, and Z2_nn_copy does not train so it has no architecture "
+                "to rank. Report them as reference lines instead.")
+        missing = set(settings) - got
+        if missing:
+            raise ValueError(
+                f"regime {r!r} is missing {sorted(missing)}. design 7.5 pins the ranked "
+                f"set to the 7 trainable settings {settings}; ranking a subset chosen "
+                "after the runs would make tau depend on a post-hoc choice. Supply all "
+                "seven (a quarantined cell under design 8.4.1 must be reported as such, "
+                "not silently dropped from the ranking).")
     vals = {r: np.array([float(mse_by_regime[r][s]) for s in settings]) for r in regimes}
     sign = 1.0 if lower_is_better else -1.0
     ranks = {r: sps.rankdata(sign * vals[r]) for r in regimes}
@@ -1113,6 +1444,9 @@ STATS_COLUMNS = [
     "setting_a", "setting_b", "arm_a", "arm_b",
     "metric", "estimate", "ci_low", "ci_high", "ci_method", "alpha",
     "p_value", "p_method", "is_primary",
+    # design 7.3.3: the tier is a COLUMN, so a reviewer can check that nothing outside
+    # the 36 consumed alpha without re-deriving the family
+    "tier", "consumes_alpha", "pooling_form",
     "family", "family_size", "p_adj_holm", "reject_holm",
     "bh_family_size", "p_adj_bh", "reject_bh",
     "effect_size_name", "effect_size",
@@ -1134,8 +1468,23 @@ def stats_csv_contract() -> dict:
         "conventions": {
             "estimate": "for grouped_bootstrap rows: Delta = metric(A) - metric(B); "
                         "positive means A scores HIGHER, which for MSE means A is WORSE",
-            "is_primary": "True only for the 36 pre-declared tests of design 7.3; "
-                          "Wilcoxon / Friedman / Nemenyi rows are False by design 7.2",
+            "is_primary": "True only for the 36 pre-registered tests of design 7.3.1, "
+                          "and only on MSE; CI / Pearson / Spearman / Kendall rows, the "
+                          "C1a and C3 comparisons, Wilcoxon, Friedman and the A5 "
+                          "decomposition are all secondary (design 7.3.3)",
+            "tier": "primary | secondary | exploratory -- the column a reviewer reads "
+                    "to verify that nothing outside the 36 consumed alpha",
+            "consumes_alpha": "True iff the row entered Holm/BH; exactly the 36",
+            "pooling_form": "set only on cross-dataset rows, and only one of "
+                            f"{POOLING_PERMITTED} (design 7.2.1); pooling MSE, RMSE, "
+                            "MAE, Delta_MSE, nu, delta, T_E or the floors across Davis "
+                            "and KIBA is forbidden outright",
+            "accel_method": "design 7.4.1: jackknife_units, or jackknife_blocks(n) "
+                            "under the random regime -- affects the acceleration "
+                            "constant a only; z0 and the resampling are exact",
+            "ci_method": "design 7.4.1: BCa(95%) for the bootstrap rows; the Kendall "
+                         "tau rows are percentile and say so, and must not be mixed "
+                         "with the BCa columns",
             "p_adj_holm": "Holm-Bonferroni WITHIN the `family` (one (dataset x regime) "
                           "cell, 6 tests); primary correction",
             "p_adj_bh": "Benjamini-Hochberg over all primary rows (36); reported "
@@ -1148,11 +1497,32 @@ def stats_csv_contract() -> dict:
 
 
 def stats_row(**kw) -> dict:
-    """A `results/stats.csv` row with every contract column present (None if unset)."""
+    """A `results/stats.csv` row with every contract column present (None if unset).
+
+    Two refusals are built in, both from design 7.3.3:
+
+      * a row comparing against `Z1_constant` may carry **no p-value**: that comparison
+        is not a hypothesis test in this paper, and failing to beat the constant
+        predictor on validation is a TRAINING FAILURE under design 8.4.1, handled there;
+      * a row marked `is_primary` whose metric is not MSE is refused, mirroring
+        `apply_multiplicity` so the violation cannot even be written to disk.
+    """
     unknown = set(kw) - set(STATS_COLUMNS)
     if unknown:
         raise KeyError(f"not in the stats.csv contract: {sorted(unknown)}. Add the "
                        "column to STATS_COLUMNS deliberately, or put it in `notes`.")
+    if kw.get("p_value") is not None and any(
+            kw.get(k) in NOT_A_HYPOTHESIS_TEST for k in ("setting_a", "setting_b")):
+        raise ValueError(
+            "a comparison against Z1_constant may not carry a p-value (design 7.3.3): "
+            "it is not a hypothesis test in this paper. Failing to beat the constant "
+            "predictor on validation is a TRAINING FAILURE under design 8.4.1 and is "
+            "handled there. Report the effect size and the floor instead.")
+    if kw.get("is_primary") and kw.get("metric") not in (None, PRIMARY_METRIC):
+        raise ValueError(
+            f"is_primary=True with metric={kw.get('metric')!r}: design 7.3.1 pins the "
+            f"36-test family to {PRIMARY_METRIC.upper()} only; the other metrics are "
+            "secondary and consume no alpha (design 7.3.3).")
     row = {c: None for c in STATS_COLUMNS}
     row.update(kw)
     return row
@@ -1161,23 +1531,57 @@ def stats_row(**kw) -> dict:
 def bootstrap_rows(results: dict, *, analysis: str = "grouped_bootstrap",
                    design_ref: str = "design.md 7.1", is_primary: bool = True,
                    **ident) -> list[dict]:
-    """Turn `{metric: BootstrapResult}` (from `paired_bootstrap`) into stats.csv rows."""
+    """Turn `{metric: BootstrapResult}` (from `paired_bootstrap`) into stats.csv rows.
+
+    **The metric tier is applied here, structurally** (design 7.3.1): `is_primary=True`
+    is honoured for MSE and silently DOWNGRADED to secondary for every other metric,
+    with the reason written into `notes`. One `compare_from_runs` call can therefore
+    return MSE + CI + Pearson + Spearman -- as design 7.1 step 4 asks -- without the
+    family ever becoming 144 tests. A comparison outside the pinned 36 is downgraded the
+    same way instead of being refused, because those comparisons ARE pre-registered as
+    secondary in design 7.3.3.
+    """
     rows = []
     for metric, r in results.items():
         if metric.startswith("_") or not isinstance(r, BootstrapResult):
             continue
         d = r.as_dict()
+        pair = (ident.get("setting_a"), ident.get("setting_b"))
+        note = d["notes"]
+        primary = bool(is_primary)
+        if primary and metric != PRIMARY_METRIC:
+            primary = False
+            note = ("; ".join(x for x in [note, (
+                f"secondary: design 7.3.1 pins the primary family to "
+                f"{PRIMARY_METRIC.upper()} only, so this {metric} row consumes no "
+                "alpha and must never be called 'significant' (design 7.3.3)")] if x))
+        if primary and pair not in DECLARED_PAIRS:
+            primary = False
+            note = ("; ".join(x for x in [note, (
+                f"secondary: {pair} is not one of the 36 pre-registered tests of "
+                "design 7.3.1; pre-registered as secondary in design 7.3.3")] if x))
+        if any(s in NOT_A_HYPOTHESIS_TEST for s in pair):
+            # design 7.3.3: no p-value may be attached to a Z1 comparison at all
+            d["p_value"] = None
+            d["p_method"] = None
+            primary = False
+            note = ("; ".join(x for x in [note, (
+                "Z1_constant comparison: not a hypothesis test (design 7.3.3); failing "
+                "to beat the constant predictor on validation is a training failure "
+                "under design 8.4.1, so no p-value is reported")] if x))
         rows.append(stats_row(
             analysis=analysis, design_ref=design_ref, metric=metric,
             estimate=d["estimate"], ci_low=d["ci_low"], ci_high=d["ci_high"],
             ci_method=d["ci_method"], alpha=d["alpha"], p_value=d["p_value"],
-            p_method=d["p_method"], is_primary=is_primary, unit=d["unit"],
+            p_method=d["p_method"], is_primary=primary,
+            tier=("primary" if primary else "secondary"),
+            consumes_alpha=primary, unit=d["unit"],
             n_units=d["n_units"], n_pairs=d["n_pairs"], n_resamples=d["n_resamples"],
             n_valid_resamples=d["n_valid_resamples"], seed=d["seed"], z0=d["z0"],
             accel=d["accel"], accel_method=d["accel_method"],
             percentile_ci_low=d["percentile_ci_low"],
             percentile_ci_high=d["percentile_ci_high"],
-            excludes_zero=d["excludes_zero"], notes=d["notes"], **ident))
+            excludes_zero=d["excludes_zero"], notes=note, **ident))
     return rows
 
 
