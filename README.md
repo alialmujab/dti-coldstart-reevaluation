@@ -218,6 +218,26 @@ unconverged optimisation that the stopping rule itself manufactured. Each HPO ce
 logs trials completed / pruned / failed and epochs consumed for the mandatory
 supplement table.
 
+## Measured facts worth knowing before the grid runs
+
+All of these come from committed artefacts, not from estimates:
+
+| fact | source |
+|---|---|
+| per-epoch rates for all 16 (dataset × setting) cells; KIBA M2 = 8.047 s/epoch → 20.12 min at the 150-epoch budget (§ 9.1 estimated 18) | `results/time_calibration.json` |
+| KIBA Random Forest fits in **73 s**, not the estimated 30 min | same |
+| ASHA consumes **441 of 1800 allowed epochs (0.245)** on the worst-behaved cell — a ~4.1× saving | `results/hpo_asha_calibration.json` |
+| measured total: **25.82 GPU h at `B = 12`**, 23.40 at `B = 8` (26.65 / 23.96 with the orphan-trial epochs counted) | `results/budget_estimate.json`, `_B8.json` |
+| a cold-regime run uses ~45 % of the epoch budget, a random-regime run ~94 % (Davis M3, 4 runs) | `budget_estimate.json → early_stopping_evidence` |
+
+**Measured note on hyperparameters, not a result (one cell only).** Tuning
+`kiba / cold-target / GraphDTA` under the § 6.4 rules selected
+`lr = 1.32e-4, gin_hidden = 64` and reached validation MSE **0.4692**, against
+**0.6687** for the published default `lr = 1e-3` — i.e. the default learning rate is
+**7.6× too high** for this cell, and the "collapse" seen with defaults was largely an
+optimisation artefact. One cell is not evidence about the benchmark; it is evidence
+that untuned numbers must not be interpreted, which is what § 6 already says.
+
 ## Interpretation gates (`design.md` § 8.4.1 / § 8.4.2) — code, not prose
 
 * **§ 8.4.1 training-failure quarantine.** A run that does not *strictly* beat
