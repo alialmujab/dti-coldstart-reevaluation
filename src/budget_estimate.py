@@ -51,6 +51,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Budget from measured rates (design 9.0).")
     ap.add_argument("--calibration", type=Path, default=None)
     ap.add_argument("--asha", type=Path, default=None)
+    ap.add_argument("--trials", type=int, default=None,
+                    help="override B for a what-if total (design 13 item 14 offers "
+                         "B = 8 as the second option); does NOT change config.yaml")
     ap.add_argument("--out", type=Path, default=None)
     a = ap.parse_args(argv)
     log = utils.get_logger("budget")
@@ -130,7 +133,7 @@ def main(argv=None) -> int:
     # ---- HPO: B trials per tunable cell, with the MEASURED ASHA saving if available
     ashap = a.asha or (repo_path("results") / "hpo_asha_calibration.json")
     asha = json.loads(ashap.read_text(encoding="utf-8")) if ashap.is_file() else None
-    b = int(CFG["tuning"]["n_trials"])
+    b = int(a.trials or CFG["tuning"]["n_trials"])
     tunable = [s for s in CHEAP + DEEP if s not in ("Z1_constant", "Z2_nn_copy")]
     hpo_gpu = hpo_cpu = 0.0
     frac = (asha or {}).get("measured_epoch_fraction_vs_unpruned")
