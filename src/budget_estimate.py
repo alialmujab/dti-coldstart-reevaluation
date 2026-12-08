@@ -150,10 +150,17 @@ def main(argv=None) -> int:
                     hpo_gpu += cost
                 else:
                     hpo_cpu += cost
+    frac_orph = (asha or {}).get("measured_epoch_fraction_including_orphans")
     blocks["hpo"] = {
         "n_cells": len(datasets) * len(regimes) * len(tunable),
         "trials_per_cell": b,
         "asha_epoch_fraction_measured": frac,
+        # the conservative variant: the measured fraction understates the cost by the
+        # epochs of the power-cut orphan trial (see the ASHA file's orphan_note)
+        "asha_epoch_fraction_including_orphans": frac_orph,
+        "gpu_hours_including_orphan_epochs": (
+            round(hpo_gpu / 60.0 * float(frac_orph) / float(frac), 2)
+            if (frac and frac_orph) else None),
         "asha_source": str(ashap) if asha else "NOT MEASURED -> no pruning discount "
                                                "applied (upper bound)",
         "gpu_hours_measured_part": round(hpo_gpu / 60.0, 2),
@@ -213,6 +220,10 @@ def main(argv=None) -> int:
         "total_cpu_hours_measured_part": round(total_cpu, 2),
         "cells_without_a_measured_rate": missing,
         "early_stopping_evidence": early,
+        "total_gpu_hours_conservative_with_orphan_epochs": (
+            round(total_gpu - blocks["hpo"]["gpu_hours_measured_part"]
+                  + blocks["hpo"]["gpu_hours_including_orphan_epochs"], 2)
+            if blocks["hpo"].get("gpu_hours_including_orphan_epochs") else None),
         "total_gpu_hours_scaled_by_measured_early_stopping": (
             round(total_gpu * early["mean_fraction_of_budget_used"], 2)
             if early["mean_fraction_of_budget_used"] else None),
