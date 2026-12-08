@@ -399,6 +399,83 @@ def test_decompose_really_runs_and_the_identity_holds(tmp_path, a5cfg):
     assert r["const_floor_mse_E"] > 0 and r["noise_floor_mse_E"] >= 0
 
 
+def _three_arm_runs(root, E, y, preds, setting, params=None):
+    params = params or {"hidden": 512}
+    _fake_run(root, "A_cold", "davis", "a5-C1", 0, setting, "cold", E, y, preds[0],
+              params)
+    _fake_run(root, "B_warm", "davis", "a5-C1", 0, setting, "warm", E, y, preds[1],
+              params)
+    _fake_run(root, "C_full", "davis", "random", 0, setting, None, E, y, preds[2],
+              params)
+    cold_test = np.asarray(datamod.load_fold("davis", "colddrug", 0).test,
+                           dtype=np.int64)
+    b = datamod.load_bundle("davis")
+    _fake_run(root, "D_coldmain", "davis", "colddrug", 0, setting, None, cold_test,
+              b.y[cold_test], b.y[cold_test] + 0.3, params)
+
+
+def test_nu_share_is_suppressed_when_the_T_E_interval_contains_zero(tmp_path, a5cfg):
+    """design 8.4.2 condition 3 must be decided by a REAL grouped-bootstrap interval.
+
+    The earlier implementation treated the condition as satisfied as soon as
+    `src/stats.py` existed as a file, which would have published `nu_share` with no
+    inference behind it the moment that module was committed. This test builds a case
+    where every other condition passes and only the interval fails: the COLD and FULL
+    arms are given the same prediction quality, so `T_E ~ 0` and its CI straddles zero.
+    """
+    import a5_control as A5mod
+
+    man = datamod.read_manifest("davis", "a5-C1")
+    E = np.asarray(man["folds"][0]["eval_pairs"], dtype=np.int64)
+    b = datamod.load_bundle("davis")
+    y = b.y[E]
+    rng = np.random.default_rng(11)
+    good = y + rng.normal(0, 0.05, E.size)           # far below the floor on E(k)
+    root = tmp_path / "runs"
+    # cold and full are statistically indistinguishable => T_E ~ 0
+    _three_arm_runs(root, E, y, [good + rng.normal(0, 0.01, E.size),
+                                 y + rng.normal(0, 0.04, E.size),
+                                 good + rng.normal(0, 0.01, E.size)],
+                    a5cfg["settings_map"]["M3"])
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root,
+                          out_csv=tmp_path / "d.csv")
+    r = tab.row(0, named=True)
+    assert r["all_arms_beat_constant_on_E"] is True          # condition 1 passes
+    assert r["arms_quarantined_8_4_1"] == ""                 # condition 2 passes
+    assert r["identity_residual"] < 1e-9                     # condition 4 passes
+    assert r["T_E_ci_method"].startswith(("BCa", "percentile"))
+    assert r["T_E_ci_low"] < 0.0 < r["T_E_ci_high"]           # the interval has zero
+    assert r["T_E_gate_passes"] is False
+    assert r["nu_share"] is None
+    assert "T_E" in r["nu_share_suppressed_reason"]
+    assert "(3)" in r["nu_share_suppressed_reason"]
+
+
+def test_nu_share_is_published_when_all_four_conditions_hold(tmp_path, a5cfg):
+    """The complement: a clear cold-start gap, all arms beating the floor, no
+    quarantine and an interval away from zero -> nu_share IS reported."""
+    import a5_control as A5mod
+
+    man = datamod.read_manifest("davis", "a5-C1")
+    E = np.asarray(man["folds"][0]["eval_pairs"], dtype=np.int64)
+    b = datamod.load_bundle("davis")
+    y = b.y[E]
+    rng = np.random.default_rng(5)
+    root = tmp_path / "runs"
+    _three_arm_runs(root, E, y, [y + rng.normal(0, 0.50, E.size),    # cold, worst
+                                 y + rng.normal(0, 0.25, E.size),    # warm
+                                 y + rng.normal(0, 0.05, E.size)],   # full, best
+                    a5cfg["settings_map"]["M3"])
+    r = A5mod.decompose(a5cfg, ["davis"], run_root=root,
+                        out_csv=tmp_path / "d2.csv").row(0, named=True)
+    assert r["all_arms_beat_constant_on_E"] is True
+    assert r["T_E_gate_passes"] is True and r["T_E_ci_low"] > 0.0
+    assert r["nu_share"] == pytest.approx(r["nu"] / r["T_E"])
+    assert r["nu_share_suppressed_reason"] is None
+    # the identity must hold for every bootstrap replicate, not only at the point
+    assert r["identity_residual_max_replicate"] < 1e-9
+
+
 def test_decompose_aborts_when_the_arms_differ_in_hyperparameters(tmp_path, a5cfg):
     """audit C3 part 3: a hyperparameter difference between COLD and WARM is loaded
     straight into nu and the identity still holds, so this gate is the only thing

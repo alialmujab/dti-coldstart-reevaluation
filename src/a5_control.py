@@ -764,6 +764,56 @@ def run_block(a5cfg: dict, datasets: list[str], quick: bool, allow_dirty: bool,
 
 
 # ------------------------------------------------------------------- decomposition
+def _preds_on(run_dir: Path, pair_ids: np.ndarray) -> np.ndarray:
+    """Predictions for exactly `pair_ids`, in that order, from a saved parquet."""
+    df = (pl.read_parquet(Path(run_dir) / "predictions.parquet")
+          .filter(pl.col("split") == "test")
+          .filter(pl.col("pair_id").is_in(pair_ids.tolist())))
+    order = {int(p): float(v) for p, v in zip(df["pair_id"].to_list(),
+                                              df["y_pred"].to_list())}
+    if set(order) != set(pair_ids.tolist()):
+        raise SystemExit(f"ABORT: {run_dir} does not cover E(k) exactly")
+    return np.asarray([order[int(p)] for p in pair_ids], dtype=np.float64)
+
+
+def _t_e_gate(ds: str, control: str, E: np.ndarray, bundle, root: Path,
+              cold: dict, warm: dict, full: dict, tol: float, log) -> dict:
+    """design 8.4.2 condition 3, decided by `stats.t_e_gate` -- a real grouped
+    bootstrap on `T_E`, resampling the control's grouping entity (design 7.1 step 2).
+
+    Returns the gate dict plus the identity residuals, or a `passes = False` dict
+    naming the reason when the inference cannot be run at all. It NEVER returns
+    `passes = True` without an interval.
+    """
+    try:
+        import stats as S
+    except Exception as exc:                       # pragma: no cover
+        return {"passes": False, "reason": f"stats module unavailable: {exc!r}",
+                "ci_low": None, "ci_high": None, "ci_method": None,
+                "identity_residual_max_replicate": None}
+    try:
+        y = bundle.y[E].astype(np.float64)
+        units = (bundle.drug_groups if control == "C1" else bundle.target_groups)[E]
+        out = S.a5_fold_inference(
+            y,
+            _preds_on(root / cold["run_dir"], E),
+            _preds_on(root / warm["run_dir"], E),
+            _preds_on(root / full["run_dir"], E),
+            units, alpha=0.05)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        log.error("T_E inference failed: %r", exc)
+        return {"passes": False, "reason": f"the T_E bootstrap failed: {exc!r}",
+                "ci_low": None, "ci_high": None, "ci_method": None,
+                "identity_residual_max_replicate": None}
+    g = dict(out["t_e_gate"])
+    g["identity_residual_point"] = out["identity_residual_point"]
+    g["identity_residual_max_replicate"] = out["identity_residual_max_replicate"]
+    g["n_units"] = out["n_units"]
+    return g
+
+
 def _params_of(run_dir: Path) -> dict:
     """The resolved hyperparameters of a finished run, from its config.json."""
     cfg = json.loads((Path(run_dir) / "config.json").read_text(encoding="utf-8"))
@@ -888,7 +938,12 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     quarantined = [a for a, r in (("cold", cold), ("warm", warm),
                                                   ("full", full))
                                    if bool(r.get("training_failure"))]
-                    stats_available = (repo_path("") / "src" / "stats.py").is_file()
+                    # design 8.4.2 condition 3 is a grouped-bootstrap interval on T_E,
+                    # NOT the existence of a file. Checking `src/stats.py.is_file()`
+                    # (as this did) opened the gate the moment the module was committed
+                    # and would have published nu_share with no inference behind it.
+                    gate = _t_e_gate(ds, control, E, b, root, cold, warm, full,
+                                     tol, log)
                     unmet = []
                     if not all_beat:
                         unmet.append(
@@ -898,11 +953,18 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     if quarantined:
                         unmet.append("(2) arm(s) " + ",".join(quarantined)
                                      + " are quarantined by design 8.4.1")
-                    if not stats_available:
-                        unmet.append("(3) the bootstrap CI on T_E is unavailable: "
-                                     "src/stats.py is not written yet")
-                    if not resid < tol:
-                        unmet.append(f"(4) identity_residual {resid:.3e} >= {tol:.0e}")
+                    if not gate["passes"]:
+                        unmet.append("(3) " + gate["reason"])
+                    resid_repl = gate.get("identity_residual_max_replicate")
+                    # the identity must hold for EVERY bootstrap replicate, not only at
+                    # the point estimate: a point-only check passes even if each
+                    # statistic used a separate resample stream
+                    worst_resid = max([resid] + [r for r in (resid_repl,)
+                                                 if r is not None and r == r])
+                    if not worst_resid < tol:
+                        unmet.append(
+                            f"(4) identity_residual {worst_resid:.3e} >= {tol:.0e} "
+                            f"(point {resid:.3e}, worst replicate {resid_repl})")
                     if abs(T_E) <= 1e-6:
                         unmet.append("T_E is not bounded away from 0 (design 8.2.2)")
                     nu_share = None if unmet else nu / T_E
@@ -923,7 +985,14 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                         "all_arms_beat_constant_on_E": all_beat,
                         "const_floor_E": floor_E,
                         "arms_quarantined_8_4_1": ";".join(quarantined),
+                        # design 8.4.2 condition 3, from stats.t_e_gate
+                        "T_E_ci_low": gate.get("ci_low"),
+                        "T_E_ci_high": gate.get("ci_high"),
+                        "T_E_ci_method": gate.get("ci_method"),
+                        "T_E_gate_passes": bool(gate.get("passes")),
+                        "n_bootstrap_units": gate.get("n_units"),
                         "identity_residual": resid,
+                        "identity_residual_max_replicate": resid_repl,
                         "n_eval": int(E.size),
                         "matched_train_pairs": int(fentry["matched_train_pair_count"]),
                         "deficit_frac": float(fentry["matching"]["deficit_frac"]),
