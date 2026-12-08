@@ -621,7 +621,9 @@ The count is unchanged from the approved 36, so the α structure the researcher 
 
 ### 7.5 RQ5 — rank stability
 
-Within each dataset, rank the 6 settings by mean MSE under each regime, then compute **Kendall τ** between regime pairs (random↔cold-drug, random↔cold-target, cold-drug↔cold-target) and count pairwise reversals. This is the direct Davis/KIBA analogue of #57's τ analysis, with bootstrap CIs on τ obtained from § 7.1's resamples. τ over 6 items is coarse; the reversal *count* is reported alongside, as #57 does.
+**Which settings are ranked — pinned in revision 5**, for the same reason as § 7.3: τ depends on the set being ranked, so the set may not be chosen after seeing the ranks. **τ is computed over the 7 trainable settings** `M1_deepdta, M2_graphdta, M3_mlp, C1a_rf_ecfp, C1b_rf_ecfp_aac, C2_ligand_only, C3_target_only`. **`Z1_constant` and `Z2_nn_copy` are excluded** and drawn as reference lines instead: `Z1`'s MSE is the constant-predictor floor itself, so its position is fixed by construction and including it would inflate τ (it cannot reverse against anything), and `Z2` does not train, so it has no architecture to rank in #57's sense.
+
+Within each dataset, rank those 7 settings by mean MSE under each regime, then compute **Kendall τ** between regime pairs (random↔cold-drug, random↔cold-target, cold-drug↔cold-target) and count pairwise reversals. This is the direct Davis/KIBA analogue of #57's τ analysis, with bootstrap CIs on τ obtained from § 7.1's resamples. τ over 6 items is coarse; the reversal *count* is reported alongside, as #57 does.
 
 ---
 
@@ -980,7 +982,7 @@ All comfortably under the locked 4 GB VRAM ceiling.
 | **Main grid GPU** | | **150 GPU runs** | | **825 min ≈ 13.8 h** |
 | **Main grid CPU** | | 30 RF runs | | 495 min ≈ 8.3 h (concurrent) |
 
-**HPO — 6 settings × 2 datasets × 3 regimes × 12 trials = 432 trials.** Trials at 25 % epochs; KIBA trials on a 40 % training subsample.
+**HPO — 6 settings × 2 datasets × 3 regimes × 12 trials = 432 trials.** ~~Trials at 25 % epochs; KIBA trials on a 40 % training subsample.~~ **Revision 4: trials run the full 150-epoch budget with patience 15, a 30-epoch floor and an ASHA pruner, on the whole training subset (§ 6.4, E4). The per-trial costs in the table below are therefore obsolete — they are superseded by § 9.0.5 and must be recomputed from the § 9.0.3 calibration, not from this table.**
 
 | Dataset | Setting | trials | min/trial | subtotal |
 |---|---|---|---|---|
