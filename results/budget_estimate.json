@@ -40,6 +40,57 @@
   "total_gpu_hours_measured_part": 48.11,
   "total_cpu_hours_measured_part": 2.54,
   "cells_without_a_measured_rate": [],
+  "early_stopping_evidence": {
+    "n_runs_with_the_epoch_floor": 4,
+    "runs": [
+      {
+        "run_id": "davis_a5-C1_f0_cold_M3_mlp_20261208013911_eb67dfd_VERIFY",
+        "dataset": "davis",
+        "regime": "a5-C1",
+        "setting": "M3_mlp",
+        "epochs_run": 64,
+        "max_epochs": 150,
+        "best_epoch": 49,
+        "fraction_of_budget_used": 0.4267
+      },
+      {
+        "run_id": "davis_a5-C1_f0_warm_M3_mlp_20261208013847_eb67dfd_VERIFY",
+        "dataset": "davis",
+        "regime": "a5-C1",
+        "setting": "M3_mlp",
+        "epochs_run": 69,
+        "max_epochs": 150,
+        "best_epoch": 54,
+        "fraction_of_budget_used": 0.46
+      },
+      {
+        "run_id": "davis_colddrug_f0_M3_mlp_20261208013822_eb67dfd_VERIFY",
+        "dataset": "davis",
+        "regime": "colddrug",
+        "setting": "M3_mlp",
+        "epochs_run": 68,
+        "max_epochs": 150,
+        "best_epoch": 53,
+        "fraction_of_budget_used": 0.4533
+      },
+      {
+        "run_id": "davis_random_f0_M3_mlp_20261208013737_eb67dfd_VERIFY",
+        "dataset": "davis",
+        "regime": "random",
+        "setting": "M3_mlp",
+        "epochs_run": 141,
+        "max_epochs": 150,
+        "best_epoch": 126,
+        "fraction_of_budget_used": 0.94
+      }
+    ],
+    "mean_fraction_of_budget_used": 0.57,
+    "settings_covered": [
+      "M3_mlp"
+    ],
+    "caveat": "measured only on the settings/datasets listed in settings_covered; for every other cell the overstatement of the full-budget figure is NOT MEASURED YET and must not be guessed"
+  },
+  "total_gpu_hours_scaled_by_measured_early_stopping": 27.42,
   "caveats": [
     "neural minutes assume the FULL epoch budget; early stopping (never before epoch 30) usually ends a run sooner, so the neural figures are upper bounds",
     "every number here is derived from a measured rate; cells listed in `cells_without_a_measured_rate` are EXCLUDED, so the total is a lower bound with a named gap",

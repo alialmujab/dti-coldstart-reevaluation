@@ -157,6 +157,44 @@ def main(argv=None) -> int:
         "cpu_hours_measured_part": round(hpo_cpu / 60.0, 2),
     }
 
+    # ---- how much the "full budget" upper bound overstates a real run.
+    # Measured, not guessed: every finished run in runs/ records `epochs_run` and the
+    # `max_epochs` it was allowed, so the ratio is observable. Runs made BEFORE the
+    # design 6.5 epoch floor existed are excluded, because the floor changes the rule.
+    import aggregate as agg
+
+    ev = []
+    allruns = agg.collect_runs(include_quick=False, include_measure=True,
+                               include_verify=True)
+    if not allruns.is_empty():
+        for p in sorted(Path(repo_path("runs")).glob("*/metrics.json")):
+            try:
+                m = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            c = m.get("cost") or {}
+            if not c.get("epochs_run") or not c.get("max_epochs"):
+                continue
+            if not c.get("min_epochs_before_early_stop"):
+                continue            # pre-floor run: its stopping rule is superseded
+            ev.append({"run_id": m["run_id"], "dataset": m["dataset"],
+                       "regime": m["regime"], "setting": m["setting"],
+                       "epochs_run": int(c["epochs_run"]),
+                       "max_epochs": int(c["max_epochs"]),
+                       "best_epoch": c.get("best_epoch"),
+                       "fraction_of_budget_used": round(
+                           c["epochs_run"] / c["max_epochs"], 4)})
+    early = {
+        "n_runs_with_the_epoch_floor": len(ev),
+        "runs": ev,
+        "mean_fraction_of_budget_used": (round(
+            sum(e["fraction_of_budget_used"] for e in ev) / len(ev), 4) if ev else None),
+        "settings_covered": sorted({e["setting"] for e in ev}),
+        "caveat": "measured only on the settings/datasets listed in settings_covered; "
+                  "for every other cell the overstatement of the full-budget figure is "
+                  "NOT MEASURED YET and must not be guessed",
+    }
+
     total_gpu = sum(v.get("gpu_hours_measured_part", 0.0) for v in blocks.values())
     total_cpu = sum(v.get("cpu_hours_measured_part", 0.0) for v in blocks.values())
     report = {
@@ -171,6 +209,10 @@ def main(argv=None) -> int:
         "total_gpu_hours_measured_part": round(total_gpu, 2),
         "total_cpu_hours_measured_part": round(total_cpu, 2),
         "cells_without_a_measured_rate": missing,
+        "early_stopping_evidence": early,
+        "total_gpu_hours_scaled_by_measured_early_stopping": (
+            round(total_gpu * early["mean_fraction_of_budget_used"], 2)
+            if early["mean_fraction_of_budget_used"] else None),
         "caveats": [
             "neural minutes assume the FULL epoch budget; early stopping (never before "
             "epoch 30) usually ends a run sooner, so the neural figures are upper "
