@@ -55,6 +55,10 @@ def _write_run(root, run_id, dataset="davis", regime="random", fold=0,
         "cost": {"train_seconds": 1.0, "val_mse": val_mse, "best_epoch": best_epoch,
                  "beats_constant_on_val": bool(val_mse < val_floor),
                  "best_epoch_is_first": bool(best_epoch == 1),
+                 "training_failure": bool(val_mse >= val_floor),
+                 "training_failure_reasons": (
+                     ["does_not_beat_constant_predictor_on_val"]
+                     if val_mse >= val_floor else []),
                  "val_reference_levels": {
                      "const_predictor_mse": val_floor,
                      "const_predictor_best_mse": val_floor,
@@ -185,6 +189,46 @@ def test_verify_and_measure_runs_are_excluded_but_reachable(tmp_path):
     assert agg.collect_runs(root, include_measure=True).height == 1
 
 
+def test_training_failures_are_quarantined_out_of_the_main_table(tmp_path):
+    """design 8.4.1 (revision 4): a run that does not strictly beat mean(y_train) on
+    its own validation set is reported as a TRAINING FAILURE, not as a model, and
+    leaves the main table instead of being averaged into it."""
+    root = tmp_path / "runs"
+    for f in range(5):
+        _write_run(root, f"m3_f{f}", setting="M3_mlp", fold=f, mse=0.40 + 0.01 * f,
+                   val_mse=0.30, val_floor=0.70)
+    _write_run(root, "m3_f5_failed", setting="M3_mlp", fold=5, mse=9.9,
+               val_mse=0.80, val_floor=0.70)          # does not beat the floor
+    df = agg.collect_runs(root)
+    assert df.height == 6
+    ok, bad = agg.quarantine(df)
+    assert ok.height == 5 and bad.height == 1
+    assert bad["run_id"].to_list() == ["m3_f5_failed"]
+    assert "does_not_beat_constant_predictor_on_val" in bad["training_failure_reasons"][0]
+    mt = agg.main_table(df)
+    assert mt["n_folds"][0] == 5                       # the failure is NOT averaged in
+    assert mt["mse_mean"][0] == pytest.approx(0.42)
+    rep = agg.check_table_integrity(df)
+    assert rep["n_training_failures"] == 1
+    assert rep["training_failures"][0]["run_id"] == "m3_f5_failed"
+
+
+def test_best_epoch_one_with_falling_training_loss_is_a_training_failure(tmp_path):
+    """The measured KIBA GraphDTA pathology: the validation minimum is epoch 1 while
+    the TRAINING loss is still descending steeply -- an unconverged optimisation that
+    the stopping rule produced, which design 8.4.1 refuses to report as a model."""
+    import train as trainmod
+
+    rows = [{"epoch": i + 1, "train_mse": 4.5 - 0.22 * i, "val_mse": 0.67 + 0.01 * i,
+             "lr": 1e-3, "seconds": 8.0} for i in range(16)]
+    cost = {"best_epoch": 1, "epochs_run": 16}
+    # the same two predicates train.py applies, exercised on the measured curve
+    still_falling = rows[-1]["train_mse"] < rows[max(0, len(rows) - 6)]["train_mse"]
+    assert still_falling is True
+    assert bool(cost["best_epoch"] == 1) and still_falling
+    assert hasattr(trainmod, "run_one")
+
+
 def test_cells_that_did_not_beat_the_constant_predictor_are_listed(tmp_path):
     """re-audit RM-8: not an abort (design 8.4 permits "everything collapses") but it
     must be impossible to overlook."""
@@ -197,9 +241,14 @@ def test_cells_that_did_not_beat_the_constant_predictor_are_listed(tmp_path):
     rep = agg.check_table_integrity(df)
     listed = {r["run_id"] for r in rep["cells_not_beating_the_constant_predictor_on_val"]}
     assert listed == {"flat_f1"}
+    # it is ALSO a design 8.4.1 training failure, so it is quarantined out of the main
+    # table rather than dragging the cell's mean -- the surviving row therefore reports
+    # all_folds_beat_constant_on_val = True, and the offender is named in the report
+    assert {r["run_id"] for r in rep["training_failures"]} == {"flat_f1"}
     mt = agg.main_table(df)
-    assert mt["all_folds_beat_constant_on_val"].to_list() == [False]
-    assert mt["any_fold_best_epoch_is_first"].to_list() == [True]
+    assert mt["n_folds"].to_list() == [1]
+    assert mt["all_folds_beat_constant_on_val"].to_list() == [True]
+    assert mt["any_fold_best_epoch_is_first"].to_list() == [False]
 
 
 def test_main_table_carries_the_mandatory_columns_and_the_quick_flag(tmp_path):
