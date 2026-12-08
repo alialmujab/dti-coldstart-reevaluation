@@ -694,14 +694,31 @@ def test_bootstrap_rows_carry_the_interval_into_the_contract(tmp_path):
     assert S.stats_csv_contract()["columns"] == S.STATS_COLUMNS
 
 
-def test_nothing_in_this_module_writes_to_the_results_directory():
-    """CLAUDE.md / the task's rule: synthetic data must never produce results/stats.csv.
-    `write_stats_csv` is the only writer and it has no default path."""
+def test_the_output_path_is_always_explicit_and_results_stays_untouched(tmp_path):
+    """System rule 2 / the task's rule: synthetic data may never produce
+    `results/stats.csv`, and the grid has not been run, so that file must not exist.
+
+    Behavioural, not a grep: a row is actually written, the file is checked to land in
+    the tmp directory, and the repository's real results directory is checked both
+    before and after the call. The signature assertion is the guard that no future edit
+    can give `path` a default pointing at `results/`.
+    """
     import inspect
+    from pathlib import Path as _P
+
+    results_dir = _P(__file__).resolve().parent.parent / "results"
+    real = results_dir / "stats.csv"
+    assert not real.exists(), (
+        "results/stats.csv already exists although no grid run has produced one; "
+        "a statistics table without runs behind it would be fabricated")
 
     sig = inspect.signature(S.write_stats_csv)
     assert sig.parameters["path"].default is inspect.Parameter.empty
-    src = inspect.getsource(S)
-    assert 'repo_path("results")' not in src and "repo_path('results')" not in src
-    # the only writers are the two explicit-path helpers
-    assert src.count("write_csv(") == 1 and src.count("write_text(") == 1
+
+    out = tmp_path / "SYNTHETIC_elsewhere" / "stats.csv"
+    S.write_stats_csv([S.stats_row(analysis="grouped_bootstrap", metric="mse",
+                                   estimate=-0.08)], out)
+    assert out.is_file()
+    assert not real.exists()
+    # and no stray file appeared anywhere in results/
+    assert not list(results_dir.glob("stats*.csv"))
