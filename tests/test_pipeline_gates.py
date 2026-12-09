@@ -309,11 +309,13 @@ def test_main_table_carries_the_mandatory_columns_and_the_quick_flag(tmp_path):
     assert rep["incomplete_cells"] == []
 
 
-def test_integrity_flags_an_incomplete_cell(tmp_path):
+def test_integrity_refuses_an_incomplete_surviving_cell(tmp_path):
+    """audit A3-C2: this used to be a NOTE (`incomplete_cells`) while the table was
+    still written. A mean over a subset of the folds may not be published."""
     root = tmp_path / "runs"
     _write_run(root, "only_one_fold", fold=0)
-    rep = agg.check_table_integrity(agg.collect_runs(root))
-    assert rep["incomplete_cells"] and rep["incomplete_cells"][0]["expected"] == 5
+    with pytest.raises(SystemExit):
+        agg.check_table_integrity(agg.collect_runs(root))
 
 
 def test_resume_key_is_provenance_aware(tmp_path):

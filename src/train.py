@@ -468,10 +468,18 @@ def run_one(
     cells64 = M.cell_keys(bundle.drug_groups, bundle.target_groups)
     val_ref = M.reference_levels(y64[fold.val], cells64[fold.val], y64[fold.train])
     val_mse = res["cost"].get("val_mse")
+    const_val = float(val_ref["const_predictor_mse"])
+    margin = float(CFG["evaluation"].get("quarantine_margin_frac", 0.0))
     res["cost"]["val_reference_levels"] = val_ref
+    res["cost"]["quarantine_margin_frac"] = margin
+    # design 8.4.1 G4: the raw ratio is published so any reader can apply another
+    # threshold without re-running anything
+    res["cost"]["floor_ratio_val"] = (
+        None if val_mse is None or not np.isfinite(val_mse) or const_val <= 0
+        else float(val_mse / const_val))
     res["cost"]["beats_constant_on_val"] = (
         None if val_mse is None or not np.isfinite(val_mse)
-        else bool(val_mse < val_ref["const_predictor_mse"]))
+        else bool(val_mse < const_val * (1.0 - margin)))
     res["cost"]["best_epoch_is_first"] = (
         None if res["cost"].get("best_epoch") is None
         else bool(int(res["cost"]["best_epoch"]) == 1))
@@ -489,15 +497,33 @@ def run_one(
     # epoch is the first one while the TRAINING loss was still falling (the measured
     # KIBA GraphDTA pathology: val minimum at epoch 1, training MSE 4.53 -> 0.943 and
     # still descending, i.e. an unconverged optimisation the stopping rule produced).
+    # design 8.4.1 (revision 6) splits the criterion in two:
+    #   criterion 1 = the validation floor (best_val_mse vs mean(y_train), with margin)
+    #   criterion 2 = best_epoch == 1 AND the training loss was still falling
+    # `arm == "warm"` is EXEMPT FROM CRITERION 1 ONLY: design 8.2.3 deliberately
+    # breaks the match between the WARM arm's selection set (cold V(k)) and its
+    # evaluation set (warm E(k)), so a cold-validation floor test is structurally
+    # invalid for that arm alone -- whether WARM is a model is decided by design 8.4.2
+    # condition 1 on E(k). Criterion 2 applies to every arm, since it depends on no
+    # distributional match.
     tf_reasons = []
-    if res["cost"]["beats_constant_on_val"] is False:
+    warm_exempt = (arm == "warm")
+    if res["cost"]["beats_constant_on_val"] is False and not warm_exempt:
         tf_reasons.append("does_not_beat_constant_predictor_on_val")
+    if res["cost"]["beats_constant_on_val"] is False and warm_exempt:
+        res["cost"]["criterion1_exempt_warm_arm"] = True
+        log.info("design 8.4.1: the WARM arm is exempt from criterion 1 (cold "
+                 "validation set, warm evaluation -- design 8.2.3); floor_ratio_val "
+                 "%.4f is reported as a diagnostic and 8.4.2 condition 1 decides on "
+                 "E(k)", res["cost"]["floor_ratio_val"] or float("nan"))
     if (res["cost"].get("best_epoch_is_first")
             and res["cost"].get("train_mse_still_falling")):
         tf_reasons.append("best_epoch_is_first_while_training_loss_still_falling")
     res["cost"]["training_failure"] = bool(tf_reasons)
     res["cost"]["training_failure_reasons"] = tf_reasons
-    res["cost"]["training_failure_design_ref"] = "design.md 8.4.1 (revision 4)"
+    res["cost"]["flagged_by_criterion2"] = bool(
+        "best_epoch_is_first_while_training_loss_still_falling" in tf_reasons)
+    res["cost"]["training_failure_design_ref"] = "design.md 8.4.1 (revision 6)"
     if tf_reasons:
         log.error("TRAINING FAILURE (design 8.4.1): %s -- this run is quarantined out "
                   "of the main table and out of every A5 decomposition", tf_reasons)

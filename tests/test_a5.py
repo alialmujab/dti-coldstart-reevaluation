@@ -399,19 +399,37 @@ def test_decompose_really_runs_and_the_identity_holds(tmp_path, a5cfg):
     assert r["const_floor_mse_E"] > 0 and r["noise_floor_mse_E"] >= 0
 
 
-def _three_arm_runs(root, E, y, preds, setting, params=None):
+def _three_arm_runs(root, E, y, preds, setting, params=None, fold=0):
+    """Write the three A5 arms plus the parent main-grid cold run for one fold."""
     params = params or {"hidden": 512}
-    _fake_run(root, "A_cold", "davis", "a5-C1", 0, setting, "cold", E, y, preds[0],
-              params)
-    _fake_run(root, "B_warm", "davis", "a5-C1", 0, setting, "warm", E, y, preds[1],
-              params)
-    _fake_run(root, "C_full", "davis", "random", 0, setting, None, E, y, preds[2],
-              params)
-    cold_test = np.asarray(datamod.load_fold("davis", "colddrug", 0).test,
+    _fake_run(root, f"A_cold_f{fold}", "davis", "a5-C1", fold, setting, "cold", E, y,
+              preds[0], params)
+    _fake_run(root, f"B_warm_f{fold}", "davis", "a5-C1", fold, setting, "warm", E, y,
+              preds[1], params)
+    _fake_run(root, f"C_full_f{fold}", "davis", "random", fold, setting, None, E, y,
+              preds[2], params)
+    cold_test = np.asarray(datamod.load_fold("davis", "colddrug", fold).test,
                            dtype=np.int64)
     b = datamod.load_bundle("davis")
-    _fake_run(root, "D_coldmain", "davis", "colddrug", 0, setting, None, cold_test,
-              b.y[cold_test], b.y[cold_test] + 0.3, params)
+    _fake_run(root, f"D_coldmain_f{fold}", "davis", "colddrug", fold, setting, None,
+              cold_test, b.y[cold_test], b.y[cold_test] + 0.3, params)
+
+
+def _all_folds(root, setting, noise, a5cfg, seed=0):
+    """design 8.4.2 condition 5: the gate is decided on the bootstrap POOLED over the
+    three folds (42 units on Davis C1), so a fixture must write all of them."""
+    b = datamod.load_bundle("davis")
+    man = datamod.read_manifest("davis", "a5-C1")
+    rng = np.random.default_rng(seed)
+    for fentry in man["folds"]:
+        k = int(fentry["fold"])
+        E = np.asarray(fentry["eval_pairs"], dtype=np.int64)
+        y = b.y[E]
+        _three_arm_runs(root, E, y,
+                        [y + rng.normal(0, noise[0], E.size),
+                         y + rng.normal(0, noise[1], E.size),
+                         y + rng.normal(0, noise[2], E.size)],
+                        setting, fold=k)
 
 
 def test_nu_share_is_suppressed_when_the_T_E_interval_contains_zero(tmp_path, a5cfg):
@@ -425,30 +443,26 @@ def test_nu_share_is_suppressed_when_the_T_E_interval_contains_zero(tmp_path, a5
     """
     import a5_control as A5mod
 
-    man = datamod.read_manifest("davis", "a5-C1")
-    E = np.asarray(man["folds"][0]["eval_pairs"], dtype=np.int64)
-    b = datamod.load_bundle("davis")
-    y = b.y[E]
-    rng = np.random.default_rng(11)
-    good = y + rng.normal(0, 0.05, E.size)           # far below the floor on E(k)
     root = tmp_path / "runs"
-    # cold and full are statistically indistinguishable => T_E ~ 0
-    _three_arm_runs(root, E, y, [good + rng.normal(0, 0.01, E.size),
-                                 y + rng.normal(0, 0.04, E.size),
-                                 good + rng.normal(0, 0.01, E.size)],
-                    a5cfg["settings_map"]["M3"])
+    # cold and full are statistically indistinguishable => T_E ~ 0, all three arms far
+    # below the floor, all three folds present so the pooled n_units clears 30
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.05, 0.04, 0.05), a5cfg, seed=11)
     tab = A5mod.decompose(a5cfg, ["davis"], run_root=root,
                           out_csv=tmp_path / "d.csv")
+    assert tab.height == 3                                    # one row per fold
     r = tab.row(0, named=True)
-    assert r["all_arms_beat_constant_on_E"] is True          # condition 1 passes
-    assert r["arms_quarantined_8_4_1"] == ""                 # condition 2 passes
-    assert r["identity_residual"] < 1e-9                     # condition 4 passes
-    assert r["T_E_ci_method"].startswith(("BCa", "percentile"))
-    assert r["T_E_ci_low"] < 0.0 < r["T_E_ci_high"]           # the interval has zero
+    assert r["all_arms_beat_constant_on_E"] is True            # condition 1 passes
+    assert r["arms_flagged_criterion2"] == ""                  # condition 2 passes
+    assert r["parent_cold_cell_quarantined"] is False
+    assert r["identity_residual"] < 1e-9                       # condition 4 passes
+    assert r["n_bootstrap_units"] == 42                        # design 8.4.2 cond. 5
+    assert r["units_disjoint_across_folds"] is True
+    assert r["T_E_gate_scope"] == "pooled_over_folds"
+    assert r["T_E_ci_low"] < 0.0 < r["T_E_ci_high"]             # the interval has zero
     assert r["T_E_gate_passes"] is False
     assert r["nu_share"] is None
     assert "T_E" in r["nu_share_suppressed_reason"]
-    assert "(3)" in r["nu_share_suppressed_reason"]
+    assert "(3/5)" in r["nu_share_suppressed_reason"]
 
 
 def test_nu_share_is_published_when_all_four_conditions_hold(tmp_path, a5cfg):
@@ -456,24 +470,21 @@ def test_nu_share_is_published_when_all_four_conditions_hold(tmp_path, a5cfg):
     quarantine and an interval away from zero -> nu_share IS reported."""
     import a5_control as A5mod
 
-    man = datamod.read_manifest("davis", "a5-C1")
-    E = np.asarray(man["folds"][0]["eval_pairs"], dtype=np.int64)
-    b = datamod.load_bundle("davis")
-    y = b.y[E]
-    rng = np.random.default_rng(5)
     root = tmp_path / "runs"
-    _three_arm_runs(root, E, y, [y + rng.normal(0, 0.50, E.size),    # cold, worst
-                                 y + rng.normal(0, 0.25, E.size),    # warm
-                                 y + rng.normal(0, 0.05, E.size)],   # full, best
-                    a5cfg["settings_map"]["M3"])
-    r = A5mod.decompose(a5cfg, ["davis"], run_root=root,
-                        out_csv=tmp_path / "d2.csv").row(0, named=True)
+    # a clear ordering cold > warm > full, all below the floor, all three folds
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5)
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "d2.csv")
+    r = tab.row(0, named=True)
     assert r["all_arms_beat_constant_on_E"] is True
+    assert r["parent_cold_cell_quarantined"] is False
+    assert r["n_bootstrap_units"] == 42 and r["T_E_ci_method"].startswith("BCa")
     assert r["T_E_gate_passes"] is True and r["T_E_ci_low"] > 0.0
     assert r["nu_share"] == pytest.approx(r["nu"] / r["T_E"])
     assert r["nu_share_suppressed_reason"] is None
     # the identity must hold for every bootstrap replicate, not only at the point
     assert r["identity_residual_max_replicate"] < 1e-9
+    # the floor ratios are published raw so another threshold needs no re-run
+    assert 0.0 < r["floor_ratio_E_full"] < r["floor_ratio_E_warm"] < 1.0
 
 
 def test_decompose_aborts_when_the_arms_differ_in_hyperparameters(tmp_path, a5cfg):

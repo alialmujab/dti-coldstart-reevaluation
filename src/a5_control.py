@@ -776,6 +776,9 @@ def _preds_on(run_dir: Path, pair_ids: np.ndarray) -> np.ndarray:
     return np.asarray([order[int(p)] for p in pair_ids], dtype=np.float64)
 
 
+MIN_BOOTSTRAP_UNITS = 30          # design 8.4.2 condition 5 (revision 6)
+
+
 def _t_e_gate(ds: str, control: str, E: np.ndarray, bundle, root: Path,
               cold: dict, warm: dict, full: dict, tol: float, log) -> dict:
     """design 8.4.2 condition 3, decided by `stats.t_e_gate` -- a real grouped
@@ -811,6 +814,104 @@ def _t_e_gate(ds: str, control: str, E: np.ndarray, bundle, root: Path,
     g["identity_residual_point"] = out["identity_residual_point"]
     g["identity_residual_max_replicate"] = out["identity_residual_max_replicate"]
     g["n_units"] = out["n_units"]
+    g["n_pairs"] = out["n_pairs"]
+    g["T_E_point"] = float(out["T_E"].estimate)
+    # design 8.4.2 condition 3 (revision 6): a PERCENTILE interval never authorises the
+    # gate. BCa is what the condition names; when the acceleration cannot be computed
+    # the percentile interval is reported descriptively and the gate fails.
+    method = str(g.get("ci_method") or "")
+    g["percentile_ci_low"] = getattr(out["T_E"], "percentile_ci", (None, None))[0]
+    g["percentile_ci_high"] = getattr(out["T_E"], "percentile_ci", (None, None))[1]
+    if g.get("passes") and not method.startswith("BCa"):
+        g["passes"] = False
+        g["reason"] = ("bca_unavailable_percentile_only: design 8.4.2 condition 3 "
+                       f"requires a BCa interval; `{method}` is reported descriptively "
+                       "only")
+    # design 8.4.2 condition 5 (revision 6)
+    if g.get("passes") and int(g["n_units"]) < MIN_BOOTSTRAP_UNITS:
+        g["passes"] = False
+        g["reason"] = (f"n_units = {g['n_units']} < {MIN_BOOTSTRAP_UNITS}: design "
+                       "8.4.2 condition 5 -- too few resampling units for a BCa "
+                       "interval to be trustworthy")
+    return g
+
+
+def _pooled_gate(ds: str, control: str, man: dict, setting: str, bundle, root: Path,
+                 df, tol: float, log) -> dict:
+    """design 8.4.2 condition 5 + § 7.1: the gate is decided on the bootstrap POOLED
+    OVER FOLDS, not per fold.
+
+    § 7.1 pools the per-pair predictions of the folds and resamples units once. The
+    designer verified that the A5 `E(k)` unit sets are disjoint across folds (the
+    parent folds are grouped on the entity), so pooling cannot count an entity twice;
+    per-fold `n_units` is far below 30 for every control (Davis C1: 14/14/14) while the
+    pooled counts are 42 / 136 / 226 / 1220. Per-fold `nu` / `delta` stay descriptive
+    (they are needed for the § 8.2.2 identity check); only the pooled interval decides.
+    """
+    Es, cold_p, warm_p, full_p, units = [], [], [], [], []
+    cold_regime = parent_regime_key(control)
+    g_all = (bundle.drug_groups if control == "C1" else bundle.target_groups)
+    for fentry in man["folds"]:
+        k = int(fentry["fold"])
+        E = np.asarray(fentry["eval_pairs"], dtype=np.int64)
+
+        def pick(regime_, arm_=None):
+            sel = df.filter((pl.col("dataset") == ds) & (pl.col("regime") == regime_)
+                            & (pl.col("fold") == k) & (pl.col("setting") == setting)
+                            & (pl.col("split") == "test"))
+            if arm_ is not None:
+                sel = sel.filter(pl.col("arm") == arm_)
+            return None if sel.is_empty() else sel.row(0, named=True)
+
+        src = fentry["arms"]["cold"]["source"]
+        cold = pick(f"a5-{control}", "cold") if src == "train" else pick(cold_regime)
+        warm, full = pick(f"a5-{control}", "warm"), pick("random")
+        if not (cold and warm and full):
+            continue
+        Es.append(E)
+        cold_p.append(_preds_on(root / cold["run_dir"], E))
+        warm_p.append(_preds_on(root / warm["run_dir"], E))
+        full_p.append(_preds_on(root / full["run_dir"], E))
+        units.append(g_all[E])
+    if not Es:
+        return {"passes": False, "reason": "no complete fold-cell available for the "
+                                           "pooled inference", "n_units": 0}
+    E_all = np.concatenate(Es)
+    u_all = np.concatenate(units)
+    per_fold_units = [int(np.unique(u).size) for u in units]
+    pooled_units = int(np.unique(u_all).size)
+    if pooled_units != sum(per_fold_units):
+        log.warning("the pooled unit count (%d) differs from the sum over folds (%s): "
+                    "an entity appears in more than one fold's E(k)", pooled_units,
+                    per_fold_units)
+    try:
+        import stats as S
+
+        out = S.a5_fold_inference(bundle.y[E_all].astype(np.float64),
+                                  np.concatenate(cold_p), np.concatenate(warm_p),
+                                  np.concatenate(full_p), u_all, alpha=0.05)
+    except Exception as exc:
+        return {"passes": False, "reason": f"the pooled T_E bootstrap failed: {exc!r}",
+                "n_units": pooled_units}
+    g = dict(out["t_e_gate"])
+    g.update({"n_units": out["n_units"], "n_pairs": out["n_pairs"],
+              "T_E_point": float(out["T_E"].estimate),
+              "identity_residual_point": out["identity_residual_point"],
+              "identity_residual_max_replicate": out["identity_residual_max_replicate"],
+              "per_fold_units": per_fold_units,
+              "units_disjoint_across_folds": pooled_units == sum(per_fold_units),
+              "scope": "pooled_over_folds"})
+    method = str(g.get("ci_method") or "")
+    pc = getattr(out["T_E"], "percentile_ci", (None, None))
+    g["percentile_ci_low"], g["percentile_ci_high"] = pc[0], pc[1]
+    if g.get("passes") and not method.startswith("BCa"):
+        g["passes"] = False
+        g["reason"] = ("bca_unavailable_percentile_only: design 8.4.2 condition 3 "
+                       f"requires a BCa interval; `{method}` is descriptive only")
+    if g.get("passes") and int(g["n_units"]) < MIN_BOOTSTRAP_UNITS:
+        g["passes"] = False
+        g["reason"] = (f"pooled n_units = {g['n_units']} < {MIN_BOOTSTRAP_UNITS}: "
+                       "design 8.4.2 condition 5")
     return g
 
 
@@ -860,6 +961,21 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                 log.warning("%s/%s manifest missing -- skipped", ds, regime)
                 continue
             cold_regime = parent_regime_key(control)
+            root0 = Path(run_root or repo_path("runs"))
+            # design 8.4.2 conditions 3 and 5 are decided ONCE per (dataset, control,
+            # setting) on the bootstrap pooled over folds (section 7.1), because the
+            # per-fold unit counts are far below the 30-unit floor
+            pooled = {s: _pooled_gate(ds, control, man, s, b, root0, df, tol, log)
+                      for s in settings}
+            # design 8.4.2 condition 2 (revision 6): the PARENT main-grid cold cell of
+            # this (dataset, setting) must not be quarantined by 8.4.1
+            parent_q = {}
+            for s in settings:
+                sub = df.filter((pl.col("dataset") == ds)
+                                & (pl.col("regime") == cold_regime)
+                                & (pl.col("setting") == s))
+                _, bad = agg.quarantine(sub) if not sub.is_empty() else (sub, sub)
+                parent_q[s] = (not sub.is_empty()) and bad.height > 0
             for fentry in man["folds"]:
                 k = int(fentry["fold"])
                 E = np.asarray(fentry["eval_pairs"], dtype=np.int64)
@@ -932,29 +1048,48 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     # not exist, so nu_share is null in every table, figure and draft
                     # until it does.
                     floor_E = ref["const_predictor_mse"]
-                    beats = {"cold": m_cold < floor_E, "warm": m_warm < floor_E,
-                             "full": m_full < floor_E}
+                    # design 8.4.2 condition 1 (revision 6): the SAME 1 % margin as
+                    # 8.4.1, so the two gates cannot disagree about "beats the floor"
+                    margin = float(CFG["evaluation"].get("quarantine_margin_frac", 0.0))
+                    thresh = floor_E * (1.0 - margin)
+                    beats = {"cold": m_cold < thresh, "warm": m_warm < thresh,
+                             "full": m_full < thresh}
+                    ratios = {"cold": m_cold / floor_E, "warm": m_warm / floor_E,
+                              "full": m_full / floor_E}
                     all_beat = all(beats.values())
-                    quarantined = [a for a, r in (("cold", cold), ("warm", warm),
-                                                  ("full", full))
-                                   if bool(r.get("training_failure"))]
+                    # condition 2 (revision 6, rewritten): the parent cold CELL must not
+                    # be quarantined, and no arm of THIS row may carry criterion 2
+                    crit2 = [a for a, r in (("cold", cold), ("warm", warm),
+                                            ("full", full))
+                             if bool(r.get("training_failure"))
+                             and "best_epoch_is_first" in str(
+                                 r.get("training_failure_reasons") or "")]
+                    quarantined = crit2
                     # design 8.4.2 condition 3 is a grouped-bootstrap interval on T_E,
                     # NOT the existence of a file. Checking `src/stats.py.is_file()`
                     # (as this did) opened the gate the moment the module was committed
                     # and would have published nu_share with no inference behind it.
-                    gate = _t_e_gate(ds, control, E, b, root, cold, warm, full,
-                                     tol, log)
+                    gate = pooled.get(setting) or {"passes": False,
+                                                   "reason": "no pooled inference"}
                     unmet = []
                     if not all_beat:
                         unmet.append(
                             "(1) arm(s) " + ",".join(a for a, v in beats.items() if not v)
-                            + f" do not strictly beat the constant predictor on E(k) "
-                              f"(floor {floor_E:.6f})")
-                    if quarantined:
-                        unmet.append("(2) arm(s) " + ",".join(quarantined)
-                                     + " are quarantined by design 8.4.1")
+                            + f" do not beat the constant predictor on E(k) by the "
+                              f"{margin:.0%} margin (floor {floor_E:.6f}, threshold "
+                              f"{thresh:.6f}, ratios "
+                            + ", ".join(f"{a}={r:.4f}" for a, r in ratios.items()) + ")")
+                    if parent_q.get(setting):
+                        unmet.append(
+                            f"(2) the parent main-grid {cold_regime} cell of "
+                            f"{ds}/{setting} is quarantined by design 8.4.1")
+                    if crit2:
+                        unmet.append("(2) arm(s) " + ",".join(crit2)
+                                     + " are flagged by design 8.4.1 criterion 2 "
+                                       "(best epoch 1 with the training loss still "
+                                       "falling)")
                     if not gate["passes"]:
-                        unmet.append("(3) " + gate["reason"])
+                        unmet.append("(3/5) " + str(gate.get("reason")))
                     resid_repl = gate.get("identity_residual_max_replicate")
                     # the identity must hold for EVERY bootstrap replicate, not only at
                     # the point estimate: a point-only check passes even if each
@@ -984,13 +1119,27 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                         "arm_beats_constant_on_E_full": beats["full"],
                         "all_arms_beat_constant_on_E": all_beat,
                         "const_floor_E": floor_E,
+                        "quarantine_margin_frac": margin,
+                        "floor_ratio_E_cold": ratios["cold"],
+                        "floor_ratio_E_warm": ratios["warm"],
+                        "floor_ratio_E_full": ratios["full"],
+                        "parent_cold_cell_quarantined": bool(parent_q.get(setting)),
+                        "arms_flagged_criterion2": ";".join(crit2),
                         "arms_quarantined_8_4_1": ";".join(quarantined),
-                        # design 8.4.2 condition 3, from stats.t_e_gate
+                        # design 8.4.2 conditions 3 and 5, from the POOLED bootstrap
                         "T_E_ci_low": gate.get("ci_low"),
                         "T_E_ci_high": gate.get("ci_high"),
                         "T_E_ci_method": gate.get("ci_method"),
+                        "T_E_percentile_ci_low": gate.get("percentile_ci_low"),
+                        "T_E_percentile_ci_high": gate.get("percentile_ci_high"),
+                        "T_E_pooled_point": gate.get("T_E_point"),
                         "T_E_gate_passes": bool(gate.get("passes")),
+                        "T_E_gate_scope": gate.get("scope", "pooled_over_folds"),
                         "n_bootstrap_units": gate.get("n_units"),
+                        "n_bootstrap_units_per_fold": str(gate.get("per_fold_units")),
+                        "units_disjoint_across_folds": gate.get(
+                            "units_disjoint_across_folds"),
+                        "n_bootstrap_pairs": gate.get("n_pairs"),
                         "identity_residual": resid,
                         "identity_residual_max_replicate": resid_repl,
                         "n_eval": int(E.size),

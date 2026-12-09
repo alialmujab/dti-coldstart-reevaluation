@@ -214,7 +214,9 @@ def run(test_files: list[Path], tmp_root: Path) -> int:
                 except Skipped as exc:
                     n_skip += 1
                     print(f"  SKIP {path.stem}::{name}{label} ({exc})")
-                except Exception:
+                # SystemExit is a BaseException: the production code uses it for every
+                # hard gate, so an unexpected one must fail the TEST, not kill the run
+                except (Exception, SystemExit):
                     n_fail += 1
                     failures.append(f"{path.stem}::{name}{label}\n"
                                     + traceback.format_exc())

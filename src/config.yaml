@@ -108,6 +108,14 @@ tuning:                      # design 6, revised by design 6.4 (revision 4)
   subsample_seed: 777
 
 evaluation:
+  # design 8.4.1 G4 (revision 6): a cell is quarantined when
+  # best_val_mse >= const_val * (1 - margin), i.e. the band just BELOW the floor is
+  # quarantined too, because the risk being prevented is publishing a mean predictor
+  # as a model. The same margin is used by design 8.4.2 condition 1 on E(k), so the
+  # two gates cannot disagree about what "beats the floor" means. Every run also
+  # records the raw floor_ratio = best_val_mse / const_val so a reader can apply a
+  # different threshold without re-running anything.
+  quarantine_margin_frac: 0.01
   ci_validation_subsample: 2000   # design 1.3: O(n log n) vs O(n^2) check size
   ci_validation_seed: 4242
   bootstrap_resamples: 10000      # design 7.1 (used by stats, not by train.py)
