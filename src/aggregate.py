@@ -245,18 +245,38 @@ def cell_is_done(done: dict, key: tuple, git_commit: str | None = None,
     return True
 
 
-def quarantine(df: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """design 8.4.1 (revision 4): split off the training failures.
+CELL_GROUP = ["dataset", "regime", "arm", "setting", "split"]
 
-    A cell that does not beat `mean(y_train)` on its own validation set -- or whose
-    best epoch is the first while its training loss was still falling -- is reported
-    as a TRAINING FAILURE, not as a model. It leaves the main table and every A5
-    decomposition, and is re-run under the design 6.5 epoch floor.
+
+def quarantine(df: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """design 8.4.1: quarantine at **CELL** granularity, not per fold.
+
+    audit A3-C2: the per-fold version filtered rows and `main_table` then averaged
+    whatever survived. The criterion (`val MSE` against the validation floor) is
+    monotonically related to the cell's own error, so dropping the folds on the wrong
+    side of that threshold and averaging the rest is selection on the outcome: the
+    published mean is biased downward, the SD is computed over a non-random subset and
+    `n_folds` silently drops. Design 8.4.1 says a *cell* is quarantined, so one failing
+    fold removes the whole cell -- the per-fold detail is kept for
+    `results/training_failures.csv`.
     """
     if df.is_empty() or "training_failure" not in df.columns:
         return df, df.head(0)
-    ok = df.filter(~pl.col("training_failure").fill_null(False))
-    bad = df.filter(pl.col("training_failure").fill_null(False))
+    # `arm` is null for every main-grid row, and a null key never matches itself in a
+    # join, so the cell key is built on a filled copy
+    keyed = df.with_columns(pl.col("training_failure").fill_null(False),
+                            pl.col("arm").fill_null("-").alias("_arm"))
+    group = [c if c != "arm" else "_arm" for c in CELL_GROUP]
+    flagged = (keyed.group_by(group)
+                    .agg(pl.col("training_failure").any().alias("_cell_failed"),
+                         pl.col("training_failure").sum().alias("_n_failed_folds"),
+                         pl.len().alias("_n_folds_present")))
+    joined = keyed.join(flagged, on=group, how="left").drop("_arm")
+    ok = joined.filter(~pl.col("_cell_failed").fill_null(False)).drop(
+        ["_cell_failed", "_n_failed_folds", "_n_folds_present"])
+    bad = joined.filter(pl.col("_cell_failed").fill_null(False)).rename(
+        {"_n_failed_folds": "n_failed_folds_in_cell",
+         "_n_folds_present": "n_folds_present_in_cell"}).drop("_cell_failed")
     return ok, bad
 
 
@@ -379,6 +399,16 @@ def check_table_integrity(df: pl.DataFrame, splits_dir: Path | None = None,
             incomplete.append({"dataset": r["dataset"], "regime": r["regime"],
                                "setting": r["setting"], "arm": r["arm"],
                                "n_folds": r["n_folds"], "expected": want})
+    # audit A3-C2: a partial cell must be REFUSED, not noted. A mean over a subset of
+    # folds chosen by an outcome-correlated criterion is exactly what the quarantine
+    # must never produce; an incomplete cell is either still running (so aggregate
+    # later) or quarantined (so it must not appear at all).
+    if incomplete:
+        problems.append(
+            f"{len(incomplete)} surviving cell(s) have fewer folds than their "
+            f"manifest prescribes, e.g. {incomplete[:3]}. design 8.4.1 / audit A3-C2: "
+            "a published mean +- SD must cover every fold of the cell. Finish the "
+            "missing folds, or quarantine the whole cell.")
     # re-audit RM-8: cells where the model may have learned nothing. Not an abort --
     # "everything collapses" is a permitted conclusion (design 8.4) -- but it must be
     # impossible to overlook, which is why the offenders are listed here by name.
@@ -395,10 +425,21 @@ def check_table_integrity(df: pl.DataFrame, splits_dir: Path | None = None,
     rep = {"n_rows": df.height, "commits": commits, "n_commits": len(commits),
            "incomplete_cells": incomplete,
            # design 8.4.1: quarantined rows, named, with their reasons
-           "n_training_failures": int(failed.height),
+           # design 8.4.1 at CELL granularity: rows removed, and the cells they belong to
+           "n_training_failure_rows": int(failed.height),
+           "n_quarantined_cells": (
+               int(failed.select(CELL_GROUP).unique().height) if failed.height else 0),
+           "quarantined_cells": (
+               failed.group_by(CELL_GROUP).agg(
+                   pl.col("n_failed_folds_in_cell").max().alias("n_failed_folds"),
+                   pl.col("n_folds_present_in_cell").max().alias("n_folds_present"),
+                   pl.col("fold").sort().cast(pl.String).str.join(",").alias("folds"),
+                   pl.col("run_id").sort().str.join(";").alias("run_ids"),
+               ).to_dicts() if failed.height else []),
            "training_failures": (failed.select(
                ["run_id", "dataset", "regime", "setting", "arm", "fold", "val_mse",
-                "val_const_floor_mse", "training_failure_reasons"]).to_dicts()
+                "val_const_floor_mse", "training_failure_reasons",
+                "n_failed_folds_in_cell"]).to_dicts()
                if failed.height else []),
            "params_source_per_setting": per_setting,
            "n_dirty_rows": int(dirty_rows.height),
@@ -437,11 +478,12 @@ def main(argv=None) -> int:
     integrity = check_table_integrity(df, a.splits_dir, a.allow_dirty_rows)
     integrity["duplicates"] = duplicate_report(a.run_root, a.include_quick)
     integrity["provenance"] = run_provenance(a.run_root)
-    if integrity["n_training_failures"]:
+    if integrity["n_training_failure_rows"]:
         _, failed = quarantine(df)
         failed.write_csv(res / "training_failures.csv")
-        print(f"design 8.4.1: {integrity['n_training_failures']} run(s) are TRAINING "
-              f"FAILURES and are excluded from main_table.csv -- see "
+        print(f"design 8.4.1: {integrity['n_quarantined_cells']} CELL(S) quarantined "
+              f"({integrity['n_training_failure_rows']} run(s), including every fold "
+              f"of those cells) -- excluded from main_table.csv, detail in "
               f"{res / 'training_failures.csv'}")
     (res / "aggregate_integrity.json").write_text(
         json.dumps(integrity, indent=2, default=str), encoding="utf-8")

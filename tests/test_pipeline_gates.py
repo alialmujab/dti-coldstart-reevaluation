@@ -16,6 +16,7 @@ Covered here:
 """
 
 import json
+from pathlib import Path
 
 import numpy as np
 import polars as pl
@@ -189,28 +190,63 @@ def test_verify_and_measure_runs_are_excluded_but_reachable(tmp_path):
     assert agg.collect_runs(root, include_measure=True).height == 1
 
 
-def test_training_failures_are_quarantined_out_of_the_main_table(tmp_path):
-    """design 8.4.1 (revision 4): a run that does not strictly beat mean(y_train) on
-    its own validation set is reported as a TRAINING FAILURE, not as a model, and
-    leaves the main table instead of being averaged into it."""
+def test_the_quarantine_removes_the_whole_cell_not_the_failing_folds(tmp_path):
+    """audit A3-C2, with the auditor's own numbers.
+
+    A 5-fold cell whose folds 0 and 2 fail: the per-fold filter published
+    `n_folds = 3, mse_mean = 0.5000` while the honest five-fold mean is 0.6600 -- a
+    24 % optimistic bias, because the criterion is monotonically related to the error
+    being averaged. design 8.4.1 quarantines the CELL, so nothing is published.
+    """
+    root = tmp_path / "runs"
+    mses = [0.90, 0.40, 0.90, 0.50, 0.60]      # honest mean 0.66, survivors' mean 0.50
+    for f, m in enumerate(mses):
+        failed = f in (0, 2)
+        _write_run(root, f"m3_f{f}", setting="M3_mlp", fold=f, mse=m,
+                   val_mse=(0.80 if failed else 0.30), val_floor=0.70)
+    df = agg.collect_runs(root)
+    assert df.height == 5
+    assert float(np.mean(mses)) == pytest.approx(0.6600)          # honest mean
+    surviving = [m for f, m in enumerate(mses) if f not in (0, 2)]
+    assert float(np.mean(surviving)) == pytest.approx(0.5000)     # the biased mean
+
+    ok, bad = agg.quarantine(df)
+    assert ok.height == 0, "the whole cell must go, not just the failing folds"
+    assert bad.height == 5
+    assert set(bad["n_failed_folds_in_cell"].to_list()) == {2}
+    assert agg.main_table(df).height == 0                          # nothing published
+    rep = agg.check_table_integrity(df)
+    assert rep["n_training_failure_rows"] == 5
+    assert rep["n_quarantined_cells"] == 1
+    assert rep["quarantined_cells"][0]["n_failed_folds"] == 2
+    assert rep["quarantined_cells"][0]["n_folds_present"] == 5
+
+
+def test_a_clean_cell_is_unaffected_by_another_cells_quarantine(tmp_path):
     root = tmp_path / "runs"
     for f in range(5):
-        _write_run(root, f"m3_f{f}", setting="M3_mlp", fold=f, mse=0.40 + 0.01 * f,
+        _write_run(root, f"ok_f{f}", setting="M3_mlp", fold=f, mse=0.40 + 0.01 * f,
                    val_mse=0.30, val_floor=0.70)
-    _write_run(root, "m3_f5_failed", setting="M3_mlp", fold=5, mse=9.9,
-               val_mse=0.80, val_floor=0.70)          # does not beat the floor
+        _write_run(root, f"bad_f{f}", setting="C2_ligand_only", fold=f, mse=0.9,
+                   val_mse=(0.80 if f == 3 else 0.30), val_floor=0.70)
     df = agg.collect_runs(root)
-    assert df.height == 6
     ok, bad = agg.quarantine(df)
-    assert ok.height == 5 and bad.height == 1
-    assert bad["run_id"].to_list() == ["m3_f5_failed"]
-    assert "does_not_beat_constant_predictor_on_val" in bad["training_failure_reasons"][0]
+    assert set(ok["setting"].unique().to_list()) == {"M3_mlp"}
+    assert set(bad["setting"].unique().to_list()) == {"C2_ligand_only"}
     mt = agg.main_table(df)
-    assert mt["n_folds"][0] == 5                       # the failure is NOT averaged in
+    assert mt.height == 1 and mt["n_folds"][0] == 5
     assert mt["mse_mean"][0] == pytest.approx(0.42)
-    rep = agg.check_table_integrity(df)
-    assert rep["n_training_failures"] == 1
-    assert rep["training_failures"][0]["run_id"] == "m3_f5_failed"
+
+
+def test_integrity_REFUSES_a_cell_with_missing_folds(tmp_path):
+    """audit A3-C2: a partial cell used to be a NOTE; it must be a refusal."""
+    root = tmp_path / "runs"
+    for f in range(3):                      # 3 of the manifest's 5 folds
+        _write_run(root, f"m3_f{f}", setting="M3_mlp", fold=f, val_mse=0.30,
+                   val_floor=0.70)
+    df = agg.collect_runs(root)
+    with pytest.raises(SystemExit):
+        agg.check_table_integrity(df)
 
 
 def test_best_epoch_one_with_falling_training_loss_is_a_training_failure(tmp_path):
@@ -238,17 +274,24 @@ def test_cells_that_did_not_beat_the_constant_predictor_are_listed(tmp_path):
     df = agg.collect_runs(root)
     assert df.filter(pl.col("run_id") == "flat_f1")["beats_constant_on_val"][0] is False
     assert df.filter(pl.col("run_id") == "flat_f1")["best_epoch_is_first"][0] is True
-    rep = agg.check_table_integrity(df)
-    listed = {r["run_id"] for r in rep["cells_not_beating_the_constant_predictor_on_val"]}
-    assert listed == {"flat_f1"}
-    # it is ALSO a design 8.4.1 training failure, so it is quarantined out of the main
-    # table rather than dragging the cell's mean -- the surviving row therefore reports
-    # all_folds_beat_constant_on_val = True, and the offender is named in the report
-    assert {r["run_id"] for r in rep["training_failures"]} == {"flat_f1"}
-    mt = agg.main_table(df)
-    assert mt["n_folds"].to_list() == [1]
-    assert mt["all_folds_beat_constant_on_val"].to_list() == [True]
-    assert mt["any_fold_best_epoch_is_first"].to_list() == [False]
+    # Both runs belong to ONE cell, so design 8.4.1 quarantines the cell: nothing is
+    # published, and `check_table_integrity` additionally REFUSES the table because the
+    # surviving cell would be incomplete (audit A3-C2). Both facts are asserted.
+    ok, bad = agg.quarantine(df)
+    assert ok.height == 0 and set(bad["run_id"].to_list()) == {"good_f0", "flat_f1"}
+    assert agg.main_table(df).height == 0
+    # nothing survives, so there is no partial cell to refuse: the integrity check
+    # passes and the quarantine is what removed the cell
+    rep0 = agg.check_table_integrity(df)
+    assert rep0["problems"] == [] and rep0["n_quarantined_cells"] == 1
+    # the listing itself is still produced for a table that IS publishable
+    root2 = tmp_path / "runs2"
+    for f in range(5):
+        _write_run(root2, f"ok_f{f}", setting="M3_mlp", fold=f, val_mse=0.30,
+                   val_floor=0.70, best_epoch=40 + f)
+    rep = agg.check_table_integrity(agg.collect_runs(root2))
+    assert rep["cells_not_beating_the_constant_predictor_on_val"] == []
+    assert rep["n_quarantined_cells"] == 0
 
 
 def test_main_table_carries_the_mandatory_columns_and_the_quick_flag(tmp_path):
@@ -295,6 +338,72 @@ def test_measurement_runs_are_never_aggregated(tmp_path):
 
 
 # ------------------------------------------------------------------- the HPO gate
+def test_the_bootstrap_resamples_the_grouping_entity_not_the_raw_id(tmp_path):
+    """audit A3-C1: the gap was that no test asserted WHICH entity is resampled.
+
+    On `davis` × `coldtarget` the raw ids and the groups differ (442 vs 379 overall),
+    so a cell whose test fold contains several ids of one byte-identical sequence group
+    must yield FEWER clusters than ids. This builds two prediction sets over a real
+    cold-target test fold and asserts the unit count equals the number of distinct
+    `target_group`s, strictly below the number of distinct `target_id`s.
+    """
+    import polars as pl
+
+    import stats as S
+
+    b = datamod.load_bundle("davis")
+    fold = datamod.load_fold("davis", "coldtarget", 0)
+    idx = fold.test
+    n_ids = int(np.unique(b.target_ids[idx]).size)
+    n_groups = int(np.unique(b.target_groups[idx]).size)
+    assert n_groups < n_ids, (n_groups, n_ids)      # the two really do differ here
+
+    def write(dirname, noise):
+        d = tmp_path / dirname
+        d.mkdir(parents=True, exist_ok=True)
+        pl.DataFrame({
+            "split": ["test"] * idx.size,
+            "pair_id": idx.astype(np.int64).tolist(),
+            "drug_id": b.drug_ids[idx].astype(str).tolist(),
+            "target_id": b.target_ids[idx].astype(str).tolist(),
+            "drug_group": b.drug_groups[idx].astype(str).tolist(),
+            "target_group": b.target_groups[idx].astype(str).tolist(),
+            "y": b.y[idx].tolist(),
+            "y_pred": (b.y[idx] + noise).tolist(),
+            "is_censored": b.is_censored[idx].tolist(),
+        }).write_parquet(d / "predictions.parquet")
+        return d
+
+    da = write("A", 0.10)
+    db = write("B", 0.20)
+    out = S.paired_predictions([da], [db], unit="target")
+    assert out["unit"] == "target"
+    assert out["n_units"] == n_groups
+    assert out["n_units"] != n_ids
+    assert set(out["units"]) == set(b.target_groups[idx].astype(str))
+
+    # a legacy parquet without the group columns must RAISE, never fall back
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    pl.read_parquet(da / "predictions.parquet").drop(
+        ["drug_group", "target_group"]).write_parquet(legacy / "predictions.parquet")
+    with pytest.raises(ValueError):
+        S.paired_predictions([legacy], [legacy], unit="target")
+
+
+def test_every_prediction_writer_emits_the_group_columns():
+    """audit A3-C1: the columns must be there in the runs that already exist."""
+    import polars as pl
+
+    roots = sorted(Path(utils.repo_path("runs")).glob("*/predictions.parquet"))
+    assert roots, "no runs on disk to check"
+    for p in roots:
+        cols = pl.read_parquet(p).columns
+        if "_MEASURE" in p.parent.name:
+            continue                 # produced before the change; excluded from tables
+        assert "drug_group" in cols and "target_group" in cols, p.parent.name
+
+
 def test_resolve_params_aborts_without_an_hpo_entry():
     with pytest.raises(SystemExit):
         run_all.resolve_params("davis", "random", "M3_mlp", None, False)

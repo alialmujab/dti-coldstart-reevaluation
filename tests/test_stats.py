@@ -828,8 +828,13 @@ def _write_synthetic_run(tmp_path, name, y, f, drugs, targets, pair_ids,
 
     d = tmp_path / f"SYNTHETIC_{name}"
     d.mkdir(parents=True, exist_ok=True)
+    # audit A3-C1: the real predictions.parquet carries the GROUPING entity, because
+    # that is the resampling unit of design 7.1 step 2. The synthetic fixture mirrors
+    # the production schema; here the ids and the groups coincide, which is the case
+    # for davis|colddrug and kiba|coldtarget on the real data too.
     rows = {"split": ["test"] * len(y), "pair_id": list(pair_ids),
             "drug_id": list(drugs), "target_id": list(targets),
+            "drug_group": list(drugs), "target_group": list(targets),
             "y": [float(v) for v in y], "y_pred": [float(v) for v in f],
             "is_censored": [False] * len(y)}
     df = pl.DataFrame(rows, schema_overrides={"y": pl.Float64, "y_pred": pl.Float64,
