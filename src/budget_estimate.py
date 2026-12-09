@@ -191,8 +191,8 @@ def main(argv=None) -> int:
         "asha_regimes_without_their_own_measurement": [
             r for r in regimes if r not in measured_fracs],
         "asha_fallback_fraction_used_for_those": fallback,
-        "asha_source": str(ashap) if asha else "NOT MEASURED -> no pruning discount "
-                                               "applied (upper bound)",
+        "asha_sources": [p.name for p in asha_files] or
+                        ["NOT MEASURED -> no pruning discount applied (upper bound)"],
         "gpu_hours_measured_part": round(hpo_gpu / 60.0, 2),
         "cpu_hours_measured_part": round(hpo_cpu / 60.0, 2),
     }
@@ -241,7 +241,7 @@ def main(argv=None) -> int:
         "design_ref": "design.md 9.0 / 9.2 recomputed from measurement",
         "inputs": {"time_calibration": str(calp),
                    "time_calibration_git": cal.get("git_commit"),
-                   "asha_calibration": str(ashap) if asha else None},
+                   "asha_calibrations": [str(p) for p in asha_files]},
         "max_epochs": int(CFG["training"]["max_epochs"]),
         "min_epochs_before_early_stop": int(
             CFG["training"].get("min_epochs_before_early_stop", 0)),

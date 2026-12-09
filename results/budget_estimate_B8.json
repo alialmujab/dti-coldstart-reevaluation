@@ -3,7 +3,10 @@
   "inputs": {
     "time_calibration": "D:\\ResearchSystem\\projects\\dti-deep-learning\\experiment\\results\\time_calibration.json",
     "time_calibration_git": "99175e83d15f518ff84beb0a0befc17c26c5c546",
-    "asha_calibration": "D:\\ResearchSystem\\projects\\dti-deep-learning\\experiment\\results\\hpo_asha_calibration.json"
+    "asha_calibrations": [
+      "D:\\ResearchSystem\\projects\\dti-deep-learning\\experiment\\results\\hpo_asha_calibration.json",
+      "D:\\ResearchSystem\\projects\\dti-deep-learning\\experiment\\results\\hpo_asha_calibration_davis_random_M3.json"
+    ]
   },
   "max_epochs": 150,
   "min_epochs_before_early_stop": 30,
@@ -31,22 +34,52 @@
     "hpo": {
       "n_cells": 42,
       "trials_per_cell": 8,
-      "asha_epoch_fraction_measured": 0.245,
-      "asha_epoch_fraction_including_orphans": 0.2733,
-      "gpu_hours_including_orphan_epochs": 5.38,
-      "asha_source": "D:\\ResearchSystem\\projects\\dti-deep-learning\\experiment\\results\\hpo_asha_calibration.json",
-      "gpu_hours_measured_part": 4.82,
-      "cpu_hours_measured_part": 0.27
+      "asha_epoch_fraction_per_regime": {
+        "random": 0.3706,
+        "colddrug": 0.3706,
+        "coldtarget": 0.2733
+      },
+      "asha_measured_cells_per_regime": {
+        "coldtarget": {
+          "cell": "kiba_coldtarget_M2_graphdta",
+          "file": "hpo_asha_calibration.json",
+          "fraction": 0.2733,
+          "n_trials_failed": 1,
+          "includes_orphan_epochs": true
+        },
+        "random": {
+          "cell": "davis_random_M3_mlp",
+          "file": "hpo_asha_calibration_davis_random_M3.json",
+          "fraction": 0.3706,
+          "n_trials_failed": 0,
+          "includes_orphan_epochs": true
+        }
+      },
+      "asha_regimes_without_their_own_measurement": [
+        "colddrug"
+      ],
+      "asha_fallback_fraction_used_for_those": 0.3706,
+      "asha_sources": [
+        "hpo_asha_calibration.json",
+        "hpo_asha_calibration_davis_random_M3.json"
+      ],
+      "gpu_hours_measured_part": 6.66,
+      "cpu_hours_measured_part": 0.38
     }
   },
-  "total_gpu_hours_measured_part": 23.4,
-  "total_cpu_hours_measured_part": 1.14,
+  "total_gpu_hours_measured_part": 25.24,
+  "total_cpu_hours_measured_part": 1.25,
   "cells_without_a_measured_rate": [],
+  "measurement_coverage_caveats": [
+    "every per-epoch rate in results/time_calibration.json was measured on the RANDOM regime, fold 0 only -- the cold regimes have the same per-epoch cost but stop earlier, which is what `early_stopping_evidence` quantifies",
+    "C1b_rf_ecfp_aac was NEVER measured: its figure reuses the measured C1a_rf_ecfp fit, which differs only by the 20 AAC columns appended to the 2,048-bit fingerprint",
+    "the A5 arms are costed with the main-grid rate of the same setting; their training sets are smaller (N* <= N_parent), so those figures are upper bounds"
+  ],
   "early_stopping_evidence": {
     "n_runs_with_the_epoch_floor": 4,
     "runs": [
       {
-        "run_id": "davis_a5-C1_f0_cold_M3_mlp_20261208013911_eb67dfd_VERIFY",
+        "run_id": "davis_a5-C1_f0_cold_M3_mlp_20261209164755_61a8518_VERIFY",
         "dataset": "davis",
         "regime": "a5-C1",
         "setting": "M3_mlp",
@@ -56,7 +89,7 @@
         "fraction_of_budget_used": 0.4267
       },
       {
-        "run_id": "davis_a5-C1_f0_warm_M3_mlp_20261208013847_eb67dfd_VERIFY",
+        "run_id": "davis_a5-C1_f0_warm_M3_mlp_20261209164736_61a8518_VERIFY",
         "dataset": "davis",
         "regime": "a5-C1",
         "setting": "M3_mlp",
@@ -66,7 +99,7 @@
         "fraction_of_budget_used": 0.46
       },
       {
-        "run_id": "davis_colddrug_f0_M3_mlp_20261208013822_eb67dfd_VERIFY",
+        "run_id": "davis_colddrug_f0_M3_mlp_20261209164716_61a8518_VERIFY",
         "dataset": "davis",
         "regime": "colddrug",
         "setting": "M3_mlp",
@@ -76,7 +109,7 @@
         "fraction_of_budget_used": 0.4533
       },
       {
-        "run_id": "davis_random_f0_M3_mlp_20261208013737_eb67dfd_VERIFY",
+        "run_id": "davis_random_f0_M3_mlp_20261209164641_61a8518_VERIFY",
         "dataset": "davis",
         "regime": "random",
         "setting": "M3_mlp",
@@ -92,8 +125,8 @@
     ],
     "caveat": "measured only on the settings/datasets listed in settings_covered; for every other cell the overstatement of the full-budget figure is NOT MEASURED YET and must not be guessed"
   },
-  "total_gpu_hours_conservative_with_orphan_epochs": 23.96,
-  "total_gpu_hours_scaled_by_measured_early_stopping": 13.34,
+  "note_on_the_total": "the HPO figure already uses the orphan-inclusive (conservative) fraction of each measured cell, so this total IS the conservative one",
+  "total_gpu_hours_scaled_by_measured_early_stopping": 14.39,
   "caveats": [
     "neural minutes assume the FULL epoch budget; early stopping (never before epoch 30) usually ends a run sooner, so the neural figures are upper bounds",
     "every number here is derived from a measured rate; cells listed in `cells_without_a_measured_rate` are EXCLUDED, so the total is a lower bound with a named gap",
