@@ -406,6 +406,43 @@ def test_every_prediction_writer_emits_the_group_columns():
         assert "drug_group" in cols and "target_group" in cols, p.parent.name
 
 
+def test_the_three_alpha_barrier_holes_are_closed():
+    """audit A3-M1: three routes reached a published p-value without the design 7.3
+    checks. All three are attacked here from the same direction the auditor used."""
+    import stats as S
+
+    # route 1: a primary row with NO metric was whitelisted
+    with pytest.raises(ValueError):
+        S.stats_row(is_primary=True, metric=None, p_value=0.001)
+    ok = S.stats_row(is_primary=True, metric=S.PRIMARY_METRIC, p_value=0.001)
+    assert ok["metric"] == S.PRIMARY_METRIC
+
+    # route 2: strict=False accepted an undeclared pair and left no trace
+    row = {"family": "davis|random", "metric": S.PRIMARY_METRIC, "p_value": 0.001,
+           "is_primary": True, "setting_a": "M1_deepdta", "setting_b": "Z2_nn_copy"}
+    with pytest.raises(ValueError):
+        S.apply_multiplicity([dict(row)], strict=True)
+    out = S.apply_multiplicity([dict(row)], strict=False)[0]
+    assert out["reject_holm"] is True          # the computation still happens ...
+    assert out["strict_disabled"] is True      # ... but it is permanently marked
+    assert out["undeclared_pair"] is True and out["publishable"] is False
+    assert "pre-registered" in out["notes"]
+
+    # route 3: the correction primitives were unguarded
+    direct = S.holm_bonferroni([0.001] * 36)
+    assert all(r["unchecked_direct_call"] for r in direct)
+    assert all(r["publishable_only_via_apply_multiplicity"] for r in direct)
+    direct_bh = S.benjamini_hochberg([0.001] * 36)
+    assert all(r["unchecked_direct_call"] for r in direct_bh)
+    # and the checked path does NOT carry the stamp
+    declared = sorted(S.DECLARED_PAIRS)[0]
+    good = {"family": "davis|random", "metric": S.PRIMARY_METRIC, "p_value": 0.001,
+            "is_primary": True, "setting_a": declared[0], "setting_b": declared[1]}
+    checked = S.apply_multiplicity([good], strict=True)[0]
+    assert checked.get("strict_disabled") in (None, False)
+    assert checked["reject_holm"] is True
+
+
 def test_resolve_params_aborts_without_an_hpo_entry():
     with pytest.raises(SystemExit):
         run_all.resolve_params("davis", "random", "M3_mlp", None, False)

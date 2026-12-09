@@ -619,12 +619,19 @@ def compare_from_runs(run_dirs_a, run_dirs_b, regime: str, metrics=("mse", "ci")
 
 
 # ======================================================================= multiplicity
-def holm_bonferroni(pvals, labels=None, alpha: float = 0.05) -> list[dict]:
+def holm_bonferroni(pvals, labels=None, alpha: float = 0.05,
+                    _internal: bool = False) -> list[dict]:
     """design 7.3: Holm-Bonferroni step-down, the PRIMARY correction, within one cell.
 
     Adjusted p of the i-th smallest (1-based) is `max` over the prefix of
     `(m - i + 1) * p_i`, clipped at 1 (the monotone enforcement). Rejection is
     `p_adj <= alpha`, which is equivalent to the classic step-down stopping rule.
+
+    audit A3-M1 route 3: this primitive takes a bare list and has no metric, family or
+    tier check, so calling it directly on 36 CI p-values produced 36 "rejections" that
+    design 7.3.3 forbids. Every output row is therefore stamped
+    `publishable_only_via_apply_multiplicity = True` unless the caller is
+    `apply_multiplicity` itself, which has done the checks.
     """
     p = np.asarray(pvals, dtype=np.float64)
     m = p.size
@@ -643,14 +650,22 @@ def holm_bonferroni(pvals, labels=None, alpha: float = 0.05) -> list[dict]:
     adj[order] = adj_sorted
     return [{"label": labels[i], "p_value": float(p[i]), "p_adj_holm": float(adj[i]),
              "reject_holm": bool(adj[i] <= alpha), "family_size": int(m),
-             "alpha": float(alpha), "method": "holm-bonferroni"} for i in range(m)]
+             "alpha": float(alpha), "method": "holm-bonferroni",
+             "unchecked_direct_call": not _internal,
+             "publishable_only_via_apply_multiplicity": not _internal}
+            for i in range(m)]
 
 
-def benjamini_hochberg(pvals, labels=None, alpha: float = 0.05) -> list[dict]:
+def benjamini_hochberg(pvals, labels=None, alpha: float = 0.05,
+                       _internal: bool = False) -> list[dict]:
     """design 7.3: the BH-FDR view over all 36 tests, reported ALONGSIDE Holm.
 
     Adjusted p of the i-th smallest is the running minimum, from the largest downwards,
     of `m / i * p_i`, clipped at 1.
+
+    Like `holm_bonferroni`, this primitive performs no metric / family / tier check, so
+    its rows are stamped as unpublishable unless `apply_multiplicity` called it (audit
+    A3-M1 route 3).
     """
     p = np.asarray(pvals, dtype=np.float64)
     m = p.size
@@ -670,7 +685,10 @@ def benjamini_hochberg(pvals, labels=None, alpha: float = 0.05) -> list[dict]:
     adj[order] = adj_sorted
     return [{"label": labels[i], "p_value": float(p[i]), "p_adj_bh": float(adj[i]),
              "reject_bh": bool(adj[i] <= alpha), "family_size": int(m),
-             "alpha": float(alpha), "method": "benjamini-hochberg"} for i in range(m)]
+             "alpha": float(alpha), "method": "benjamini-hochberg",
+             "unchecked_direct_call": not _internal,
+             "publishable_only_via_apply_multiplicity": not _internal}
+            for i in range(m)]
 
 
 # ---------------------------------------------------------------------------------
@@ -814,13 +832,25 @@ def apply_multiplicity(rows: list[dict], alpha: float = 0.05,
                 "and consume no alpha (design 7.3.3). Set is_primary=False for this "
                 "row -- `bootstrap_rows` does it automatically.")
         pair = (r.get("setting_a"), r.get("setting_b"))
-        if strict and pair not in DECLARED_PAIRS:
-            raise ValueError(
-                f"row {i} is marked primary for the comparison {pair}, which is not one "
-                "of the 36 pre-registered tests of design 7.3.1 "
-                f"({sorted(DECLARED_PAIRS)}). A family resolved after the runs is not "
-                "pre-registered: report this comparison as secondary (no alpha), or as "
-                "post-hoc and exploratory per design 7.3.3.")
+        if pair not in DECLARED_PAIRS:
+            if strict:
+                raise ValueError(
+                    f"row {i} is marked primary for the comparison {pair}, which is not "
+                    "one of the 36 pre-registered tests of design 7.3.1 "
+                    f"({sorted(DECLARED_PAIRS)}). A family resolved after the runs is "
+                    "not pre-registered: report this comparison as secondary (no "
+                    "alpha), or as post-hoc and exploratory per design 7.3.3.")
+            # audit A3-M1 route 2: the escape hatch used to leave no trace, so a CSV
+            # could carry reject_holm=True for an undeclared pair and look identical to
+            # a pre-registered one. The row is now permanently marked.
+            r["strict_disabled"] = True
+            r["undeclared_pair"] = True
+            r["publishable"] = False
+            r["notes"] = "; ".join(x for x in [
+                r.get("notes"),
+                f"strict=False: {pair} is NOT one of the 36 pre-registered comparisons "
+                "of design 7.3.1, so this row is exploratory and must never enter a "
+                "published table"] if x)
         if r.get(p_key) is not None and np.isfinite(float(r[p_key])):
             prim.append(i)
     families: dict[str, list[int]] = {}
@@ -828,13 +858,13 @@ def apply_multiplicity(rows: list[dict], alpha: float = 0.05,
         families.setdefault(str(out[i].get(family_key)), []).append(i)
     for fam, idxs in families.items():
         for rec in holm_bonferroni([out[i][p_key] for i in idxs], labels=idxs,
-                                   alpha=alpha):
+                                   alpha=alpha, _internal=True):
             i = rec["label"]
             out[i]["p_adj_holm"] = rec["p_adj_holm"]
             out[i]["reject_holm"] = rec["reject_holm"]
             out[i]["family_size"] = rec["family_size"]
     for rec in benjamini_hochberg([out[i][p_key] for i in prim], labels=prim,
-                                  alpha=alpha):
+                                  alpha=alpha, _internal=True):
         i = rec["label"]
         out[i]["p_adj_bh"] = rec["p_adj_bh"]
         out[i]["reject_bh"] = rec["reject_bh"]
@@ -1534,6 +1564,14 @@ def stats_row(**kw) -> dict:
             "it is not a hypothesis test in this paper. Failing to beat the constant "
             "predictor on validation is a TRAINING FAILURE under design 8.4.1 and is "
             "handled there. Report the effect size and the floor instead.")
+    # audit A3-M1 route 1: `None` was whitelisted here, so a primary row with NO metric
+    # and a p-value could be written straight to results/stats.csv. A primary row must
+    # name the pinned metric explicitly.
+    if kw.get("is_primary") and kw.get("metric") is None:
+        raise ValueError(
+            "is_primary=True with metric=None: design 7.3.1 pins the 36-test family to "
+            f"{PRIMARY_METRIC.upper()}; a primary row must name its metric, because an "
+            "unnamed one cannot be checked against that family.")
     if kw.get("is_primary") and kw.get("metric") not in (None, PRIMARY_METRIC):
         raise ValueError(
             f"is_primary=True with metric={kw.get('metric')!r}: design 7.3.1 pins the "
