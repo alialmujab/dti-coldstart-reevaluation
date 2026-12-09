@@ -797,15 +797,45 @@ Both are deterministic, CPU-only, seconds to compute. **Both are additions to th
 
 The measured cells make this non-hypothetical: one model sat **at** the floor (M2 cold-target) and another **just above** it (M3 cold-target, 20.5 % better than the mean). These two situations must not be reported in the same language, and neither may be reported as "deep learning fails at cold-start" without passing the test below.
 
-**Definitions, computed per cell by the pipeline (`val_reference_levels`, audit RM-8):**
+**Definitions, computed per run by the pipeline (`val_reference_levels`, audit RM-8). Revision 6 adds the margin, the scope rule and the granularity rule.**
 
 ```
-const_val(cell)  = MSE on fold.val of the constant predictor ŷ = mean(y_train)
-beats_constant_on_val = best_val_mse  <  const_val                    (strict)
-best_epoch_is_first   = best_epoch == 1
+const_val(run)        = MSE on fold.val of the constant predictor ŷ = mean(y_train)
+margin                = config.yaml training.quarantine_margin_frac = 0.01
+floor_ratio           = best_val_mse / const_val                  ← ALWAYS printed, per run
+
+criterion 1 (validation floor):
+    fails  ⇔  best_val_mse  ≥  const_val · (1 − margin)
+           i.e. a model must beat its own floor by at least 1 % to count as a model
+
+criterion 2 (degenerate selection):
+    fails  ⇔  best_epoch == 1  AND  the training loss was still decreasing at the stopping epoch
 ```
 
-**A cell is a TRAINING FAILURE** if `not beats_constant_on_val`, **or** if `best_epoch_is_first` while the training loss was still decreasing at the stopping epoch. Required response, in order: (1) the cell is **quarantined** — excluded from the main table and from every A5 decomposition; (2) it is re-run under § 6.5's epoch floor; (3) if it still fails, the full `B`-trial HPO study for that cell is inspected and the number of trials that also failed is reported. A single failed configuration is a failed configuration — nothing more.
+**The 1 % margin, and why it is in this direction (revision 6, G4).** The bare strict inequality was verified to turn on the fourth decimal: `0.79999` against a floor of `0.8` survived and `0.80001` was quarantined. On a cold split whose entire premise is that models sit *near* the floor, which side a single validation fold lands on is partly sampling noise, so a cell could be destroyed or spared by noise. The margin therefore makes it **harder** to be counted as a model, not easier — the band `[0.99 · const_val, const_val]` is now quarantined as well. That is the safe direction: the risk this gate exists to prevent is publishing a mean-predictor as a model, not the reverse. **1 % is a judgement, like § 6.5's 30-epoch floor**, chosen to be ~20× smaller than the smallest improvement this paper would call meaningful (the measured M3 cold-target cell beats its floor by **20.5 %**) and far larger than the fourth-decimal flips above. Because `floor_ratio` is published for every run, a reader may apply any other threshold without re-running anything.
+
+**Scope — which runs criterion 1 applies to (revision 6, G1).** Criterion 1 is valid only where the validation set is drawn from **the same distribution the run is judged on**:
+
+| run class | criterion 1 | criterion 2 | why |
+|---|---|---|---|
+| main-grid runs (all regimes), HPO trials, R6 calibration | **applies** | applies | the validation fold and the test fold come from the same regime |
+| A5 **COLD** arm | **applies** | applies | cold `V(k)`, cold evaluation — matched |
+| A5 **FULL** arm | **applies** | applies | it *is* the main-grid random run, and `E(k)`'s entities are inside its training set |
+| A5 **WARM** arm | **EXEMPT** | applies | § 8.2.3 gives it a **cold** `V(k)` *on purpose* while it is evaluated **warm** on `E(k)`; the floor test on that set is invalid by construction (measured: quarantined at 1.1356 vs 0.8426 while beating its floor by 46 % on `E(k)`). Its floor test is **§ 8.4.2 condition 1, on `E(k)`** |
+
+The exemption is **narrow by design**: criterion 2 still applies to WARM, because a degenerate epoch-1 checkpoint is a training failure regardless of which distribution anything is measured on. And the exemption is safe in the direction that matters: if cold-validation selection picks a worse-than-available WARM checkpoint, WARM scores worse on `E(k)`, which *under*-estimates `ν` — the conservative direction already declared in § 8.2.3. Its magnitude is no longer merely asserted: the `selection_sensitivity` block (RM-9) reports WARM scored at its cold-selected best **and** at its last epoch, so the bias is bounded by measurement.
+
+**Granularity — the publishable unit is the cell; the mean is never taken over survivors (revision 6, G5).** Flags are computed per run (i.e. per fold). Then:
+
+| situation | what the main table publishes |
+|---|---|
+| no fold flagged | the normal 5-fold mean ± SD |
+| **1 … ⌊n/2⌋ folds flagged** | the **all-folds** mean ± SD (flagged folds **included**), plus `n_folds_flagged`, plus the per-fold values, plus a table footnote naming the flagged folds |
+| **a majority of folds flagged** | **no mean at all** — the cell is quarantined entirely and appears as "training failure (k/5 folds)" |
+
+**Averaging the surviving folds is forbidden.** It filters on a criterion correlated with the outcome, and the audit measured the damage: a 5-fold cell with folds 0 and 2 flagged published `mse_mean = 0.5000` where the honest five-fold mean was **0.6600** — a **24 % optimistic bias**. For the A5 decomposition the suppression stays at **fold** level (each fold's `ν`/`δ` is its own quantity), with the cell-level parent check carried by § 8.4.2 condition 2.
+
+**Required response to a flagged cell**, in order: (1) it is re-run under § 6.5's epoch floor; (2) if it still fails, the full `B`-trial HPO study for that cell is inspected and the number of trials that also failed is reported; (3) it is excluded from every A5 decomposition. A single failed configuration is a failed configuration — nothing more.
 
 **The task-level claim** ("the cold task may be near-unlearnable at this scale", § 8.4's last row) may be made **only** when all five hold, and the paper must list them:
 
