@@ -527,11 +527,20 @@ def run_one(
             n_sub=int(CFG["evaluation"]["ci_validation_subsample"]),
             seed=int(CFG["evaluation"]["ci_validation_seed"]),
         )
-        for p_, d_, t_, yy, pp, cc in zip(idx, bundle.drug_ids[idx],
-                                          bundle.target_ids[idx], yv, pred,
-                                          bundle.is_censored[idx]):
-            pred_rows.append({"split": split_name, "pair_id": int(p_), "drug_id": str(d_),
-                              "target_id": str(t_), "y": float(yy), "y_pred": float(pp),
+        # audit A3-C1: `drug_group` / `target_group` MUST travel with the predictions.
+        # They are the resampling unit of design 7.1 step 2 (and the unit the splits
+        # were grouped on); without them the cluster bootstrap falls back to raw
+        # release IDs, which splits e.g. the 15 byte-identical ABL1 sequences into 15
+        # independent clusters and makes every interval in the davis|coldtarget and
+        # kiba|colddrug cells anti-conservative.
+        for p_, d_, t_, dg_, tg_, yy, pp, cc in zip(
+                idx, bundle.drug_ids[idx], bundle.target_ids[idx],
+                bundle.drug_groups[idx], bundle.target_groups[idx], yv, pred,
+                bundle.is_censored[idx]):
+            pred_rows.append({"split": split_name, "pair_id": int(p_),
+                              "drug_id": str(d_), "target_id": str(t_),
+                              "drug_group": str(dg_), "target_group": str(tg_),
+                              "y": float(yy), "y_pred": float(pp),
                               "is_censored": bool(cc)})
         log.info("[%s] const-floor %.4f  noise-floor %.5f",
                  split_name,

@@ -219,11 +219,27 @@ def paired_predictions(run_dirs_a, run_dirs_b, unit: str, split: str = "test",
     """
     import polars as pl
 
-    unit_col = {"pair": "pair_id", "drug": "drug_id", "target": "target_id"}[unit]
+    # audit A3-C1: the resampling unit of design 7.1 step 2 is the regime's GROUPING
+    # entity (`drug_group` / `target_group`), which is what the splits were grouped on
+    # -- NOT the raw release identifier. Davis has 442 target IDs but 379 distinct
+    # sequences and KIBA 2,111 drug IDs but 2,068 InChIKeys; resampling raw IDs splits
+    # byte-identical entities into separate clusters, understates the variance and
+    # makes the intervals anti-conservative in exactly the two cells where it differs.
+    unit_col = {"pair": "pair_id", "drug": "drug_group", "target": "target_group"}[unit]
 
     def _pool(dirs):
         frames = [load_predictions(d, split) for d in dirs]
         out = pl.concat(frames, how="vertical_relaxed")
+        if unit_col not in out.columns:
+            raise ValueError(
+                f"`{unit_col}` is missing from the pooled predictions of "
+                f"{[str(Path(d).name) for d in dirs]}. design 7.1 step 2 resamples the "
+                "regime's GROUPING entity, so `train.py` writes `drug_group` and "
+                "`target_group` into predictions.parquet (audit A3-C1). A run produced "
+                "before that change cannot be used for grouped inference: re-run it, "
+                "or rebuild its parquet from data/processed/*_pairs.parquet. Falling "
+                "back to the raw id would silently make the interval "
+                "anti-conservative.")
         if restrict_pair_ids is not None:
             keep = np.asarray(restrict_pair_ids, dtype=np.int64).tolist()
             out = out.filter(pl.col("pair_id").is_in(keep))
