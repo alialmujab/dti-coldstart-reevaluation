@@ -729,7 +729,7 @@ The identity is now **arithmetically exact** — all three numbers are means of 
 | Distinct entities on the non-grouping side (coverage) | **identical** | filler selection is coverage-first; asserted |
 | *Which* molecules/sequences are in training | **differs — unavoidable** | WARM swaps `|U_te(k)|` of the parent's training entities for the evaluated ones. Matching is in **amount**, not identity. Must be stated in Methods |
 | Per-entity training density of the evaluated entities | WARM ≈ 80 % of their pairs, FULL ≈ 69 % | measured per fold and reported; `warm_seen_fraction` is configurable (§ 8.5.2) if a reviewer asks for the stricter match — **verified implemented** (revision 4: the auditor confirmed `0.5` really shrinks the eligible pool) |
-| Selection criterion vs evaluation regime | WARM is early-stopped on a *cold* validation set while evaluated warm | declared limitation; biases WARM downward → **under-estimates `ν`** (conservative for the paper's headline) |
+| Selection criterion vs evaluation regime | WARM is early-stopped on a *cold* validation set while evaluated warm | declared limitation; biases WARM downward → **under-estimates `ν`** (conservative for the paper's headline). **Revision 6:** this deliberate mismatch is exactly why the WARM arm is **exempt from § 8.4.1 criterion 1** and judged instead by § 8.4.2 condition 1 on `E(k)` — applying a cold-validation floor test to a warm-evaluated arm quarantined a model that beats its floor by 46 % where it is scored (A3-C3). The magnitude of the bias is now **measured**, not asserted: the `selection_sensitivity` block reports WARM at its cold-selected best and at its last epoch |
 
 **The FULL arm is reused, not matched.** It carries the random regime's own validation set and the random regime's HPO configuration, because it *is* the main-grid random run. Both differences favour the FULL arm, so they inflate `δ` and deflate `ν_share` — the same conservative direction as the two rows above. All three biases must be listed in the Results text with their directions; none of them touches the exactness of `ν + δ = T_E`.
 
@@ -851,12 +851,28 @@ The exemption is **narrow by design**: criterion 2 still applies to WARM, becaus
 
 The verification runs produced `ν_share = 0.8696` with the **COLD arm at MSE 1.1684 against a constant-predictor floor of 1.1032 on the same `E(k)`**. The numerator of that share was therefore *(a model that fails to beat the mean)* − *(a model that beats it)*: it measured a training failure, not entity novelty, and publishing it would have been an invented finding with a real number attached.
 
-**Gate.** `ν_share` is computed and reported **only if all** of the following hold for the `(dataset, control, fold, setting)` row; otherwise `nu_share` is written as `null` with `nu_share_suppressed_reason`, and `ν` and `δ` are reported in absolute units only:
+**Gate — five conditions as of revision 6.** `ν_share` is computed and reported **only if all** of the following hold for the `(dataset, control, fold, setting)` row; otherwise `nu_share` is written as `null` with `nu_share_suppressed_reason`, and `ν` and `δ` are reported in absolute units only:
 
-1. `mse_cold_E`, `mse_warm_E` **and** `mse_full_E` are each **strictly below** the constant-predictor MSE computed on `E(k)` (`ŷ = mean(y_train)` of the respective arm) — **the new condition**;
-2. all three arms pass § 8.4.1, i.e. none is a quarantined training failure;
-3. `T_E` is bounded away from zero by its grouped-bootstrap BCa interval (§ 8.2.2, § 7.1) — **this condition stands and is still blocked on `src/stats.py`, which is not written yet**; until it exists, no `ν_share` may appear in any table, draft or figure;
+1. `mse_cold_E`, `mse_warm_E` **and** `mse_full_E` each beat the constant-predictor MSE on `E(k)` (`ŷ = mean(y_train)` of the respective arm) **by at least the § 8.4.1 margin of 1 %** — i.e. `mse_arm_E < const_floor_E · 0.99`, with `floor_ratio_E` printed per arm. *(Revision 6: the margin is inherited from § 8.4.1 so that the two gates cannot disagree about what "beats the floor" means — the class of defect A3-C3 belonged to.)* **This is the arm-level "is it a model?" test, and for the WARM arm it is the only one** (§ 8.4.1 scope table).
+2. *(rewritten in revision 6, G2)* **The parent main-grid cold cell** for this `(dataset, setting)` — i.e. the cell of the regime the control is built from, `colddrug` for C1 and `coldtarget` for C2 — **is not quarantined under § 8.4.1**, *and* no A5 arm of this row is flagged by § 8.4.1 **criterion 2** (`best_epoch == 1` ∧ training loss still falling). The old wording ("all three arms pass § 8.4.1") is **withdrawn**: it applied a cold-validation floor test to the WARM arm, which § 8.2.3 deliberately mismatched, and thereby made this gate unsatisfiable whenever the cold regime was hard — the only case in which A5 is interesting (A3-C3).
+3. `T_E` is bounded away from zero by its grouped-bootstrap **BCa** interval (§ 8.2.2, § 7.1). **A percentile interval does not license this condition** (revision 6, G6): if BCa is unavailable or falls back, the gate returns `passes = False` with `reason = "bca_unavailable_percentile_only"`, and the percentile interval is reported descriptively only. `src/stats.py` now exists and implements this.
 4. `identity_residual < 1e-9` (§ 8.5.5).
+5. *(new in revision 6, G6)* **`n_units ≥ 30`**, where `n_units` is the number of independent resampling clusters (held-out grouping entities) available to the `T_E` bootstrap in that fold. Below 30 the BCa corrections are outside the regime where they are a refinement rather than a guess, and the gate fails with `reason = "n_units_below_30"`.
+
+**Why 30, and what it costs us (revision 6, G6/G7).** BCa's bias (`z₀`) and acceleration (`a`) corrections are first-order asymptotic in the number of *independent* units; the working floor for a cluster bootstrap is 30–50. The measured diagnostic at `n_units = 14` (Davis cold-drug) is decisive: percentile `[0.3476, 1.0393]` vs BCa `[0.3901, 1.1156]` — the correction shifts **both** ends by ≈ 0.04–0.08 on an estimate of 0.66, i.e. ~10 % of the estimate, and a resample there contains a median of only **9 distinct** clusters. A correction of that size at that sample size is not a refinement.
+
+**Consequence, pre-declared here before any grid run exists:**
+
+| control | held-out units per fold | status of its `ν`/`δ` claim |
+|---|---|---|
+| **KIBA C1** (cold-drug) | **413** drug groups | **inferential** — this is the paper's load-bearing decomposition |
+| **KIBA C2** (cold-target) | **46** target groups | **inferential but marginal** (30–50 band) → BCa **and** percentile intervals both printed, and the caption says so |
+| **Davis C1** (cold-drug) | **13–14** drug groups | **descriptive only** — no `ν_share`, no p-value, no "X % of the collapse is novelty" |
+| **Davis C2** (cold-target) | 74–77 target groups | inferential by count, but reported with both intervals and read in the light of Davis's other limits (§ 8.2.4 collinearity) |
+
+Declaring this **now** is the point: § 4.3 already named the "Davis 68-drug problem" and § 8.4 already said the KIBA decomposition is load-bearing, so this is a structural limit of the design rather than a retreat — but if it were announced after seeing the Davis intervals it would be indistinguishable from one. The Results section must state that the Davis A5 intervals are exploratory and that the decomposition claim rests on KIBA.
+
+**Reporting requirement (G6).** For **every** row with `n_units < 30`, the percentile interval is printed beside the BCa one and `n_units` is printed in the same table. The columns already exist; they must be surfaced, not merely stored.
 
 `ν` and `δ` themselves remain meaningful and are still reported when condition 1 fails, **but** with an explicit flag in the caption that at least one arm does not beat the training mean, so the reader cannot mistake a failure gap for a novelty gap. The three per-arm booleans and the floor on `E(k)` go into `results/a5_decomposition.csv` (§ 8.5.5) as `arm_beats_constant_on_E_{cold,warm,full}` and `const_floor_E`.
 
