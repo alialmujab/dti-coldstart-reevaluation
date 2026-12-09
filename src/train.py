@@ -678,7 +678,8 @@ def main(argv=None) -> int:
     ap.add_argument("--arm", default=None, choices=ARMS,
                     help="required for the A5 regimes a5-C1 / a5-C2 (design 8.2.1)")
     ap.add_argument("--params-source", default=None,
-                    choices=["hpo", "default", "explicit", "measurement"],
+                    choices=["hpo", "hpo_short", "hpo_quick", "hpo_failed_trials",
+                             "default", "explicit", "measurement"],
                     help="recorded in config.json; aggregate.py refuses a mixture")
     ap.add_argument("--parallel-workers", type=int, default=1,
                     help="how many runs were executing concurrently (recorded)")

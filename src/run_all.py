@@ -58,11 +58,14 @@ Hyperparameters are never improvised: `resolve_params` ABORTS when a cell has no
 when its `budget_equal` is false (design 6; audit C3). `--allow-untuned` exists only
 for deliberately throw-away grids and stamps `params_source="default"` into every run.
 
-Parallelism (researcher-approved): `--parallel N` runs N cells as separate processes.
-Shared artefacts (graph cache, ECFP/AAC caches) are built once before the fan-out and
-are additionally file-locked; every run records `parallel.workers` in its config.json
-because with `cudnn.benchmark=True` results are not bit-wise reproducible. The default
-comes from `config.yaml runtime.max_parallel_runs` (conservative: 2).
+Parallelism: `--parallel N` runs N cells as separate processes. Shared artefacts (graph
+cache, ECFP/AAC caches) are built once before the fan-out and are additionally
+file-locked; every run records `parallel.workers` in its config.json because with
+`cudnn.benchmark=True` results are not bit-wise reproducible. The default comes from
+`config.yaml runtime.max_parallel_runs`, which is **1**: on a measured 35-run slice of
+the cheap block two workers were 10 % SLOWER (229.5 s vs 208.1 s wall), because these
+cells are dominated by per-process setup rather than GPU work and one process already
+reaches 73 % GPU utilisation (results/parallel_speedup_measurement.json).
 
 CLI:
     python run_all.py --dry-run                   # print the plan, run nothing
@@ -158,6 +161,23 @@ def resolve_params(ds, regime, setting, hpo, allow_untuned: bool
                 "they are EQUAL.")
         meta["degraded"] = "short_budget"
         return entry["best_params"], "hpo_short", meta
+    # audit A3-M5: `n_trials_failed` was written and never read. Trial failures are NOT
+    # random -- the large configurations are the ones that exhaust memory -- so a cell
+    # with failures has a TRUNCATED search space while reporting an equal budget.
+    n_failed = int(entry.get("n_trials_failed") or 0)
+    if n_failed:
+        if not allow_untuned:
+            raise SystemExit(
+                f"ABORT: HPO cell {cell} has {n_failed} FAILED trial(s). Failures are "
+                "not random (the high-capacity configurations are the ones that run "
+                "out of memory), so the search space this cell actually explored is "
+                "truncated while its trial count looks equal. Investigate the failures "
+                "(runs/hpo/<cell>/hpo.log), fix or shrink the offending configuration, "
+                "and re-run the cell; or pass --allow-untuned to accept a degraded "
+                "selection explicitly.")
+        meta["degraded"] = "failed_trials"
+        meta["n_trials_failed"] = n_failed
+        return entry["best_params"], "hpo_failed_trials", meta
     return entry["best_params"], "hpo", meta
 
 

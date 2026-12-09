@@ -141,7 +141,8 @@ CELL_KEYS = ["dataset", "regime", "fold", "setting", "arm", "split", "quick"]
 # hyperparameter-provenance check fire (re-audit RC-1).
 NO_HPO_SETTINGS = {"Z1_constant", "Z2_nn_copy"}
 # Provenance strings that are NOT a clean equal-budget HPO selection (re-audit RC-2).
-DEGRADED_HPO_SOURCES = {"hpo_short", "hpo_quick", "default", "explicit", "measurement"}
+DEGRADED_HPO_SOURCES = {"hpo_short", "hpo_quick", "hpo_failed_trials", "default",
+                        "explicit", "measurement"}
 
 
 def collect_runs(run_root: Path | None = None, include_quick: bool = False,

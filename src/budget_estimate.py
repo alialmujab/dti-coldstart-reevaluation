@@ -131,36 +131,66 @@ def main(argv=None) -> int:
                     "gpu_hours_measured_part": round(r6 / 60.0, 2)}
 
     # ---- HPO: B trials per tunable cell, with the MEASURED ASHA saving if available
+    # The ASHA pruning fraction is read PER REGIME where it was measured, because the
+    # auditor refused to generalise one cold-regime cell: a real random-regime run used
+    # 94 % of the epoch budget against 42-46 % for the cold ones, and 14 of the 42 HPO
+    # cells are random. Any regime without its own measurement falls back to the most
+    # pessimistic measured fraction, and the choice is recorded per regime.
     ashap = a.asha or (repo_path("results") / "hpo_asha_calibration.json")
-    asha = json.loads(ashap.read_text(encoding="utf-8")) if ashap.is_file() else None
+    asha_files = sorted(Path(ashap).parent.glob("hpo_asha_calibration*.json"))
+    measured_fracs, asha_cells = {}, {}
+    for p in asha_files:
+        try:
+            obj = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        cell = str(obj.get("cell", ""))
+        # cell == "{dataset}_{regime}_{setting}"
+        reg = next((r for r in regimes if f"_{r}_" in cell), None)
+        if reg is None:
+            continue
+        fr = obj.get("measured_epoch_fraction_including_orphans") or obj.get(
+            "measured_epoch_fraction_vs_unpruned")
+        if fr is None:
+            continue
+        # keep the most pessimistic measurement per regime
+        if reg not in measured_fracs or float(fr) > measured_fracs[reg]:
+            measured_fracs[reg] = float(fr)
+            asha_cells[reg] = {"cell": cell, "file": p.name,
+                               "fraction": float(fr),
+                               "n_trials_failed": obj.get("n_trials_failed"),
+                               "includes_orphan_epochs": bool(
+                                   obj.get("measured_epoch_fraction_including_orphans"))}
+    fallback = max(measured_fracs.values()) if measured_fracs else None
+    frac_used = {r: measured_fracs.get(r, fallback) for r in regimes}
     b = int(a.trials or CFG["tuning"]["n_trials"])
     tunable = [s for s in CHEAP + DEEP if s not in ("Z1_constant", "Z2_nn_copy")]
     hpo_gpu = hpo_cpu = 0.0
-    frac = (asha or {}).get("measured_epoch_fraction_vs_unpruned")
+    frac = fallback
     for ds in datasets:
         for regime in regimes:
+            fr = frac_used.get(regime)
             for s in tunable:
                 m = _minutes(proj, ds, s)
                 if m is None:
                     missing.append({"block": "hpo", "dataset": ds, "setting": s,
                                     "n_runs": b})
                     continue
-                cost = m * b * (float(frac) if frac else 1.0)
+                cost = m * b * (float(fr) if fr else 1.0)
                 if s in GPU_SETTINGS:
                     hpo_gpu += cost
                 else:
                     hpo_cpu += cost
-    frac_orph = (asha or {}).get("measured_epoch_fraction_including_orphans")
     blocks["hpo"] = {
         "n_cells": len(datasets) * len(regimes) * len(tunable),
         "trials_per_cell": b,
-        "asha_epoch_fraction_measured": frac,
-        # the conservative variant: the measured fraction understates the cost by the
-        # epochs of the power-cut orphan trial (see the ASHA file's orphan_note)
-        "asha_epoch_fraction_including_orphans": frac_orph,
-        "gpu_hours_including_orphan_epochs": (
-            round(hpo_gpu / 60.0 * float(frac_orph) / float(frac), 2)
-            if (frac and frac_orph) else None),
+        # per-regime fractions, each from its own measured cell (orphan-inclusive =
+        # the conservative reading), with the regime that had to borrow one named
+        "asha_epoch_fraction_per_regime": frac_used,
+        "asha_measured_cells_per_regime": asha_cells,
+        "asha_regimes_without_their_own_measurement": [
+            r for r in regimes if r not in measured_fracs],
+        "asha_fallback_fraction_used_for_those": fallback,
         "asha_source": str(ashap) if asha else "NOT MEASURED -> no pruning discount "
                                                "applied (upper bound)",
         "gpu_hours_measured_part": round(hpo_gpu / 60.0, 2),
@@ -219,11 +249,23 @@ def main(argv=None) -> int:
         "total_gpu_hours_measured_part": round(total_gpu, 2),
         "total_cpu_hours_measured_part": round(total_cpu, 2),
         "cells_without_a_measured_rate": missing,
+        # audit MINOR: an empty list above would overstate the coverage. These are the
+        # honest limits of what was measured.
+        "measurement_coverage_caveats": [
+            "every per-epoch rate in results/time_calibration.json was measured on the "
+            "RANDOM regime, fold 0 only -- the cold regimes have the same per-epoch "
+            "cost but stop earlier, which is what `early_stopping_evidence` quantifies",
+            "C1b_rf_ecfp_aac was NEVER measured: its figure reuses the measured "
+            "C1a_rf_ecfp fit, which differs only by the 20 AAC columns appended to the "
+            "2,048-bit fingerprint",
+            "the A5 arms are costed with the main-grid rate of the same setting; their "
+            "training sets are smaller (N* <= N_parent), so those figures are upper "
+            "bounds",
+        ],
         "early_stopping_evidence": early,
-        "total_gpu_hours_conservative_with_orphan_epochs": (
-            round(total_gpu - blocks["hpo"]["gpu_hours_measured_part"]
-                  + blocks["hpo"]["gpu_hours_including_orphan_epochs"], 2)
-            if blocks["hpo"].get("gpu_hours_including_orphan_epochs") else None),
+        "note_on_the_total": "the HPO figure already uses the orphan-inclusive "
+                             "(conservative) fraction of each measured cell, so this "
+                             "total IS the conservative one",
         "total_gpu_hours_scaled_by_measured_early_stopping": (
             round(total_gpu * early["mean_fraction_of_budget_used"], 2)
             if early["mean_fraction_of_budget_used"] else None),
