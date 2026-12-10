@@ -1,8 +1,8 @@
 {
   "design_ref": "design.md 2.5 (definition), 2.5.3 (values), 11.0 (reporting), 12 hand-off 8b",
-  "generated": "2026-12-08T00:27:43",
+  "generated": "2026-12-10T12:10:08",
   "git": {
-    "commit": "29bd2362c5e2e54777ca8a4aa1d5bea4cba9847c"
+    "commit": "9df5acff75eb914430d4933a17c383597be19ee2"
   },
   "unit": "cell = (drug_group, target_group)",
   "datasets": {

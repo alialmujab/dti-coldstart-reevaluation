@@ -579,6 +579,50 @@ def test_resume_key_arguments_are_available_to_production():
     assert "params_hash=agg.params_hash" in a5src
 
 
+def test_tracked_artefact_blocks_cannot_be_mixed_with_training_blocks():
+    """The launch bug: `--blocks preflight noise hpo cheap` wrote the TRACKED
+    results/noise_ceiling.json, which dirtied the tree, and the design 9.6 gate -- which
+    every run re-checks -- then refused the training blocks. The combination is now
+    refused up front, with the two commands in the message."""
+    try:
+        run_all.main(["--blocks", "preflight", "noise", "hpo", "cheap"])
+        raise AssertionError("the mixed command must be refused")
+    except SystemExit as e:
+        msg = str(e)
+    assert "noise" in msg and "Git tracks" in msg
+    # the message must hand over the two commands, not just complain
+    assert "--blocks noise" in msg and "git commit" in msg
+    assert "--blocks preflight hpo cheap" in msg
+    with pytest.raises(SystemExit):
+        run_all.main(["--blocks", "a5_manifests", "a5"])
+    # the two halves are each fine on their own (dry-run, nothing executes)
+    assert run_all.main(["--blocks", "noise", "--dry-run"]) == 0
+    assert run_all.main(["--blocks", "hpo", "cheap", "--dry-run"]) == 0
+
+
+def test_no_tracked_file_is_written_during_a_training_batch():
+    """The time bomb: `tune.py` rewrites results/hpo_selected.json after EVERY cell,
+    `run_all` rewrites manifest_verification.json / run_all_status.json, and
+    `aggregate` rewrites its tables. None of them may be tracked, or the gate fires
+    mid-batch. Checked against git itself."""
+    import subprocess
+
+    mid_batch_writers = [
+        "results/hpo_selected.json",        # tune.py, after every cell
+        "results/run_all_status.json",      # run_all, after every cell
+        "results/manifest_verification.json",  # run_all preflight
+        "results/a5_feasibility.csv",       # a5_control planning / --dry-run
+        "results/a5_decomposition.csv",     # a5_control.decompose
+        "results/aggregate_integrity.json", "results/main_table.csv",
+        "results/per_fold.csv", "results/training_failures.csv",
+        "results/duplicate_input_leakage.json", "results/r6_calibration.json",
+    ]
+    tracked = subprocess.run(
+        [utils._git_exe(), "-C", str(utils.REPO_ROOT), "ls-files"] + mid_batch_writers,
+        capture_output=True, text=True).stdout.split()
+    assert tracked == [], f"these are written mid-batch but tracked: {tracked}"
+
+
 def test_plan_main_grid_uses_the_manifest_fold_ids():
     cells = run_all.plan_main_grid(["davis"], ["M3_mlp"], ["random", "colddrug"])
     assert len(cells) == 10

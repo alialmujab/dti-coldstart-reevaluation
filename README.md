@@ -255,6 +255,41 @@ that untuned numbers must not be interpreted, which is what § 6 already says.
   their absolute values with explicit per-arm flags, so a training-failure difference
   can never be read as a novelty effect.
 
+## Which `results/` files are committed, and why it matters for the git gate
+
+The design 9.6 gate is re-checked by **every single run**, so any file that Git tracks
+and a batch rewrites becomes a stop in the middle of a 28-hour run. `results/` is
+therefore split in two, by **when the file is written**:
+
+| written | files | tracked? |
+|---|---|---|
+| mid-batch, after every cell | `hpo_selected.json` (`tune.py`), `run_all_status.json` (`run_all`), `runs/**` (`train.py`) | **ignored** |
+| start of a batch | `manifest_verification.json` (`run_all` preflight) | **ignored** |
+| end of a block | `a5_decomposition*.csv/json`, `r6_calibration.json`, and every `aggregate` table (`all_runs.parquet`, `per_fold.csv`, `main_table.csv`, `aggregate_integrity.json`, `training_failures.csv`, `duplicate_input_leakage.json`) | **ignored** |
+| one-off reference measurements | `noise_ceiling.json`, `time_calibration.json`, `hpo_asha_calibration*.json`, `parallel_*.json`, `budget_estimate*.json`, `a5_decomposition_VERIFY.csv`, `leakage_*`, `eda_stats.json` | **committed** |
+| split artefacts | `data/splits/**` (including the four `*_a5-C*_k3.json`) | **committed** |
+
+Attribution does not depend on the ignored files: every number's provenance lives in
+the run's own `config.json` (git commit, manifest SHA-256, processed-data digests,
+resolved params, `params_source`, `hpo_cell` trial counts) and in
+`runs/hpo/<cell>/{selected.json,study.db}`.
+
+Consequently **a block that writes a tracked file may not share a command with a
+training block**: `run_all.py` refuses `--blocks noise … hpo` (and
+`a5_manifests … a5`) up front and prints the two commands to run instead. The runner
+deliberately does **not** commit by itself — an automatic commit would create a code
+version nobody reviewed, which is the opposite of what the gate is for.
+
+**Mandatory before any long launch (`design.md` § 12, added after the first launch
+attempt died in its first minute): smoke-run the command sequence itself.** The code
+had been audited four times; the *workflow* had never been run. One minute:
+
+```powershell
+python src\run_all.py --progress
+python src\run_all.py --blocks hpo cheap --dry-run     # must print the plan, not abort
+python src\run_all.py --blocks noise --dry-run
+```
+
 ## Safety gates (every one of these aborts, none warns)
 
 | gate | where |

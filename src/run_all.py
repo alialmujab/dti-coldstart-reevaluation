@@ -96,6 +96,13 @@ NO_HPO = ["Z1_constant", "Z2_nn_copy"]
 BLOCKS = ["preflight", "noise", "hpo", "cheap", "davis_deep", "kiba_deep",
           "a5_manifests", "a5", "r6", "aggregate"]
 
+# Blocks that write a file Git TRACKS, so running them makes the working tree dirty.
+# `noise`  -> results/noise_ceiling.json       (a fixed reference measurement)
+# `a5_manifests` -> data/splits/*_a5-C*_k3.json + MANIFEST.sha256 (split artefacts)
+TRACKED_ARTEFACT_BLOCKS = {"noise", "a5_manifests"}
+# Blocks that train, i.e. whose every run re-checks the design 9.6 git gate.
+TRAINING_BLOCKS = {"hpo", "cheap", "davis_deep", "kiba_deep", "a5", "r6"}
+
 
 def plan_main_grid(datasets, settings, regimes, splits_dir=None) -> list[tuple]:
     """Enumerate cells from the FOLD IDS PRESENT IN THE MANIFESTS (zero-based)."""
@@ -443,6 +450,28 @@ def main(argv=None) -> int:
         log.info("concurrency: %d worker process(es) (config.yaml "
                  "runtime.max_parallel_runs)", a.parallel)
         return 0
+
+    # A block that writes a TRACKED file cannot share a command with a training block:
+    # it dirties the tree, and then the design 9.6 gate -- which every single run
+    # re-checks -- stops the batch. Refusing the combination explicitly is preferable
+    # to committing from inside the runner: an automatic commit would create a code
+    # version the researcher never reviewed, which is the opposite of what the gate is
+    # for. The two commands are printed instead.
+    producers = sorted(TRACKED_ARTEFACT_BLOCKS.intersection(a.blocks))
+    trainers = sorted(TRAINING_BLOCKS.intersection(a.blocks))
+    if producers and trainers:
+        rest = [b for b in a.blocks if b not in producers]
+        raise SystemExit(
+            f"ABORT: blocks {producers} write files that Git tracks "
+            "(results/noise_ceiling.json, data/splits/*_a5-C*_k3.json + "
+            "MANIFEST.sha256), so they would leave the tree dirty and the design 9.6 "
+            f"gate would then stop the training blocks {trainers} -- possibly hours "
+            "in. Run them as two commands and commit in between:\n\n"
+            f"  python src/run_all.py --blocks {' '.join(producers)}\n"
+            '  git add -A && git commit -m "regenerate <artefact>"\n'
+            f"  python src/run_all.py --blocks {' '.join(rest)}\n\n"
+            "If those artefacts are already up to date (the usual case), simply drop "
+            f"{producers} from the command.")
 
     git = utils.require_clean_repo(a.allow_dirty)      # design 9.6, once per batch
     log.info("git commit %s (dirty=%s)", git["commit7"], git["dirty"])
