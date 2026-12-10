@@ -150,6 +150,8 @@ def resolve_params(ds, regime, setting, hpo, allow_untuned: bool,
     entry = hpo[cell]
     meta = {"cell": cell,
             "n_trials_complete": entry.get("n_trials_complete"),
+            "n_trials_spent": entry.get("n_trials_spent"),
+            "n_trials_pruned": entry.get("n_trials_pruned"),
             "n_trials_target": entry.get("n_trials_target"),
             "budget_equal": entry.get("budget_equal"),
             "quick_mode": bool(entry.get("quick_mode")),

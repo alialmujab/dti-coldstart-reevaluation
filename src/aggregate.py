@@ -119,6 +119,11 @@ def _row_from(run_dir: Path, meta: dict, split: str, block: dict) -> dict:
     # RC-2 / MAJOR-8 provenance
     hpo = meta.get("hpo_cell") or {}
     row["n_trials_complete"] = hpo.get("n_trials_complete")
+    # with ASHA a pruned trial is a SPENT trial (design 6.4 items 1 and 4), so the
+    # "complete" count alone reads like a short budget: the slice showed 6/12 for a
+    # cell that spent all 12. Both are carried.
+    row["n_trials_spent"] = hpo.get("n_trials_spent")
+    row["n_trials_pruned"] = hpo.get("n_trials_pruned")
     row["n_trials_target"] = hpo.get("n_trials_target")
     row["hpo_budget_equal"] = hpo.get("budget_equal")
     row["is_tuning_fold"] = meta.get("is_tuning_fold")
@@ -308,7 +313,8 @@ def main_table(df: pl.DataFrame) -> pl.DataFrame:
         # re-audit RM-2: a dirty-tree row must be visible in the published table
         pl.col("git_dirty").any().alias("any_dirty"),
         # re-audit RC-2: the degree of any equal-budget violation, not just its name
-        pl.col("n_trials_complete").min().alias("hpo_trials_min"),
+        pl.col("n_trials_complete").min().alias("hpo_trials_complete_min"),
+        pl.col("n_trials_spent").min().alias("hpo_trials_spent_min"),
         pl.col("n_trials_target").max().alias("hpo_trials_target"),
         # re-audit RM-8: did the model beat mean(y_train) on its OWN validation set?
         pl.col("beats_constant_on_val").all().alias("all_folds_beat_constant_on_val"),
