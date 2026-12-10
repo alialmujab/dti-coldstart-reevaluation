@@ -508,7 +508,19 @@ def run_one(
     # distributional match.
     tf_reasons = []
     warm_exempt = (arm == "warm")
-    if res["cost"]["beats_constant_on_val"] is False and not warm_exempt:
+    # Found by the end-to-end slice, 2026-12-11: the design 8.3 ANALYTIC REFERENCES are
+    # not trained models, so "training failure" is undefined for them. `Z1_constant` IS
+    # the constant predictor, so it can never beat the constant predictor on the
+    # validation set (its val MSE equals the floor exactly), and `Z2_nn_copy` fits
+    # nothing either. Quarantining them would delete from the main table the very
+    # reference rows design 8.3 and 11.0 require to be printed next to every MSE.
+    # Criterion 2 is also undefined for them (no epochs), so both criteria are skipped
+    # and the diagnostic ratio is still recorded.
+    analytic_exempt = setting in ANALYTIC_SETTINGS
+    if analytic_exempt:
+        res["cost"]["analytic_reference_exempt_from_8_4_1"] = True
+    if (res["cost"]["beats_constant_on_val"] is False
+            and not warm_exempt and not analytic_exempt):
         tf_reasons.append("does_not_beat_constant_predictor_on_val")
     if res["cost"]["beats_constant_on_val"] is False and warm_exempt:
         res["cost"]["criterion1_exempt_warm_arm"] = True
@@ -517,7 +529,8 @@ def run_one(
                  "%.4f is reported as a diagnostic and 8.4.2 condition 1 decides on "
                  "E(k)", res["cost"]["floor_ratio_val"] or float("nan"))
     if (res["cost"].get("best_epoch_is_first")
-            and res["cost"].get("train_mse_still_falling")):
+            and res["cost"].get("train_mse_still_falling")
+            and not analytic_exempt):
         tf_reasons.append("best_epoch_is_first_while_training_loss_still_falling")
     res["cost"]["training_failure"] = bool(tf_reasons)
     res["cost"]["training_failure_reasons"] = tf_reasons
