@@ -313,6 +313,9 @@ def main(argv=None) -> int:
     ap.add_argument("--quick", action="store_true",
                     help="smoke test: 1 epoch on a subsample, runs tagged _QUICK")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--progress", action="store_true",
+                    help="print how many cells of each block are finished and exit; "
+                         "safe to run at any time, including while a batch is running")
     ap.add_argument("--allow-dirty", action="store_true")
     ap.add_argument("--splits-dir", type=Path, default=None)
     ap.add_argument("--processed-dir", type=Path, default=None)
@@ -335,6 +338,64 @@ def main(argv=None) -> int:
     status = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "blocks": a.blocks,
               "parallel": a.parallel, "allow_untuned": a.allow_untuned,
               "completed": [], "failed": [], "skipped": []}
+
+    if a.progress:
+        # Read-only: counts finished cells from runs/ against the planned grid. Safe to
+        # run while a batch is in flight (it only globs metrics.json).
+        done = agg.completed_cells(a.run_root)
+        done_keys = set(done)
+        lines, tot_done, tot_plan = [], 0, 0
+        for name, settings in (("cheap", CHEAP), ("davis_deep", DEEP),
+                               ("kiba_deep", DEEP)):
+            dss = (a.datasets if name == "cheap"
+                   else (["davis"] if name == "davis_deep" else ["kiba"]))
+            cells = plan_main_grid(dss, settings, a.regimes, a.splits_dir)
+            n_done = sum(1 for (ds, rg, f, s) in cells
+                         if (ds, rg, f, s, None) in done_keys)
+            lines.append((name, n_done, len(cells)))
+            tot_done += n_done
+            tot_plan += len(cells)
+        # A5: WARM everywhere + the matched-COLD arms the manifests ask for
+        try:
+            import a5_control
+
+            a5cfg = a5_control.load_a5_config()
+            a5_settings = [a5cfg["settings_map"][s] for s in a5cfg["settings"]]
+            n_done = n_plan = 0
+            for ds in a.datasets:
+                for control in a5cfg["controls"]:
+                    man = datamod.read_manifest(ds, f"a5-{control}", a.splits_dir)
+                    for fe in man["folds"]:
+                        arms = ["warm"] + (["cold"] if fe["arms"]["cold"]["source"]
+                                           == "train" else [])
+                        for arm in arms:
+                            for s in a5_settings:
+                                n_plan += 1
+                                if (ds, f"a5-{control}", int(fe["fold"]), s,
+                                        arm) in done_keys:
+                                    n_done += 1
+            lines.append(("a5", n_done, n_plan))
+            tot_done += n_done
+            tot_plan += n_plan
+        except Exception as exc:
+            lines.append((f"a5 (unavailable: {exc!r})", 0, 0))
+        # HPO cells
+        sel = repo_path("results") / "hpo_selected.json"
+        hpo_done = len(utils.read_json(sel)) if sel.is_file() else 0
+        hpo_plan = len(a.datasets) * len(a.regimes) * 7
+        for name, nd, np_ in lines:
+            log.info("%-11s %4d / %-4d finished", name, nd, np_)
+        log.info("%-11s %4d / %-4d cells tuned (B = %s from config.yaml)", "hpo",
+                 hpo_done, hpo_plan, CFG["tuning"]["n_trials"])
+        log.info("%-11s %4d / %-4d training runs finished (%.1f %%)", "TOTAL",
+                 tot_done, tot_plan, 100.0 * tot_done / max(tot_plan, 1))
+        st = repo_path("results") / "run_all_status.json"
+        if st.is_file():
+            s = utils.read_json(st)
+            log.info("last batch: started %s, %d completed / %d failed / %d skipped",
+                     s.get("started"), len(s.get("completed", [])),
+                     len(s.get("failed", [])), len(s.get("skipped", [])))
+        return 0
 
     if a.dry_run:
         total = 0
