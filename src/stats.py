@@ -619,8 +619,12 @@ def compare_from_runs(run_dirs_a, run_dirs_b, regime: str, metrics=("mse", "ci")
 
 
 # ======================================================================= multiplicity
+_INTERNAL = object()        # audit A4-MINOR-1: a private sentinel, not a boolean an
+                            # outside caller can simply set to True
+
+
 def holm_bonferroni(pvals, labels=None, alpha: float = 0.05,
-                    _internal: bool = False) -> list[dict]:
+                    _internal=None) -> list[dict]:
     """design 7.3: Holm-Bonferroni step-down, the PRIMARY correction, within one cell.
 
     Adjusted p of the i-th smallest (1-based) is `max` over the prefix of
@@ -651,13 +655,13 @@ def holm_bonferroni(pvals, labels=None, alpha: float = 0.05,
     return [{"label": labels[i], "p_value": float(p[i]), "p_adj_holm": float(adj[i]),
              "reject_holm": bool(adj[i] <= alpha), "family_size": int(m),
              "alpha": float(alpha), "method": "holm-bonferroni",
-             "unchecked_direct_call": not _internal,
-             "publishable_only_via_apply_multiplicity": not _internal}
+             "unchecked_direct_call": _internal is not _INTERNAL,
+             "publishable_only_via_apply_multiplicity": _internal is not _INTERNAL}
             for i in range(m)]
 
 
 def benjamini_hochberg(pvals, labels=None, alpha: float = 0.05,
-                       _internal: bool = False) -> list[dict]:
+                       _internal=None) -> list[dict]:
     """design 7.3: the BH-FDR view over all 36 tests, reported ALONGSIDE Holm.
 
     Adjusted p of the i-th smallest is the running minimum, from the largest downwards,
@@ -686,8 +690,8 @@ def benjamini_hochberg(pvals, labels=None, alpha: float = 0.05,
     return [{"label": labels[i], "p_value": float(p[i]), "p_adj_bh": float(adj[i]),
              "reject_bh": bool(adj[i] <= alpha), "family_size": int(m),
              "alpha": float(alpha), "method": "benjamini-hochberg",
-             "unchecked_direct_call": not _internal,
-             "publishable_only_via_apply_multiplicity": not _internal}
+             "unchecked_direct_call": _internal is not _INTERNAL,
+             "publishable_only_via_apply_multiplicity": _internal is not _INTERNAL}
             for i in range(m)]
 
 
@@ -851,6 +855,16 @@ def apply_multiplicity(rows: list[dict], alpha: float = 0.05,
                 f"strict=False: {pair} is NOT one of the 36 pre-registered comparisons "
                 "of design 7.3.1, so this row is exploratory and must never enter a "
                 "published table"] if x)
+        # audit A4-MINOR-3: a primary row with no family was accepted and the 36 rows
+        # were then corrected as ONE family of 36 instead of six families of 6. More
+        # conservative, so not a safety hole, but wrong bookkeeping -- and § 7.3 says
+        # Holm applies WITHIN each cell.
+        if r.get(family_key) in (None, "", "None"):
+            raise ValueError(
+                f"row {i} is marked primary with {family_key}={r.get(family_key)!r}. "
+                "design 7.3 applies Holm WITHIN each (dataset, regime) cell, so every "
+                "primary row must name its family; without one the 36 tests would be "
+                "corrected as a single family of 36 instead of six families of six.")
         if r.get(p_key) is not None and np.isfinite(float(r[p_key])):
             prim.append(i)
     families: dict[str, list[int]] = {}
@@ -858,13 +872,13 @@ def apply_multiplicity(rows: list[dict], alpha: float = 0.05,
         families.setdefault(str(out[i].get(family_key)), []).append(i)
     for fam, idxs in families.items():
         for rec in holm_bonferroni([out[i][p_key] for i in idxs], labels=idxs,
-                                   alpha=alpha, _internal=True):
+                                   alpha=alpha, _internal=_INTERNAL):
             i = rec["label"]
             out[i]["p_adj_holm"] = rec["p_adj_holm"]
             out[i]["reject_holm"] = rec["reject_holm"]
             out[i]["family_size"] = rec["family_size"]
     for rec in benjamini_hochberg([out[i][p_key] for i in prim], labels=prim,
-                                  alpha=alpha, _internal=True):
+                                  alpha=alpha, _internal=_INTERNAL):
         i = rec["label"]
         out[i]["p_adj_bh"] = rec["p_adj_bh"]
         out[i]["reject_bh"] = rec["reject_bh"]
@@ -1500,6 +1514,11 @@ STATS_COLUMNS = [
     "z0", "accel", "accel_method",
     "percentile_ci_low", "percentile_ci_high", "excludes_zero",
     "gate_passes", "gate_reason",
+    # audit A4-MINOR-2: the marks `apply_multiplicity(strict=False)` stamps are part of
+    # the contract, otherwise `write_stats_csv` raised KeyError on exactly the rows that
+    # most need to be written down (fail-closed, but as a crash rather than a designed
+    # refusal). They default to None/False like every other column.
+    "strict_disabled", "undeclared_pair", "publishable",
     "run_ids_a", "run_ids_b", "notes",
 ]
 

@@ -487,6 +487,36 @@ def test_nu_share_is_published_when_all_four_conditions_hold(tmp_path, a5cfg):
     assert 0.0 < r["floor_ratio_E_full"] < r["floor_ratio_E_warm"] < 1.0
 
 
+def test_each_arm_is_judged_against_its_own_constant_predictor(a5cfg):
+    """audit A4-M1: three arms, three floors.
+
+    design 8.4.2 condition 1 is `y_hat = mean(y_train)` *of the arm being judged*, and
+    the arms have different training sets by construction. A single shared floor made
+    the COLD ratio wrong by +1.2 % on a gate whose margin is 1 %. The expected values
+    are the auditor's independent re-derivation on the committed _VERIFY runs.
+    """
+    import polars as pl
+
+    p = repo_path("results") / "a5_decomposition_VERIFY.csv"
+    if not p.is_file():
+        pytest.skip("results/a5_decomposition_VERIFY.csv not generated yet")
+    r = pl.read_csv(p).row(0, named=True)
+    assert r["const_floor_E_cold"] == pytest.approx(1.103378, abs=5e-6)
+    assert r["const_floor_E_warm"] == pytest.approx(1.090177, abs=5e-6)
+    assert r["const_floor_E_full"] == pytest.approx(1.087343, abs=5e-6)
+    assert r["floor_ratio_E_cold"] == pytest.approx(1.058968, abs=5e-6)
+    assert r["floor_ratio_E_warm"] == pytest.approx(0.544610, abs=5e-6)
+    assert r["floor_ratio_E_full"] == pytest.approx(0.466744, abs=5e-6)
+    # the three floors really are distinct, so one shared value cannot be right
+    assert len({round(r[f"const_floor_E_{a}"], 9)
+                for a in ("cold", "warm", "full")}) == 3
+    # and the arms' training-set sizes differ exactly as the construction says
+    assert r["n_train_pairs_cold"] == r["n_train_pairs_warm"] == 19067
+    assert r["n_train_pairs_full"] == 20609
+    # the published reason quotes the per-arm numbers, not a shared floor
+    assert "vs floor 1.103378" in r["nu_share_suppressed_reason"]
+
+
 def test_decompose_aborts_when_the_arms_differ_in_hyperparameters(tmp_path, a5cfg):
     """audit C3 part 3: a hyperparameter difference between COLD and WARM is loaded
     straight into nu and the identity still holds, so this gate is the only thing

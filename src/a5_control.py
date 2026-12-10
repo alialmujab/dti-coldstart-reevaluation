@@ -914,6 +914,17 @@ def _pooled_gate(ds: str, control: str, man: dict, setting: str, bundle, root: P
         g["passes"] = False
         g["reason"] = (f"pooled n_units = {g['n_units']} < {MIN_BOOTSTRAP_UNITS}: "
                        "design 8.4.2 condition 5")
+    # audit A4-M3: this was published and logged as a warning but did not affect
+    # `passes`. A warning in the log of an unattended 28-hour batch is not a gate: if an
+    # entity appeared in two folds' E(k) the pooled bootstrap would resample it as two
+    # independent units and the interval would be too narrow.
+    if g.get("passes") and not g.get("units_disjoint_across_folds", True):
+        g["passes"] = False
+        g["reason"] = (
+            f"the pooled resampling units are NOT disjoint across folds "
+            f"({g['n_units']} pooled vs {sum(g.get('per_fold_units') or [])} summed): "
+            "an entity would be resampled as several independent units, so the "
+            "interval cannot be trusted (design 7.1 step 2)")
     return g
 
 
@@ -1049,15 +1060,34 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     # four conditions hold. Condition 3 needs src/stats.py, which does
                     # not exist, so nu_share is null in every table, figure and draft
                     # until it does.
-                    floor_E = ref["const_predictor_mse"]
+                    # audit A4-M1: THREE arms, THREE floors. design 8.4.2 condition 1
+                    # says `y_hat = mean(y_train)` *of the arm being judged*, and the
+                    # three arms have different training sets by construction (COLD:
+                    # the parent cold fold's pairs, subsampled to N*; WARM: S(k) plus
+                    # fillers; FULL: the parent random fold). One shared floor made the
+                    # COLD ratio wrong by +1.2 % on a gate whose margin is 1 %, i.e. it
+                    # could flip condition 1 for an arm near the threshold -- the exact
+                    # case the gate exists to decide. The wrong numbers were also
+                    # printed verbatim into nu_share_suppressed_reason.
+                    arm_train = {
+                        "cold": (np.asarray(fentry["arms"]["cold"]["train_pairs"],
+                                            dtype=np.int64)
+                                 if fentry["arms"]["cold"]["train_pairs"] is not None
+                                 else datamod.load_fold(ds, cold_regime, k,
+                                                        splits_dir).train),
+                        "warm": np.asarray(fentry["arms"]["warm"]["train_pairs"],
+                                           dtype=np.int64),
+                        "full": datamod.load_fold(ds, "random", k, splits_dir).train,
+                    }
+                    floors = {a: float(np.mean((b.y[E] - b.y[tr].mean()) ** 2))
+                              for a, tr in arm_train.items()}
                     # design 8.4.2 condition 1 (revision 6): the SAME 1 % margin as
                     # 8.4.1, so the two gates cannot disagree about "beats the floor"
                     margin = float(CFG["evaluation"].get("quarantine_margin_frac", 0.0))
-                    thresh = floor_E * (1.0 - margin)
-                    beats = {"cold": m_cold < thresh, "warm": m_warm < thresh,
-                             "full": m_full < thresh}
-                    ratios = {"cold": m_cold / floor_E, "warm": m_warm / floor_E,
-                              "full": m_full / floor_E}
+                    mses = {"cold": m_cold, "warm": m_warm, "full": m_full}
+                    thresholds = {a: floors[a] * (1.0 - margin) for a in floors}
+                    beats = {a: mses[a] < thresholds[a] for a in floors}
+                    ratios = {a: mses[a] / floors[a] for a in floors}
                     all_beat = all(beats.values())
                     # condition 2 (revision 6, rewritten): the parent cold CELL must not
                     # be quarantined, and no arm of THIS row may carry criterion 2
@@ -1077,10 +1107,12 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     if not all_beat:
                         unmet.append(
                             "(1) arm(s) " + ",".join(a for a, v in beats.items() if not v)
-                            + f" do not beat the constant predictor on E(k) by the "
-                              f"{margin:.0%} margin (floor {floor_E:.6f}, threshold "
-                              f"{thresh:.6f}, ratios "
-                            + ", ".join(f"{a}={r:.4f}" for a, r in ratios.items()) + ")")
+                            + f" do not beat their own constant predictor on E(k) by "
+                              f"the {margin:.0%} margin ("
+                            + "; ".join(
+                                f"{a}: mse {mses[a]:.6f} vs floor {floors[a]:.6f} "
+                                f"(threshold {thresholds[a]:.6f}, ratio {ratios[a]:.6f})"
+                                for a in ("cold", "warm", "full")) + ")")
                     if parent_q.get(setting):
                         unmet.append(
                             f"(2) the parent main-grid {cold_regime} cell of "
@@ -1120,11 +1152,18 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                         "arm_beats_constant_on_E_warm": beats["warm"],
                         "arm_beats_constant_on_E_full": beats["full"],
                         "all_arms_beat_constant_on_E": all_beat,
-                        "const_floor_E": floor_E,
+                        # audit A4-M1: one floor PER ARM, from that arm's own training
+                        # set, named explicitly
+                        "const_floor_E_cold": floors["cold"],
+                        "const_floor_E_warm": floors["warm"],
+                        "const_floor_E_full": floors["full"],
                         "quarantine_margin_frac": margin,
                         "floor_ratio_E_cold": ratios["cold"],
                         "floor_ratio_E_warm": ratios["warm"],
                         "floor_ratio_E_full": ratios["full"],
+                        "n_train_pairs_cold": int(arm_train["cold"].size),
+                        "n_train_pairs_warm": int(arm_train["warm"].size),
+                        "n_train_pairs_full": int(arm_train["full"].size),
                         "parent_cold_cell_quarantined": bool(parent_q.get(setting)),
                         "arms_flagged_criterion2": ";".join(crit2),
                         "arms_quarantined_8_4_1": ";".join(quarantined),

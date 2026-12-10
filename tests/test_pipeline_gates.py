@@ -417,6 +417,8 @@ def test_the_three_alpha_barrier_holes_are_closed():
     ok = S.stats_row(is_primary=True, metric=S.PRIMARY_METRIC, p_value=0.001)
     assert ok["metric"] == S.PRIMARY_METRIC
 
+    declared_a, declared_b = sorted(S.DECLARED_PAIRS)[0]
+
     # route 2: strict=False accepted an undeclared pair and left no trace
     row = {"family": "davis|random", "metric": S.PRIMARY_METRIC, "p_value": 0.001,
            "is_primary": True, "setting_a": "M1_deepdta", "setting_b": "Z2_nn_copy"}
@@ -434,10 +436,27 @@ def test_the_three_alpha_barrier_holes_are_closed():
     assert all(r["publishable_only_via_apply_multiplicity"] for r in direct)
     direct_bh = S.benjamini_hochberg([0.001] * 36)
     assert all(r["unchecked_direct_call"] for r in direct_bh)
+    # audit A4-MINOR-1: the stamp cannot be removed by passing the keyword from outside
+    spoofed = S.holm_bonferroni([0.001] * 3, _internal=True)
+    assert all(r["unchecked_direct_call"] for r in spoofed)
+
+    # audit A4-MINOR-2: the strict=False marks are part of the stats.csv contract, so
+    # the rows can be WRITTEN instead of raising KeyError
+    for col in ("strict_disabled", "undeclared_pair", "publishable"):
+        assert col in S.STATS_COLUMNS
+    written = S.stats_row(analysis="grouped_bootstrap", metric=S.PRIMARY_METRIC,
+                          is_primary=False, strict_disabled=True,
+                          undeclared_pair=True, publishable=False)
+    assert written["strict_disabled"] is True and written["publishable"] is False
+
+    # audit A4-MINOR-3: a primary row without a family is refused
+    nofam = {"family": None, "metric": S.PRIMARY_METRIC, "p_value": 0.01,
+             "is_primary": True, "setting_a": declared_a, "setting_b": declared_b}
+    with pytest.raises(ValueError):
+        S.apply_multiplicity([nofam], strict=True)
     # and the checked path does NOT carry the stamp
-    declared = sorted(S.DECLARED_PAIRS)[0]
     good = {"family": "davis|random", "metric": S.PRIMARY_METRIC, "p_value": 0.001,
-            "is_primary": True, "setting_a": declared[0], "setting_b": declared[1]}
+            "is_primary": True, "setting_a": declared_a, "setting_b": declared_b}
     checked = S.apply_multiplicity([good], strict=True)[0]
     assert checked.get("strict_disabled") in (None, False)
     assert checked["reject_holm"] is True
