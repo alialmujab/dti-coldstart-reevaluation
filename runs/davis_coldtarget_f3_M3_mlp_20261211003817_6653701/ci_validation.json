@@ -1,0 +1,14 @@
+{
+  "design_ref": "design.md 1.3 -- O(n log n) vs brute-force O(n^2)",
+  "splits": {
+    "test": {
+      "subsample_size": 2000,
+      "subsample_seed": 4242,
+      "ci_fast_onlogn": 0.7645177134786418,
+      "ci_bruteforce_on2": 0.7645177134786418,
+      "abs_difference": 0.0,
+      "tolerance": 1e-12,
+      "agree": true
+    }
+  }
+}

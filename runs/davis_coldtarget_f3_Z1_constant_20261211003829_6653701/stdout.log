@@ -1,0 +1,10 @@
+00:38:29 INFO run-id davis_coldtarget_f3_Z1_constant_20261211003829_6653701
+00:38:29 INFO seed 3007 (= 1000 * fold + setting_index)
+00:38:29 INFO fold {'dataset': 'davis', 'regime': 'coldtarget', 'fold': 3, 'n_train': 20604, 'n_val': 3468, 'n_test': 5984, 'manifest': 'D:\\ResearchSystem\\projects\\dti-deep-learning\\experiment\\data\\splits\\davis_coldtarget_k5.json', 'manifest_sha256': 'bf8324c004c14d533c242c45ad7ec5de7794f7b5ffe5b08eb873588a1052d7c6'}
+00:38:29 INFO params {} (source=default)
+00:38:29 INFO Z1_constant computed in 0.00 s
+00:38:29 INFO fit_seconds took 0.00 s
+00:38:29 WARNING THIS MODEL DID NOT BEAT mean(y_train) ON ITS OWN VALIDATION SET: val_mse 1.0024 >= const floor 1.0024 (re-audit RM-8)
+00:38:29 INFO [test] const-floor 0.8757  noise-floor 0.04597
+00:38:29 INFO [test] MSE 0.8757  CI 0.5000  Pearson nan  Spearman nan  tau-b nan
+00:38:30 INFO run complete -> D:\ResearchSystem\projects\dti-deep-learning\experiment\runs\davis_coldtarget_f3_Z1_constant_20261211003829_6653701

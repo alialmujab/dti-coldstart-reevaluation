@@ -1,0 +1,191 @@
+{
+  "run_id": "davis_coldtarget_f1_Z1_constant_20261211003828_6653701",
+  "dataset": "davis",
+  "regime": "coldtarget",
+  "fold": 1,
+  "setting": "Z1_constant",
+  "arm": null,
+  "a5_arm": null,
+  "a5_manifest_sha256": null,
+  "matched_train_pair_count": null,
+  "setting_index": 7,
+  "seed": 1007,
+  "params": {},
+  "params_source": "default",
+  "hpo_cell": {
+    "reason": "setting has no hyperparameters"
+  },
+  "is_tuning_fold": false,
+  "parallel": {
+    "workers": 1,
+    "ran_in_parallel": false,
+    "note": "with cudnn.benchmark=True results are not bit-wise reproducible; the degree of concurrency is recorded so a replicator knows the conditions (design 9.6)"
+  },
+  "processed_data": {
+    "davis_pairs.parquet": "2003bd47671591ea862d100de14462a9949fe18652fa98c2bd0f93b9cc2eea4f",
+    "davis_drugs.parquet": "e827b3a4dbc09088fc760ec5a43ecb5abba3db0f64383b87f1ecdf2b7107c6b4",
+    "davis_targets.parquet": "f9d787a41b88404077e09285c48ac5a27c5d4f02b008d30a669b766e8cd5b553",
+    "davis_drug_tanimoto_ecfp4.npy": "6ce910a853d77f7c38fc5a2a7433b9fdd1a6801b1d4a7327c4d1fa05aa5ea767",
+    "davis_target_identity_alnlen.npy": "d16f9531ed5ae8bd81bbfcc400c6ed86c72327a9858da98117409999f2c90615",
+    "davis_target_identity_minlen.npy": "9475703ee086c1e20779105492636987cd35a024280298d8156e28aeec4934ce",
+    "kiba_pairs.parquet": "c3f743c50775c63713365cbc9c6f6ecabdb81d276960d6cbb2e57a6891b8dc99",
+    "kiba_drugs.parquet": "5a4ba29daa3e1441ae757f8cb70da75be731bdc86bf9aacdd8a904584e6d5850",
+    "kiba_targets.parquet": "80ef819026f211d03356c84af4331fc995471843843b501358f8fb57b32d40ea",
+    "kiba_drug_tanimoto_ecfp4.npy": "9eb9453351d4da7d6f889a28921d7246f994cee51391d63e12d49aab8aa83e52",
+    "kiba_target_identity_alnlen.npy": "e305480dc59eafb39a4bbe12213ce806159e90ee97b741e0aad7dcdf8d55bf38",
+    "kiba_target_identity_minlen.npy": "9678a62363bcd98d2475ea157f579c59e8d7b145d2ee203b0d4b1c952b2aaa54"
+  },
+  "fixed_training": {
+    "batch_size": 256,
+    "optimizer": "adam",
+    "max_epochs": 150,
+    "early_stopping_patience": 15,
+    "min_epochs_before_early_stop": 30,
+    "amp_dtype": "bfloat16",
+    "cudnn_benchmark": true,
+    "num_workers": 0,
+    "persistent_workers": false,
+    "grad_clip_norm": 5.0,
+    "embed_dim": 128,
+    "seed_formula": "1000 * fold + setting_index"
+  },
+  "quick_mode": false,
+  "git": {
+    "commit": "6653701e0ae8d7e35b1c9036ca40f7820c667e62",
+    "commit7": "6653701",
+    "dirty": false
+  },
+  "manifest": {
+    "path": "D:\\ResearchSystem\\projects\\dti-deep-learning\\experiment\\data\\splits\\davis_coldtarget_k5.json",
+    "sha256": "bf8324c004c14d533c242c45ad7ec5de7794f7b5ffe5b08eb873588a1052d7c6"
+  },
+  "fold_summary": {
+    "dataset": "davis",
+    "regime": "coldtarget",
+    "fold": 1,
+    "n_train": 20536,
+    "n_val": 3468,
+    "n_test": 6052,
+    "manifest": "D:\\ResearchSystem\\projects\\dti-deep-learning\\experiment\\data\\splits\\davis_coldtarget_k5.json",
+    "manifest_sha256": "bf8324c004c14d533c242c45ad7ec5de7794f7b5ffe5b08eb873588a1052d7c6"
+  },
+  "data_provenance": {
+    "vocab_report": {
+      "n_train_drugs": 68,
+      "n_train_targets": 302,
+      "smiles_vocab_size": 31,
+      "protein_vocab_size": 23,
+      "smiles_vocab": [
+        "<pad>",
+        "<unk>",
+        "#",
+        "(",
+        ")",
+        "-",
+        ".",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "=",
+        "B",
+        "C",
+        "F",
+        "H",
+        "I",
+        "N",
+        "O",
+        "P",
+        "S",
+        "[",
+        "]",
+        "c",
+        "l",
+        "n",
+        "o",
+        "r",
+        "s"
+      ],
+      "protein_vocab": [
+        "<pad>",
+        "<unk>",
+        "A",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "I",
+        "K",
+        "L",
+        "M",
+        "N",
+        "P",
+        "Q",
+        "R",
+        "S",
+        "T",
+        "V",
+        "W",
+        "X",
+        "Y"
+      ],
+      "smiles_unk_full_dataset": {
+        "n_chars": 3684,
+        "n_unk": 0,
+        "unk_pct": 0.0
+      },
+      "protein_unk_full_dataset": {
+        "n_chars": 348715,
+        "n_unk": 0,
+        "unk_pct": 0.0
+      }
+    },
+    "aac_scaler": {
+      "fitted": true,
+      "n_features": 20,
+      "mu_first5": [
+        0.06249871336244392,
+        0.020595109047035112,
+        0.052180068444041224,
+        0.07235489256482645,
+        0.037340451031923294
+      ],
+      "sigma_first5": [
+        0.016006921140274275,
+        0.008128346096144132,
+        0.00960111626218142,
+        0.016607408146996242,
+        0.009652618091548142
+      ]
+    },
+    "smiles_max_len": 85,
+    "protein_max_len": 1200,
+    "truncation": {
+      "protein_max_len": 1200,
+      "n_targets": 442,
+      "n_targets_truncated": 61,
+      "pct_targets_truncated": 13.801,
+      "mean_residues_lost_per_truncated_target": 260.56,
+      "smiles_max_len": 85,
+      "n_drugs": 68,
+      "n_drugs_truncated_canonical": 0,
+      "pct_drugs_truncated_canonical": 0.0,
+      "pct_drugs_truncated_if_as_distributed": 4.412,
+      "note": "SMILES are canonicalised BEFORE truncation; the last field shows what truncating the distributed strings would have cost instead"
+    },
+    "ecfp": {
+      "radius": 2,
+      "n_bits": 2048,
+      "dtype": "uint8"
+    },
+    "graph_node_dim": null,
+    "fitted_on": {
+      "n_train_pairs": 20536
+    }
+  },
+  "design_ref": "design.md 5.1, 6, 9.6"
+}
