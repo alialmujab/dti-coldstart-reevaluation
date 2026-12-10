@@ -106,6 +106,13 @@ tuning:                      # design 6, revised by design 6.4 (revision 4)
   # belongs to a different training-set size than the final run uses.
   kiba_train_subsample: 1.0
   subsample_seed: 777
+  # audit A4-M2: a THRESHOLD declared before the runs, not zero tolerance and not a
+  # number chosen after seeing which trial blew up. With 504 trials one transient
+  # failure is near-certain (one already happened), and "1 of 13 says nothing while 5
+  # of 17 says a lot". Exceeding it aborts unless the SEPARATE --allow-failed-trials
+  # flag is passed; in every case the cell is stamped params_source="hpo_failed_trials"
+  # so it shows up in aggregate.check_table_integrity.
+  max_failed_trials_per_cell: 1
 
 evaluation:
   # design 8.4.1 G4 (revision 6): a cell is quarantined when
