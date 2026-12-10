@@ -73,20 +73,49 @@ python src\a5_control.py --build       # the four manifests + audits + MANIFEST.
 python src\a5_control.py --run --decompose
 ```
 
-## Order of operations
+## Order of operations — the launch sequence
 
-```
-1  python tests\run_checks.py                     # unit tests (pytest not installed)
-2  python src\run_all.py --dry-run                # print the plan
-3  python src\run_all.py --blocks preflight noise # checksum + tests + noise ceiling
-4  python src\run_all.py --blocks hpo             # Optuna TPE, B = 12 per cell
-5  python src\run_all.py --blocks cheap           # M3/C1a/C1b/C2/C3/Z1/Z2 everywhere
-6  python src\run_all.py --blocks davis_deep kiba_deep
-7  python src\run_all.py --blocks a5_manifests a5 r6 aggregate
+Run from `experiment\`, with
+`$env:USERPROFILE\envs\research\Scripts\python.exe` as `python`. **Never pass
+`--allow-dirty`**: it does not fix a dirty tree, it removes the attribution that makes
+the results citable. A tracked-artefact block (`noise`, `a5_manifests`) may never share
+a command with a training block — the runner refuses and prints the split for you.
+
+**Stage 0 — smoke-run the sequence itself (one minute, MANDATORY, `design.md` § 12).**
+The first launch attempt died in its first minute because the *workflow* had never been
+run, only the code. So:
+
+```powershell
+git status --porcelain                                   # must print NOTHING
+python tests\run_checks.py                               # expect "166 passed, 0 failed"
+python src\run_all.py --progress                         # expect "TOTAL x/342"
+python src\run_all.py --blocks hpo cheap --dry-run        # must print a plan, not ABORT
 ```
 
-or simply `python src\run_all.py` for all of it (resumable: a cell with a
-`metrics.json` is skipped, so an interrupted overnight batch just gets restarted).
+| # | command | measured cost | success looks like | commit after? |
+|---|---|---|---|---|
+| 1 | `python src\run_all.py --blocks preflight noise` | ~2 min | `MANIFEST ok`, tests pass, `noise ceiling written` | **yes** — `noise_ceiling.json` is tracked |
+| 2 | `python src\run_all.py --blocks a5_manifests` | ~1 min | 12 fold-cells `ALL_CHECKS_PASS=True` | **yes** — `data/splits/*_a5-C*_k3.json` + `MANIFEST.sha256` are tracked |
+| 3 | `python src\run_all.py --blocks hpo` | **9.99 GPU h** (42 cells × 12 trials) | per cell `best val MSE …`; log never says `short` | no (everything it writes is ignored) |
+| 4 | `python src\run_all.py --blocks cheap` | **1.52 GPU h + 0.71 CPU h** (210 runs) | `210/210` in `--progress`, `TRAINING FAILURE` only where a control genuinely fails | no |
+| — | **checkpoint:** `python src\run_all.py --blocks aggregate` then read `main_table.csv` | ~1 min | one row per complete cell; floors and ceilings populated | no |
+| 5 | `python src\run_all.py --blocks a5` | **5.55 GPU h** (48 WARM + 24 matched COLD) | `identity_residual = 0.0`; the § 8.4.2 gate prints a verdict | no |
+| 6 | `python src\run_all.py --blocks davis_deep kiba_deep` | **10.79 GPU h** (60 runs; KIBA dominates at 5.3–8.0 s/epoch vs 1.7–2.3 on Davis) | `60/60`; `cudnn.benchmark` on, bf16 | no |
+| 7 | `python src\run_all.py --blocks r6 aggregate` | **0.72 GPU h** + ~2 min | `r6_calibration.json` written; aggregate prints `342 rows from 342 runs` | no |
+
+**Measured total 28.57 GPU h + 1.43 CPU h** (`results/budget_estimate.json`, the
+orphan-inclusive conservative figure; 16.28 h if the measured early stopping holds,
+which is a hope, not a plan). Stage 3 and stage 6 are the overnight ones.
+
+Everything is resumable: a cell whose `metrics.json` exists at the same code commit and
+the same inputs is skipped, so re-issuing the identical command after an interruption,
+a reboot or a crash simply continues. `--progress` at any time prints
+`block done/total`. `B` lives in `config.yaml` (`tuning.n_trials`), not on the command
+line, so it cannot differ between cells; `--progress` prints the value it read.
+
+A5 is deliberately **not** last: its five-condition gate has never produced a positive
+verdict on real data, and a failure there needs to surface before the deep block eats
+eleven hours.
 
 One cell on its own:
 
