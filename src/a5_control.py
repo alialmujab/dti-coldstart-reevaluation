@@ -672,7 +672,8 @@ def build_all(a5cfg: dict, datasets: list[str], splits_dir: Path | None, log,
 def run_block(a5cfg: dict, datasets: list[str], quick: bool, allow_dirty: bool,
               hpo: dict | None, splits_dir: Path | None = None,
               processed_dir: Path | None = None, run_root: Path | None = None,
-              allow_untuned: bool = False, parallel: int = 1) -> list:
+              allow_untuned: bool = False, parallel: int = 1,
+              allow_failed_trials: bool = False) -> list:
     """Run the A5 arms. NOTE: the arms are executed serially on purpose (they are few
     and must be comparable), so `parallel` only influences the cache prebuild policy
     of the caller -- each run records `parallel_workers=1`, which is the truth
@@ -707,7 +708,8 @@ def run_block(a5cfg: dict, datasets: list[str], quick: bool, allow_dirty: bool,
                     import run_all as _ra
 
                     params, src, meta = _ra.resolve_params(
-                        ds, parent_regime_key(control), setting, hpo, allow_untuned)
+                        ds, parent_regime_key(control), setting, hpo, allow_untuned,
+                        allow_failed_trials)
                     if params is None and not allow_untuned:
                         raise SystemExit(
                             f"ABORT: A5 cell {cell} has no tuned configuration to "

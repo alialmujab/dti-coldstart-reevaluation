@@ -480,6 +480,51 @@ def test_allow_untuned_cannot_launder_a_degraded_study():
     assert src in agg.DEGRADED_HPO_SOURCES and "hpo" not in (src,)
 
 
+def test_failed_trials_are_judged_against_the_declared_threshold():
+    """audit A4-M2: a THRESHOLD, not zero tolerance, and its own flag.
+
+    `results/hpo_selected.json` already contains a cell with one failed trial, and with
+    504 trials a transient failure is near-certain -- zero tolerance would have stopped
+    the grid on its first block. Equally, tolerating it must not be done with
+    `--allow-untuned`, because that one boolean also disables the missing-cell, short-
+    study and quick-study aborts for all 42 cells.
+    """
+    base = {"best_params": {"hidden": 512}, "budget_equal": True, "quick_mode": False,
+            "n_trials_complete": 6, "n_trials_target": 12}
+    limit = int(utils.CFG["tuning"]["max_failed_trials_per_cell"])
+    assert limit == 1, "the threshold must be declared in config.yaml before the runs"
+
+    # within the threshold: the cell is USED, and still tagged
+    hpo = {"davis_random_M3_mlp": dict(base, n_trials_failed=limit)}
+    params, src, meta = run_all.resolve_params("davis", "random", "M3_mlp", hpo, False)
+    assert params == {"hidden": 512}
+    assert src == "hpo_failed_trials" and src in agg.DEGRADED_HPO_SOURCES
+    assert meta["n_trials_failed"] == limit
+    assert meta["max_failed_trials_per_cell"] == limit
+    assert meta.get("above_declared_threshold") is None
+
+    # above the threshold: abort, and NOT excusable with --allow-untuned
+    hpo2 = {"davis_random_M3_mlp": dict(base, n_trials_failed=limit + 1)}
+    with pytest.raises(SystemExit):
+        run_all.resolve_params("davis", "random", "M3_mlp", hpo2, False)
+    with pytest.raises(SystemExit):
+        run_all.resolve_params("davis", "random", "M3_mlp", hpo2, True)   # allow_untuned
+    params, src, meta = run_all.resolve_params("davis", "random", "M3_mlp", hpo2,
+                                               False, True)   # the separate flag
+    assert src == "hpo_failed_trials" and meta["above_declared_threshold"] is True
+
+    # the two flags are genuinely independent: --allow-failed-trials does not excuse a
+    # missing cell, a short study or a quick study
+    with pytest.raises(SystemExit):
+        run_all.resolve_params("davis", "random", "M3_mlp", {}, False, True)
+    short = {"davis_random_M3_mlp": dict(base, budget_equal=False)}
+    with pytest.raises(SystemExit):
+        run_all.resolve_params("davis", "random", "M3_mlp", short, False, True)
+    quick = {"davis_random_M3_mlp": dict(base, quick_mode=True)}
+    with pytest.raises(SystemExit):
+        run_all.resolve_params("davis", "random", "M3_mlp", quick, False, True)
+
+
 def test_resolve_params_returns_the_tuned_config_when_the_cell_is_sound():
     hpo = {"davis_random_M3_mlp": {"best_params": {"hidden": 1024},
                                    "budget_equal": True, "quick_mode": False,

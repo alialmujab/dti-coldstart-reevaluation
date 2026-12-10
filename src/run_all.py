@@ -108,7 +108,8 @@ def plan_main_grid(datasets, settings, regimes, splits_dir=None) -> list[tuple]:
     return cells
 
 
-def resolve_params(ds, regime, setting, hpo, allow_untuned: bool
+def resolve_params(ds, regime, setting, hpo, allow_untuned: bool,
+                   allow_failed_trials: bool = False
                    ) -> tuple[dict | None, str, dict]:
     """design 6 / audit C3: a missing or short HPO cell ABORTS. There is no silent
     default path, because a grid in which some settings are tuned over 12 Optuna
@@ -161,22 +162,36 @@ def resolve_params(ds, regime, setting, hpo, allow_untuned: bool
                 "they are EQUAL.")
         meta["degraded"] = "short_budget"
         return entry["best_params"], "hpo_short", meta
-    # audit A3-M5: `n_trials_failed` was written and never read. Trial failures are NOT
-    # random -- the large configurations are the ones that exhaust memory -- so a cell
-    # with failures has a TRUNCATED search space while reporting an equal budget.
+    # audit A3-M5 / A4-M2: `n_trials_failed` was written and never read. Trial failures
+    # are NOT random -- the large configurations are the ones that exhaust memory -- so
+    # a cell with failures has a TRUNCATED search space while reporting an equal
+    # budget. But zero tolerance is wrong too: with 504 trials one transient failure is
+    # near-certain, and aborting on it would stop the grid on its first block. The
+    # threshold is DECLARED IN ADVANCE in config.yaml, and its own escape hatch is a
+    # SEPARATE flag, so tolerating one flake in one cell cannot silently also permit a
+    # missing / short / quick study in the other 41 cells (that conflation is the
+    # defect RC-2 was about).
     n_failed = int(entry.get("n_trials_failed") or 0)
     if n_failed:
-        if not allow_untuned:
-            raise SystemExit(
-                f"ABORT: HPO cell {cell} has {n_failed} FAILED trial(s). Failures are "
-                "not random (the high-capacity configurations are the ones that run "
-                "out of memory), so the search space this cell actually explored is "
-                "truncated while its trial count looks equal. Investigate the failures "
-                "(runs/hpo/<cell>/hpo.log), fix or shrink the offending configuration, "
-                "and re-run the cell; or pass --allow-untuned to accept a degraded "
-                "selection explicitly.")
-        meta["degraded"] = "failed_trials"
+        limit = int(CFG["tuning"].get("max_failed_trials_per_cell", 0))
         meta["n_trials_failed"] = n_failed
+        meta["max_failed_trials_per_cell"] = limit
+        meta["degraded"] = "failed_trials"
+        if n_failed > limit and not allow_failed_trials:
+            raise SystemExit(
+                f"ABORT: HPO cell {cell} has {n_failed} FAILED trial(s), above the "
+                f"declared tuning.max_failed_trials_per_cell = {limit}. Failures are "
+                "not random (the high-capacity configurations are the ones that run "
+                "out of memory), so this cell explored a truncated search space while "
+                "its trial count looks equal. Investigate "
+                "runs/hpo/<cell>/hpo.log, fix or shrink the offending configuration "
+                "and re-run the cell; or pass --allow-failed-trials to accept it "
+                "explicitly. That flag is deliberately NOT --allow-untuned: it does "
+                "not permit a missing, short or quick study anywhere.")
+        if n_failed > limit:
+            meta["above_declared_threshold"] = True
+        # the tag is kept in EVERY case, including within the threshold, so the cell is
+        # visible in aggregate.check_table_integrity rather than looking pristine
         return entry["best_params"], "hpo_failed_trials", meta
     return entry["best_params"], "hpo", meta
 
@@ -210,7 +225,8 @@ def _train_subprocess(payload: dict) -> dict:
 
 
 def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
-              processed_dir=None, run_root=None, allow_untuned=False, parallel=1):
+              processed_dir=None, run_root=None, allow_untuned=False, parallel=1,
+              allow_failed_trials=False):
     import train as trainmod
 
     done = agg.completed_cells(run_root)
@@ -218,7 +234,8 @@ def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
     todo = []
     for (ds, regime, fold, setting) in cells:
         key = (ds, regime, fold, setting, None)      # main-grid runs have no arm
-        params, src, meta = resolve_params(ds, regime, setting, hpo, allow_untuned)
+        params, src, meta = resolve_params(ds, regime, setting, hpo,
+                                           allow_untuned, allow_failed_trials)
         # re-audit RM-1: the provenance arguments were omitted at this call site, so
         # the check degenerated to `key in done`. They are passed now, which is the
         # whole point of the provenance-aware resume index.
@@ -300,6 +317,10 @@ def main(argv=None) -> int:
     ap.add_argument("--splits-dir", type=Path, default=None)
     ap.add_argument("--processed-dir", type=Path, default=None)
     ap.add_argument("--run-root", type=Path, default=None)
+    ap.add_argument("--allow-failed-trials", action="store_true",
+                    help="accept HPO cells with MORE failed trials than "
+                         "tuning.max_failed_trials_per_cell. Deliberately separate "
+                         "from --allow-untuned: it permits nothing else (audit A4-M2)")
     ap.add_argument("--allow-untuned", action="store_true",
                     help="DELIBERATE throw-away grid: skip the design 6 HPO gate")
     ap.add_argument("--allow-mixed-commits", action="store_true",
@@ -432,7 +453,8 @@ def main(argv=None) -> int:
             "(see resolve_params). Run `--blocks hpo` first, or pass --allow-untuned "
             "for a deliberately throw-away grid.")
 
-    kw = dict(allow_untuned=a.allow_untuned, parallel=a.parallel)
+    kw = dict(allow_untuned=a.allow_untuned, parallel=a.parallel,
+              allow_failed_trials=a.allow_failed_trials)
     if "cheap" in a.blocks:
         run_cells(plan_main_grid(a.datasets, CHEAP, a.regimes, a.splits_dir),
                   hpo, a.quick, a.allow_dirty, status, log, a.splits_dir,
@@ -462,7 +484,8 @@ def main(argv=None) -> int:
         a5cfg = a5_control.load_a5_config()
         a5_control.run_block(a5cfg, a.datasets, a.quick, a.allow_dirty, hpo,
                              a.splits_dir, a.processed_dir, a.run_root,
-                             allow_untuned=a.allow_untuned, parallel=a.parallel)
+                             allow_untuned=a.allow_untuned, parallel=a.parallel,
+                             allow_failed_trials=a.allow_failed_trials)
         a5_control.decompose(a5cfg, a.datasets, a.run_root, a.splits_dir)
 
     if "r6" in a.blocks:
