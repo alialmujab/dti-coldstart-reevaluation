@@ -393,16 +393,40 @@ def test_the_bootstrap_resamples_the_grouping_entity_not_the_raw_id(tmp_path):
         S.paired_predictions([legacy], [legacy], unit="target")
 
 
-def test_every_prediction_writer_emits_the_group_columns():
-    """audit A3-C1: the columns must be there in the runs that already exist."""
+def test_the_only_prediction_writer_emits_the_group_columns():
+    """audit A3-C1, part 1 of 2: the SOURCE of the only writer must emit the columns.
+
+    This half runs everywhere, including on a fresh clone with an empty `runs/`:
+    `train.py` is the single place predictions are written (see
+    `test_train_is_the_only_prediction_writer`), so reading its source proves the
+    property for every run that will ever be produced from this commit.
+    """
+    src = (utils.repo_path("") / "src" / "train.py").read_text(encoding="utf-8")
+    block = src[src.index("pred_rows.append"):]
+    block = block[:block.index("}")]
+    for col in ("drug_group", "target_group", "pair_id", "drug_id", "target_id",
+                "y", "y_pred", "is_censored"):
+        assert f'"{col}"' in block, f"train.py stopped writing {col}"
+
+
+def test_every_prediction_file_on_disk_carries_the_group_columns():
+    """audit A3-C1, part 2 of 2: no STALE run from before the fix may survive in
+    `runs/` and silently feed the bootstrap.
+
+    An empty `runs/` makes the statement vacuously true, so it is a skip with a
+    note -- not a failure. Before 2026-12-11 this asserted `roots` non-empty and
+    therefore failed on any clean checkout, which is the worst possible first
+    impression of a reproducibility package (and it did abort a launch).
+    """
     import polars as pl
 
-    roots = sorted(Path(utils.repo_path("runs")).glob("*/predictions.parquet"))
-    assert roots, "no runs on disk to check"
+    roots = [p for p in sorted(Path(utils.repo_path("runs")).glob("*/predictions.parquet"))
+             if "_MEASURE" not in p.parent.name]   # measurement runs predate the change
+    if not roots:
+        pytest.skip("runs/ holds no training run yet: nothing stale to find "
+                    "(the writer itself is checked by the test above)")
     for p in roots:
         cols = pl.read_parquet(p).columns
-        if "_MEASURE" in p.parent.name:
-            continue                 # produced before the change; excluded from tables
         assert "drug_group" in cols and "target_group" in cols, p.parent.name
 
 
@@ -621,6 +645,25 @@ def test_no_tracked_file_is_written_during_a_training_batch():
         [utils._git_exe(), "-C", str(utils.REPO_ROOT), "ls-files"] + mid_batch_writers,
         capture_output=True, text=True).stdout.split()
     assert tracked == [], f"these are written mid-batch but tracked: {tracked}"
+
+
+def test_no_run_directory_is_ever_tracked_by_git():
+    """Policy fixed 2026-12-11: `runs/` is NEVER committed.
+
+    Four slice runs had been force-added for provenance, and that single exception
+    cost a launch: they were produced at one commit, HEAD moved to the next, and the
+    mixed-commit gate correctly refused the batch -- while moving them out of the tree
+    showed up as a deletion and dirtied it. Provenance does not need Git here: every
+    run carries its own `config.json` with the commit, the manifest SHA-256 and the
+    processed-data digests, and the grid reproduces the cell from the same inputs.
+    """
+    import subprocess
+
+    tracked = subprocess.run(
+        [utils._git_exe(), "-C", str(utils.REPO_ROOT), "ls-files", "runs"],
+        capture_output=True, text=True).stdout.split()
+    assert tracked == [], ("runs/ must stay untracked, these are committed: "
+                           f"{tracked[:5]} ({len(tracked)} files)")
 
 
 def test_plan_main_grid_uses_the_manifest_fold_ids():

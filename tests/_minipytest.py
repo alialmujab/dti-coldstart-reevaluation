@@ -152,12 +152,20 @@ def run(test_files: list[Path], tmp_root: Path) -> int:
     factory = _TmpPathFactory(Path(tempfile.mkdtemp(dir=tmp_root)))
     n_pass = n_fail = n_skip = 0
     failures = []
+    skips: list[str] = []
 
     for path in test_files:
         spec = importlib.util.spec_from_file_location(path.stem, path)
         mod = importlib.util.module_from_spec(spec)
         sys.modules[path.stem] = mod
-        spec.loader.exec_module(mod)
+        try:
+            spec.loader.exec_module(mod)
+        except (Exception, SystemExit):
+            # a module that cannot even be imported is ONE failure, not a dead suite
+            n_fail += 1
+            failures.append(f"{path.stem} (import)\n" + traceback.format_exc())
+            print(f"  FAIL {path.stem} (import)")
+            continue
         fixtures = {n: f for n, f in vars(mod).items()
                     if callable(f) and getattr(f, "_is_fixture", False)}
         cache: dict[str, object] = {}
@@ -204,15 +212,39 @@ def run(test_files: list[Path], tmp_root: Path) -> int:
             for bound, label in cases:
                 sig = inspect.signature(func).parameters
                 kwargs = dict(bound)
-                for p in sig:
-                    if p not in kwargs:
-                        kwargs[p] = resolve(p)
                 try:
+                    # fixture resolution is INSIDE the try: a fixture that raises (or
+                    # skips, e.g. because the processed data is not on disk) used to
+                    # escape and kill the whole runner, so the suite stopped silently
+                    # halfway. Found 2026-12-11 on a clean clone.
+                    for p in sig:
+                        if p not in kwargs:
+                            kwargs[p] = resolve(p)
                     func(**kwargs)
                     n_pass += 1
                     print(f"  PASS {path.stem}::{name}{label}")
+                except FileNotFoundError as exc:
+                    # class 2 of tests/conftest.py: the PROCESSED DATA is a missing
+                    # INPUT, not a failing test. Git does not track
+                    # data/processed/*.parquet (src/data.py raises exactly this message),
+                    # so on a fresh clone these tests must skip loudly instead of
+                    # failing. The real data check has no skip path: it lives in
+                    # `run_all.py --blocks preflight`, which verifies every manifest
+                    # checksum and processed-data digest on the machine that runs the
+                    # grid.
+                    if "run data_prep.py first" not in str(exc):
+                        n_fail += 1
+                        failures.append(f"{path.stem}::{name}{label}\n"
+                                        + traceback.format_exc())
+                        print(f"  FAIL {path.stem}::{name}{label}")
+                        continue
+                    n_skip += 1
+                    msg = "processed data absent (run `python src/data_prep.py` first)"
+                    skips.append(f"{path.stem}::{name}{label}: {msg}")
+                    print(f"  SKIP {path.stem}::{name}{label} ({msg})")
                 except Skipped as exc:
                     n_skip += 1
+                    skips.append(f"{path.stem}::{name}{label}: {exc}")
                     print(f"  SKIP {path.stem}::{name}{label} ({exc})")
                 # SystemExit is a BaseException: the production code uses it for every
                 # hard gate, so an unexpected one must fail the TEST, not kill the run
@@ -223,6 +255,11 @@ def run(test_files: list[Path], tmp_root: Path) -> int:
                     print(f"  FAIL {path.stem}::{name}{label}")
 
     print(f"\n{n_pass} passed, {n_fail} failed, {n_skip} skipped")
+    if skips:
+        # a skip must be LOUD: a silent skip is how a vacuous suite comes to look green
+        print("\nSKIPPED (each one with its reason -- read them):")
+        for s in skips:
+            print("  - " + s)
     for f in failures:
         print("\n" + "=" * 70 + "\n" + f)
     return 1 if n_fail else 0
