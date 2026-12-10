@@ -87,10 +87,28 @@ run, only the code. So:
 
 ```powershell
 git status --porcelain                                   # must print NOTHING
-python tests\run_checks.py                               # expect "166 passed, 0 failed"
+python tests\run_checks.py                               # expect "167 passed, 0 failed, 1 skipped"
 python src\run_all.py --progress                         # expect "TOTAL x/342"
 python src\run_all.py --blocks hpo cheap --dry-run        # must print a plan, not ABORT
 ```
+
+A reviewer, or the researcher on another machine, starts from a clone with **no data
+and no runs**, so the suite has to pass there too. Checked the only way that proves it
+(not part of the one-minute rehearsal; run it before handing the package over):
+
+```powershell
+git clone . <scratch>\experiment
+python <scratch>\experiment\tests\run_checks.py
+# expect: 133 passed, 0 failed, 35 skipped
+#   34 skips = data\processed\*.parquet absent (regenerate with src\data_prep.py)
+#    1 skip  = runs\ empty, so there is no stale run to hunt
+```
+
+Two policies follow, both enforced by tests: **`runs/` is never committed** (provenance
+lives in each run's `config.json` — the commit, the manifest SHA-256 and the
+processed-data digests), and a test that needs the processed data or a run artefact
+**skips with its reason** instead of failing — while the real data check,
+`--blocks preflight`, has no skip path at all and runs on the machine that trains.
 
 | # | command | measured cost | success looks like | commit after? |
 |---|---|---|---|---|
