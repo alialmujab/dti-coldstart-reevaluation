@@ -1172,6 +1172,76 @@ experiment/runs/<run-id>/
 | **R10** | **Two split generators write to `data/splits/`** (`src/data_splits.py` from `dataset-curator` vs `src/splits.py` from `ml-engineer`), silently breaking the "folds identical across all settings" guarantee of § 4.3 | both files exist; `data-card.md` § 9 flags the collision | **`src/data_splits.py` is authoritative** for the six main manifests and **`src/a5_control.py` is authoritative** for the four A5 manifests; `src/splits.py` must be deleted or renamed to `src/_unused_splits.py` before any training run, and `MANIFEST.sha256` must be verified at the start of every run (§ 4.4). This is an orchestrator-level decision recorded here so it is not lost |
 | **R8** | **`experiment-auditor` rejects the pipeline** after the runs | audit finds leakage or an evaluation error | Mitigated structurally: splits are on-disk artefacts with checksums (§ 4.4), the operation order is fixed (§ 5.1), predictions are persisted so most re-analyses need no retraining (§ 9.6). A re-run of the full grid would cost ≈ 14 GPU h — budget one contingency re-run in the schedule |
 
+### 10.1 Disclosed deviations in the executed tuning block (new in revision 6, written before the remaining blocks ran)
+
+Recorded here, in the protocol document and committed before the A5 and deep blocks
+started, so that it is a disclosure and not a post-hoc note. Measurements and scripts
+are in `reports/checkpoint-1.md`; the researcher was shown the numbers and the option to
+re-run, and chose to disclose and proceed.
+
+**D1 — three mains failures during tuning.** The tuning block was interrupted by three
+power cuts and restarted with `--blocks hpo`, which resumes per cell. Of 42 studies, 3
+carry a non-terminal trial row left by a dead process (2 × `RUNNING`, 1 × `FAIL`).
+Every one of those three cells nevertheless holds **exactly 12 terminal trials**
+(`COMPLETE` + `PRUNED`), so the § 6 equal-budget condition
+`budget_equal = (complete + pruned) == B` is satisfied, and the interrupted parameter
+vectors reappear among the terminal trials — the points were re-drawn and measured.
+The failures are therefore **not configuration-dependent**: they do not truncate the
+search space the way a memory-exhaustion failure would. Census: 277 `COMPLETE`,
+227 `PRUNED`, 3 `RUNNING`, 1 `FAIL`.
+
+**D2 — two DeepDTA studies searched fewer distinct configurations than the declared
+budget.** Counting distinct parameter vectors among each cell's 12 terminal trials:
+
+| cell | trials | distinct configurations |
+|---|---|---|
+| `kiba_colddrug_M1_deepdta` | 12 | **9** |
+| `kiba_random_M1_deepdta` | 12 | **8** |
+| all other 28 neural cells | 12 | 12 |
+| the 12 RF cells (`C1a`, `C1b`) | 12 | 10–12 |
+
+Across the grid: 504 terminal trials, 478 distinct configurations.
+
+Two distinct causes, which must not be conflated in the Methods:
+
+*The RF duplicates are a property of the search space, not of the runs.* The RF grid
+(§ 6) is small and discrete, so a TPE sampler re-proposes points within 12 draws. The
+effect is the same in kind in every regime and dataset, so it favours no cell over
+another and needs no correction.
+
+*The two DeepDTA cells are a defect of the resume path.* Their duplicated trials are
+consecutive pairs (#0/#4, #1/#5, #2/#6 in `kiba_colddrug_M1_deepdta`), which indicates
+that on resume the sampler replayed its own early suggestions instead of advancing its
+state by the number of trials already stored in the study. The two cells therefore
+received a weaker search — 9 and 8 configurations — than the models they are compared
+against in the same cells (`M2_graphdta`, `M3_mlp`: 12 each).
+
+**Direction of the resulting bias, stated plainly.** A weaker hyperparameter search
+understates `M1_deepdta`. The paper's thesis is that the advantage of the deep
+architectures shrinks under cold-start evaluation. This artefact therefore pushes the
+measured numbers **toward the paper's own hypothesis**, in 2 of the 6 cells in which
+`M1_deepdta` appears — both of them KIBA cells, one of them a cold regime.
+
+**Consequences for interpretation, binding on `results-analyst`:**
+
+1. Any claim that `M1_deepdta` is beaten by a control or by another architecture **in
+   `kiba/colddrug` or `kiba/random`** must carry this limitation in the same paragraph,
+   not only in a limitations section.
+2. `M1_deepdta` results from those two cells may not be used as the *sole* support for
+   a cold-start claim. `kiba/coldtarget` — searched over 12 distinct configurations —
+   and the Davis cells are unaffected and carry that weight.
+3. The § 7.5 rank-stability analysis must report whether excluding the two affected
+   cells changes the ranking conclusion.
+4. The measured cost of removing the defect instead of disclosing it was **≈ 6 GPU h**
+   against a 17.2 h remainder. That figure belongs in the disclosure, so a reader can
+   judge the choice rather than guess at it.
+
+**D3 — ASHA pruning fraction.** The budget assumed 0.2450, measured on one calibration
+cell. The pooled value over all 42 real studies is **0.2972**, and it varies by regime
+(random splits 0.355–0.363, cold splits 0.247–0.299: on random splits trials separate
+late, so ASHA keeps more alive). This affected the *estimate* of the tuning block only,
+which is now spent; it changes no result. It is recorded because § 9.0 quotes 0.2450.
+
 ---
 
 ## 11. Reference numbers from the literature (random split, Davis / KIBA)
