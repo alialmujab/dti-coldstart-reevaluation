@@ -727,7 +727,32 @@ def test_tracked_artefact_blocks_cannot_be_mixed_with_training_blocks():
     """The launch bug: `--blocks preflight noise hpo cheap` wrote the TRACKED
     results/noise_ceiling.json, which dirtied the tree, and the design 9.6 gate -- which
     every run re-checks -- then refused the training blocks. The combination is now
-    refused up front, with the two commands in the message."""
+    refused up front, with the two commands in the message.
+
+    Driving `run_all` against the real repository makes `a5_control` rewrite the real
+    `results/a5_feasibility.csv` during its planning pass. The content is deterministic
+    from the split manifests (verified: byte-identical before and after), but a test
+    must leave `results/` exactly as it found it -- only a real grid run writes there --
+    so the file is saved and restored around these calls. Found by the suite-level
+    results/ bracket in run_checks.py.
+    """
+    import os
+
+    feas = utils.REPO_ROOT / "results" / "a5_feasibility.csv"
+    saved = (feas.read_bytes(), feas.stat().st_atime_ns, feas.stat().st_mtime_ns) \
+        if feas.exists() else None
+    try:
+        _gate_mixing_body()
+    finally:
+        if saved is None:
+            if feas.exists():
+                feas.unlink()
+        else:
+            feas.write_bytes(saved[0])
+            os.utime(feas, ns=(saved[1], saved[2]))
+
+
+def _gate_mixing_body():
     try:
         run_all.main(["--blocks", "preflight", "noise", "hpo", "cheap"])
         raise AssertionError("the mixed command must be refused")

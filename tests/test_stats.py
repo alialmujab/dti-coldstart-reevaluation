@@ -933,22 +933,28 @@ def test_bootstrap_rows_carry_the_interval_into_the_contract(tmp_path):
 
 
 def test_the_output_path_is_always_explicit_and_results_stays_untouched(tmp_path):
-    """System rule 2 / the task's rule: synthetic data may never produce
-    `results/stats.csv`, and the grid has not been run, so that file must not exist.
+    """System rule 2 / the task's rule: synthetic data may never write into `results/`.
 
     Behavioural, not a grep: a row is actually written, the file is checked to land in
     the tmp directory, and the repository's real results directory is checked both
     before and after the call. The signature assertion is the guard that no future edit
     can give `path` a default pointing at `results/`.
+
+    Until the grid had run, this test asserted that `results/stats.csv` does not exist.
+    The real grid has now run and the analysis stage has legitimately produced that file
+    from real runs, so the premise is obsolete while the invariant it protected is not:
+    what must hold is that a synthetic call leaves `results/` BYTE-FOR-BYTE UNCHANGED and
+    adds no new file there. That is asserted directly below, so the test still fails if
+    `write_stats_csv` ever acquires a default path into `results/` or writes there as a
+    side effect -- including when the real file is absent, which is the original case.
     """
     import inspect
     from pathlib import Path as _P
 
     results_dir = _P(__file__).resolve().parent.parent / "results"
     real = results_dir / "stats.csv"
-    assert not real.exists(), (
-        "results/stats.csv already exists although no grid run has produced one; "
-        "a statistics table without runs behind it would be fabricated")
+    before_bytes = real.read_bytes() if real.exists() else None
+    before_names = sorted(p.name for p in results_dir.glob("stats*.csv"))
 
     sig = inspect.signature(S.write_stats_csv)
     assert sig.parameters["path"].default is inspect.Parameter.empty
@@ -957,6 +963,10 @@ def test_the_output_path_is_always_explicit_and_results_stays_untouched(tmp_path
     S.write_stats_csv([S.stats_row(analysis="grouped_bootstrap", metric="mse",
                                    estimate=-0.08)], out)
     assert out.is_file()
-    assert not real.exists()
-    # and no stray file appeared anywhere in results/
-    assert not list(results_dir.glob("stats*.csv"))
+
+    after_bytes = real.read_bytes() if real.exists() else None
+    assert after_bytes == before_bytes, (
+        "a synthetic write_stats_csv call changed results/stats.csv; a statistics table "
+        "must only ever come from real runs")
+    # and no stray file appeared in results/
+    assert sorted(p.name for p in results_dir.glob("stats*.csv")) == before_names
