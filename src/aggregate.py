@@ -254,17 +254,45 @@ def cell_is_done(done: dict, key: tuple, git_commit: str | None = None,
 CELL_GROUP = ["dataset", "regime", "arm", "setting", "split"]
 
 
-def quarantine(df: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """design 8.4.1: quarantine at **CELL** granularity, not per fold.
+QUARANTINE_STATUSES = ("clean", "flagged_minority", "quarantined_majority")
 
-    audit A3-C2: the per-fold version filtered rows and `main_table` then averaged
-    whatever survived. The criterion (`val MSE` against the validation floor) is
-    monotonically related to the cell's own error, so dropping the folds on the wrong
-    side of that threshold and averaging the rest is selection on the outcome: the
-    published mean is biased downward, the SD is computed over a non-random subset and
-    `n_folds` silently drops. Design 8.4.1 says a *cell* is quarantined, so one failing
-    fold removes the whole cell -- the per-fold detail is kept for
-    `results/training_failures.csv`.
+
+def quarantine(df: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """design 8.4.1 "Granularity" (revision 6, G5): the THREE-WAY cell-level rule.
+
+    Flags are computed per run (i.e. per fold) by `train.py`; this function decides
+    what the *cell* publishes, with `n = _n_folds_present` folds and `k` of them
+    flagged:
+
+    | k == 0                  | `clean`                -> the normal n-fold mean +- SD |
+    | 1 <= k <= floor(n / 2)  | `flagged_minority`     -> the **all-folds** mean +- SD
+                                                          (flagged folds INCLUDED),
+                                                          plus `n_folds_flagged`, the
+                                                          per-fold values and a
+                                                          footnote naming the folds   |
+    | k >  floor(n / 2)       | `quarantined_majority` -> **no mean at all**           |
+
+    audit A3-C2 (the defect this rule answers): an earlier per-fold version filtered
+    rows and `main_table` then averaged whatever survived. The criterion (`val MSE`
+    against the validation floor) is monotonically related to the cell's own error, so
+    dropping the folds on the wrong side of that threshold and averaging the rest is
+    selection on the outcome -- measured damage: an honest five-fold mean of 0.6600
+    published as 0.5000, a 24 % optimistic bias. G5's answer is to average **all**
+    folds of a minority-flagged cell, never the survivors.
+
+    audit 5 item C1 (the defect fixed here): the replacement used
+    `training_failure.any()`, so a single flagged fold deleted the whole cell. That is
+    stricter than the protocol it cited and it deleted two cells -- `davis/colddrug
+    M3_mlp` and `davis/colddrug C1a_rf_ecfp`, both 2 of 5 -- that G5 requires
+    published (and that 7.3.2 names explicitly).
+
+    Returns `(ok, bad)`:
+      * `ok`  = every row of every `clean` or `flagged_minority` cell, carrying the new
+        columns `n_folds_flagged` and `quarantine_status`. A survivors-only subset of a
+        cell can never be produced: rows are kept or dropped a whole cell at a time.
+      * `bad` = every row (not only the flagged ones) of every cell with k >= 1, i.e.
+        the unchanged content of `results/training_failures.csv`, with the cell's
+        `quarantine_status` added so minority and majority cells are distinguishable.
     """
     if df.is_empty() or "training_failure" not in df.columns:
         return df, df.head(0)
@@ -274,22 +302,41 @@ def quarantine(df: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
                             pl.col("arm").fill_null("-").alias("_arm"))
     group = [c if c != "arm" else "_arm" for c in CELL_GROUP]
     flagged = (keyed.group_by(group)
-                    .agg(pl.col("training_failure").any().alias("_cell_failed"),
-                         pl.col("training_failure").sum().alias("_n_failed_folds"),
-                         pl.len().alias("_n_folds_present")))
+                    .agg(pl.col("training_failure").sum().alias("_n_failed_folds"),
+                         pl.len().alias("_n_folds_present"))
+                    # floor(n / 2) is G5's minority bound: with n = 5 it is 2, so 2 of 5
+                    # is a minority (published) and 3 of 5 a majority (not published);
+                    # with n = 3 it is 1, so 2 of 3 is already a majority.
+                    .with_columns((pl.col("_n_folds_present") // 2)
+                                  .alias("_minority_max"))
+                    .with_columns(
+                        pl.when(pl.col("_n_failed_folds") == 0)
+                          .then(pl.lit("clean"))
+                          .when(pl.col("_n_failed_folds") <= pl.col("_minority_max"))
+                          .then(pl.lit("flagged_minority"))
+                          .otherwise(pl.lit("quarantined_majority"))
+                          .alias("_status"))
+                    .drop("_minority_max"))
     joined = keyed.join(flagged, on=group, how="left").drop("_arm")
-    ok = joined.filter(~pl.col("_cell_failed").fill_null(False)).drop(
-        ["_cell_failed", "_n_failed_folds", "_n_folds_present"])
-    bad = joined.filter(pl.col("_cell_failed").fill_null(False)).rename(
-        {"_n_failed_folds": "n_failed_folds_in_cell",
-         "_n_folds_present": "n_folds_present_in_cell"}).drop("_cell_failed")
+    ok = (joined.filter(pl.col("_status") != "quarantined_majority")
+                .rename({"_n_failed_folds": "n_folds_flagged",
+                         "_status": "quarantine_status"})
+                .drop("_n_folds_present"))
+    bad = (joined.filter(pl.col("_n_failed_folds") > 0)
+                 .rename({"_n_failed_folds": "n_failed_folds_in_cell",
+                          "_n_folds_present": "n_folds_present_in_cell",
+                          "_status": "quarantine_status"}))
     return ok, bad
 
 
 def main_table(df: pl.DataFrame) -> pl.DataFrame:
     """mean +- SD over folds (design 1/7: the paper's main table skeleton).
 
-    Training failures (design 8.4.1) are excluded here, not averaged in.
+    design 8.4.1 / G5: a majority-quarantined cell has no row here at all; a
+    minority-flagged cell has a row whose mean +- SD covers **every** fold, flagged
+    folds included, and carries `n_folds_flagged`, `flagged_folds` (for the mandatory
+    footnote) and `quarantine_status`. Averaging only the surviving folds is
+    structurally impossible: `quarantine()` keeps or drops a cell as a whole.
     """
     df, _ = quarantine(df)
     if df.is_empty():
@@ -324,6 +371,16 @@ def main_table(df: pl.DataFrame) -> pl.DataFrame:
         pl.col("is_tuning_fold").any().alias("includes_tuning_fold"),
         pl.col("run_id").sort().str.join(";").alias("run_ids"),
     ]
+    if "quarantine_status" in df.columns:
+        # design 8.4.1 G5: the flag count, the flagged fold ids (the footnote the rule
+        # requires) and the cell's status travel into the published table itself, so a
+        # minority-flagged mean can never be read as a clean one.
+        agg_cols += [
+            pl.col("n_folds_flagged").max().alias("n_folds_flagged"),
+            pl.col("fold").filter(pl.col("training_failure")).sort()
+              .cast(pl.String).str.join(",").alias("flagged_folds"),
+            pl.col("quarantine_status").max().alias("quarantine_status"),
+        ]
     return df.group_by(keys).agg(agg_cols).sort(keys)
 
 
@@ -436,13 +493,29 @@ def check_table_integrity(df: pl.DataFrame, splits_dir: Path | None = None,
            "n_training_failure_rows": int(failed.height),
            "n_quarantined_cells": (
                int(failed.select(CELL_GROUP).unique().height) if failed.height else 0),
+           # design 8.4.1 G5 (audit 5 C1): a cell with 1..floor(n/2) flagged folds is
+           # still PUBLISHED, as its all-folds mean; only a majority-flagged cell has
+           # no mean. Both kinds appear below -- the `quarantine_status` field is what
+           # separates them, and the two counts beneath make the split explicit.
            "quarantined_cells": (
                failed.group_by(CELL_GROUP).agg(
                    pl.col("n_failed_folds_in_cell").max().alias("n_failed_folds"),
                    pl.col("n_folds_present_in_cell").max().alias("n_folds_present"),
                    pl.col("fold").sort().cast(pl.String).str.join(",").alias("folds"),
                    pl.col("run_id").sort().str.join(";").alias("run_ids"),
+                   pl.col("quarantine_status").max().alias("quarantine_status"),
                ).to_dicts() if failed.height else []),
+           "n_minority_flagged_cells": (
+               int(failed.filter(pl.col("quarantine_status") == "flagged_minority")
+                         .select(CELL_GROUP).unique().height) if failed.height else 0),
+           "n_majority_quarantined_cells": (
+               int(failed.filter(pl.col("quarantine_status") == "quarantined_majority")
+                         .select(CELL_GROUP).unique().height) if failed.height else 0),
+           "quarantine_rule": (
+               "design.md 8.4.1 Granularity (revision 6, G5): k == 0 -> normal mean; "
+               "1 <= k <= floor(n/2) -> ALL-FOLDS mean + n_folds_flagged + per-fold "
+               "values + footnote (flagged folds included, survivors are never "
+               "averaged alone); k > floor(n/2) -> no mean at all."),
            "training_failures": (failed.select(
                ["run_id", "dataset", "regime", "setting", "arm", "fold", "val_mse",
                 "val_const_floor_mse", "training_failure_reasons",
@@ -488,9 +561,13 @@ def main(argv=None) -> int:
     if integrity["n_training_failure_rows"]:
         _, failed = quarantine(df)
         failed.write_csv(res / "training_failures.csv")
-        print(f"design 8.4.1: {integrity['n_quarantined_cells']} CELL(S) quarantined "
-              f"({integrity['n_training_failure_rows']} run(s), including every fold "
-              f"of those cells) -- excluded from main_table.csv, detail in "
+        print(f"design 8.4.1 G5: {integrity['n_quarantined_cells']} cell(s) carry at "
+              f"least one flagged fold ({integrity['n_training_failure_rows']} run(s), "
+              f"including every fold of those cells) -- of these "
+              f"{integrity['n_minority_flagged_cells']} are MINORITY-flagged and are "
+              f"published in main_table.csv as their ALL-FOLDS mean with "
+              f"n_folds_flagged, and {integrity['n_majority_quarantined_cells']} are "
+              f"MAJORITY-quarantined and publish no mean at all. Detail in "
               f"{res / 'training_failures.csv'}")
     (res / "aggregate_integrity.json").write_text(
         json.dumps(integrity, indent=2, default=str), encoding="utf-8")

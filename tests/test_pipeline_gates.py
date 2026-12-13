@@ -190,52 +190,171 @@ def test_verify_and_measure_runs_are_excluded_but_reachable(tmp_path):
     assert agg.collect_runs(root, include_measure=True).height == 1
 
 
-def test_the_quarantine_removes_the_whole_cell_not_the_failing_folds(tmp_path):
-    """audit A3-C2, with the auditor's own numbers.
+def _flagged_cell(root, mses, flagged, setting="M3_mlp", prefix="m3"):
+    """One cell of `len(mses)` folds, with the folds in `flagged` marked as training
+    failures by design 8.4.1 criterion 1 (val MSE at/above its own floor)."""
+    for f, m in enumerate(mses):
+        _write_run(root, f"{prefix}_f{f}", setting=setting, fold=f, mse=m,
+                   val_mse=(0.80 if f in flagged else 0.30), val_floor=0.70)
+    return agg.collect_runs(root)
 
-    A 5-fold cell whose folds 0 and 2 fail: the per-fold filter published
-    `n_folds = 3, mse_mean = 0.5000` while the honest five-fold mean is 0.6600 -- a
-    24 % optimistic bias, because the criterion is monotonically related to the error
-    being averaged. design 8.4.1 quarantines the CELL, so nothing is published.
+
+def test_g5_a_minority_flagged_cell_publishes_the_ALL_FOLDS_mean(tmp_path):
+    """design.md 8.4.1 "Granularity" (revision 6, G5), row 2 -- audit 5 item C1.
+
+    A 5-fold cell with 2 flagged folds is a MINORITY (floor(5/2) = 2): the main table
+    publishes the mean +- SD over **all five** folds, with `n_folds_flagged = 2`, the
+    flagged fold ids for the mandatory footnote, and the per-fold values in
+    `per_fold.csv`. It is neither deleted (the audit-5 C1 defect: `.any()`) nor
+    averaged over its survivors (the audit A3-C2 defect).
+
+    The auditor's own numbers: honest five-fold mean 0.6600, survivors-only 0.5000 --
+    a 24 % optimistic bias.
     """
     root = tmp_path / "runs"
     mses = [0.90, 0.40, 0.90, 0.50, 0.60]      # honest mean 0.66, survivors' mean 0.50
-    for f, m in enumerate(mses):
-        failed = f in (0, 2)
-        _write_run(root, f"m3_f{f}", setting="M3_mlp", fold=f, mse=m,
-                   val_mse=(0.80 if failed else 0.30), val_floor=0.70)
-    df = agg.collect_runs(root)
+    df = _flagged_cell(root, mses, flagged=(0, 2))
     assert df.height == 5
     assert float(np.mean(mses)) == pytest.approx(0.6600)          # honest mean
     surviving = [m for f, m in enumerate(mses) if f not in (0, 2)]
-    assert float(np.mean(surviving)) == pytest.approx(0.5000)     # the biased mean
+    assert float(np.mean(surviving)) == pytest.approx(0.5000)     # the forbidden mean
 
     ok, bad = agg.quarantine(df)
-    assert ok.height == 0, "the whole cell must go, not just the failing folds"
+    assert ok.height == 5, "G5 row 2: every fold of a minority-flagged cell is kept"
+    assert set(ok["quarantine_status"].to_list()) == {"flagged_minority"}
+    assert set(ok["n_folds_flagged"].to_list()) == {2}
+    # the per-fold detail is unchanged: every fold of the cell is still reported
     assert bad.height == 5
     assert set(bad["n_failed_folds_in_cell"].to_list()) == {2}
-    assert agg.main_table(df).height == 0                          # nothing published
+    assert set(bad["quarantine_status"].to_list()) == {"flagged_minority"}
+
+    mt = agg.main_table(df)
+    assert mt.height == 1, "the row must be PUBLISHED, not deleted (audit 5 C1)"
+    r = mt.to_dicts()[0]
+    assert r["mse_mean"] == pytest.approx(0.6600, abs=1e-12)
+    assert r["mse_mean"] != pytest.approx(0.5000, abs=1e-6)
+    assert r["mse_sd"] == pytest.approx(float(np.std(mses, ddof=1)), abs=1e-12)
+    assert r["n_folds"] == 5
+    assert r["n_folds_flagged"] == 2
+    assert r["quarantine_status"] == "flagged_minority"
+    assert r["flagged_folds"] == "0,2"
+
     rep = agg.check_table_integrity(df)
-    assert rep["n_training_failure_rows"] == 5
+    assert rep["n_training_failure_rows"] == 5          # the census is unchanged
     assert rep["n_quarantined_cells"] == 1
     assert rep["quarantined_cells"][0]["n_failed_folds"] == 2
     assert rep["quarantined_cells"][0]["n_folds_present"] == 5
+    assert rep["quarantined_cells"][0]["quarantine_status"] == "flagged_minority"
+    assert rep["n_minority_flagged_cells"] == 1
+    assert rep["n_majority_quarantined_cells"] == 0
+
+
+def test_g5_a_majority_flagged_cell_publishes_NO_mean(tmp_path):
+    """design.md 8.4.1 G5, row 3: 3 of 5 flagged is a majority -> no mean at all."""
+    root = tmp_path / "runs"
+    mses = [0.90, 0.40, 0.90, 0.50, 0.95]
+    df = _flagged_cell(root, mses, flagged=(0, 2, 4))
+    ok, bad = agg.quarantine(df)
+    assert ok.height == 0, "a majority-flagged cell contributes no published row"
+    assert bad.height == 5
+    assert set(bad["quarantine_status"].to_list()) == {"quarantined_majority"}
+    assert agg.main_table(df).height == 0
+    rep = agg.check_table_integrity(df)
+    assert rep["n_quarantined_cells"] == 1
+    assert rep["n_minority_flagged_cells"] == 0
+    assert rep["n_majority_quarantined_cells"] == 1
+    assert rep["quarantined_cells"][0]["quarantine_status"] == "quarantined_majority"
+
+
+def test_g5_one_of_three_flagged_publishes_the_all_three_mean(tmp_path):
+    """floor(3/2) = 1, so 1 of 3 is the last minority at n = 3 (and 2 of 3 is already
+    a majority -- the A5 cells have three folds, not five)."""
+    root = tmp_path / "runs"
+    mses = [0.90, 0.30, 0.60]                       # all-3 mean 0.60, survivors 0.45
+    df = _flagged_cell(root, mses, flagged=(0,))
+    mt = agg.main_table(df)                         # 3 folds: integrity refuses the
+    assert mt.height == 1                           # fold count, so main_table directly
+    r = mt.to_dicts()[0]
+    assert r["mse_mean"] == pytest.approx(0.60, abs=1e-12)
+    assert r["mse_mean"] != pytest.approx(0.45, abs=1e-6)
+    assert r["n_folds"] == 3 and r["n_folds_flagged"] == 1
+    assert r["quarantine_status"] == "flagged_minority"
+
+    # ... and 2 of 3 is a majority: nothing published
+    root2 = tmp_path / "runs2"
+    df2 = _flagged_cell(root2, mses, flagged=(0, 2))
+    assert agg.main_table(df2).height == 0
+    assert agg.quarantine(df2)[0].height == 0
+
+
+def test_g5_averaging_only_the_survivors_is_never_produced(tmp_path):
+    """audit A3-C2 regression, as a property over every flag pattern.
+
+    For every cell size 2..5 and every subset of flagged folds, the aggregator must
+    publish either nothing or the mean over EVERY fold of the cell. No published row
+    may ever equal the survivors-only mean, and `quarantine()` may never return a
+    strict subset of a cell's folds. The fold MSEs are chosen so that the two means
+    differ for every non-empty subset (flagged folds carry the larger errors).
+    """
+    from itertools import combinations
+    base = [0.95, 0.30, 0.91, 0.40, 0.60]
+    checked = 0
+    for n in range(2, 6):
+        mses = base[:n]
+        for k in range(0, n + 1):
+            for flagged in combinations(range(n), k):
+                root = tmp_path / f"runs_{n}_{k}_{'-'.join(map(str, flagged)) or 'none'}"
+                df = _flagged_cell(root, mses, flagged=flagged)
+                ok, _ = agg.quarantine(df)
+                assert ok.height in (0, n), (
+                    f"n={n} flagged={flagged}: quarantine returned {ok.height} of {n} "
+                    "folds -- a strict subset of a cell may never survive")
+                mt = agg.main_table(df)
+                all_mean = float(np.mean(mses))
+                survivors = [m for f, m in enumerate(mses) if f not in flagged]
+                if k > n // 2:
+                    assert mt.height == 0, f"n={n} flagged={flagged}: majority must go"
+                else:
+                    assert mt.height == 1, f"n={n} flagged={flagged}: must be published"
+                    got = mt["mse_mean"][0]
+                    assert got == pytest.approx(all_mean, abs=1e-12)
+                    assert mt["n_folds"][0] == n
+                    assert mt["n_folds_flagged"][0] == k
+                    if survivors and len(survivors) != n:
+                        surv_mean = float(np.mean(survivors))
+                        assert abs(got - surv_mean) > 1e-9, (
+                            f"n={n} flagged={flagged}: the published mean equals the "
+                            "survivors-only mean (audit A3-C2)")
+                checked += 1
+    assert checked == sum(2 ** n for n in range(2, 6))
 
 
 def test_a_clean_cell_is_unaffected_by_another_cells_quarantine(tmp_path):
+    """The clean cell's mean is untouched by its neighbour's flags -- and under G5 the
+    neighbour (1 of 5 flagged = minority) publishes its own all-folds mean."""
     root = tmp_path / "runs"
     for f in range(5):
         _write_run(root, f"ok_f{f}", setting="M3_mlp", fold=f, mse=0.40 + 0.01 * f,
                    val_mse=0.30, val_floor=0.70)
-        _write_run(root, f"bad_f{f}", setting="C2_ligand_only", fold=f, mse=0.9,
+        _write_run(root, f"bad_f{f}", setting="C2_ligand_only", fold=f,
+                   mse=0.9 + 0.1 * (f == 3),
                    val_mse=(0.80 if f == 3 else 0.30), val_floor=0.70)
     df = agg.collect_runs(root)
     ok, bad = agg.quarantine(df)
-    assert set(ok["setting"].unique().to_list()) == {"M3_mlp"}
+    assert set(ok["setting"].unique().to_list()) == {"M3_mlp", "C2_ligand_only"}
     assert set(bad["setting"].unique().to_list()) == {"C2_ligand_only"}
-    mt = agg.main_table(df)
-    assert mt.height == 1 and mt["n_folds"][0] == 5
-    assert mt["mse_mean"][0] == pytest.approx(0.42)
+    mt = agg.main_table(df).sort("setting")
+    assert mt.height == 2 and set(mt["n_folds"].to_list()) == {5}
+    rows = {r["setting"]: r for r in mt.to_dicts()}
+    assert rows["M3_mlp"]["mse_mean"] == pytest.approx(0.42)
+    assert rows["M3_mlp"]["n_folds_flagged"] == 0
+    assert rows["M3_mlp"]["quarantine_status"] == "clean"
+    assert rows["M3_mlp"]["flagged_folds"] == ""
+    # all five folds, including the flagged one: 0.9*4 + 1.0 = 4.6 / 5
+    assert rows["C2_ligand_only"]["mse_mean"] == pytest.approx(0.92, abs=1e-12)
+    assert rows["C2_ligand_only"]["n_folds_flagged"] == 1
+    assert rows["C2_ligand_only"]["quarantine_status"] == "flagged_minority"
+    assert rows["C2_ligand_only"]["flagged_folds"] == "3"
 
 
 def test_integrity_REFUSES_a_cell_with_missing_folds(tmp_path):
@@ -274,16 +393,17 @@ def test_cells_that_did_not_beat_the_constant_predictor_are_listed(tmp_path):
     df = agg.collect_runs(root)
     assert df.filter(pl.col("run_id") == "flat_f1")["beats_constant_on_val"][0] is False
     assert df.filter(pl.col("run_id") == "flat_f1")["best_epoch_is_first"][0] is True
-    # Both runs belong to ONE cell, so design 8.4.1 quarantines the cell: nothing is
-    # published, and `check_table_integrity` additionally REFUSES the table because the
-    # surviving cell would be incomplete (audit A3-C2). Both facts are asserted.
+    # Both runs belong to ONE cell with 1 of 2 folds flagged, i.e. a MINORITY under
+    # design 8.4.1 G5 (floor(2/2) = 1): the cell keeps BOTH folds, and the row it would
+    # publish is then refused by the incomplete-cell gate, because the davis/random
+    # manifest prescribes five folds and only two are on disk (audit A3-C2).
     ok, bad = agg.quarantine(df)
-    assert ok.height == 0 and set(bad["run_id"].to_list()) == {"good_f0", "flat_f1"}
-    assert agg.main_table(df).height == 0
-    # nothing survives, so there is no partial cell to refuse: the integrity check
-    # passes and the quarantine is what removed the cell
-    rep0 = agg.check_table_integrity(df)
-    assert rep0["problems"] == [] and rep0["n_quarantined_cells"] == 1
+    assert ok.height == 2 and set(bad["run_id"].to_list()) == {"good_f0", "flat_f1"}
+    assert set(ok["quarantine_status"].to_list()) == {"flagged_minority"}
+    mt = agg.main_table(df)
+    assert mt.height == 1 and mt["n_folds"][0] == 2 and mt["n_folds_flagged"][0] == 1
+    with pytest.raises(SystemExit):              # 2 of 5 folds present
+        agg.check_table_integrity(df)
     # the listing itself is still produced for a table that IS publishable
     root2 = tmp_path / "runs2"
     for f in range(5):
