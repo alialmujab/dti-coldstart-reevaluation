@@ -36,7 +36,8 @@ def _write_run(root, run_id, dataset="davis", regime="random", fold=0,
                setting="M3_mlp", arm=None, mse=0.5, with_refs=True,
                quick=False, params_source="hpo", commit="a" * 40, params=None,
                dirty=False, val_mse=0.30, val_floor=0.70, best_epoch=40,
-               hpo_meta=None, is_tuning_fold=False):
+               hpo_meta=None, is_tuning_fold=False,
+               budget_mode="early_stopping"):
     d = root / run_id
     d.mkdir(parents=True, exist_ok=True)
     block = {"global": {"n": 3, "mse": mse, "ci": 0.7, "pearson": 0.5, "spearman": 0.5,
@@ -51,6 +52,7 @@ def _write_run(root, run_id, dataset="davis", regime="random", fold=0,
     (d / "metrics.json").write_text(json.dumps({
         "run_id": run_id, "dataset": dataset, "regime": regime, "fold": fold,
         "setting": setting, "arm": arm, "params_source": params_source,
+        "training_budget_mode": budget_mode,      # design 10.2 item 4
         "quick_mode": quick, "metrics": {"test": block},
         "hpo_cell": hpo_meta or {}, "is_tuning_fold": is_tuning_fold,
         "cost": {"train_seconds": 1.0, "val_mse": val_mse, "best_epoch": best_epoch,
@@ -848,6 +850,150 @@ def test_no_run_directory_is_ever_tracked_by_git():
         capture_output=True, text=True).stdout.split()
     assert tracked == [], ("runs/ must stay untracked, these are committed: "
                            f"{tracked[:5]} ({len(tracked)} files)")
+
+
+# ------------------------------- design 10.2 item 4: the R6 fixed-epoch budget (J1)
+def test_the_fixed_epoch_budget_is_refused_for_every_block_but_r6():
+    """design 10.2 item 4: early stopping may be disabled for the `r6` block ALONE.
+
+    Every other block is governed by design 6.5 (patience 15 after a 30-epoch floor);
+    disabling it elsewhere would change a protocol clause from a call site, so the
+    check lives in the one function every runner passes through.
+    """
+    import train as trainmod
+
+    assert trainmod.R6_REGIME == "published6"
+    # the override is legal for r6 ...
+    assert trainmod.assert_fixed_epoch_budget_allowed("published6", True) is True
+    # ... and for nothing else: every main-grid, A5 and HPO regime refuses it
+    for regime in ("random", "colddrug", "coldtarget", "a5-C1", "a5-C2",
+                   "published6_but_not_quite", ""):
+        with pytest.raises(SystemExit):
+            trainmod.assert_fixed_epoch_budget_allowed(regime, True)
+    # with the override OFF (the default for every block) nothing is refused
+    for regime in ("random", "colddrug", "coldtarget", "a5-C1", "published6"):
+        assert trainmod.assert_fixed_epoch_budget_allowed(regime, False) is True
+    # and it is wired into run_one, before any side effect of the run
+    with pytest.raises(SystemExit):
+        trainmod.run_one("davis", "random", 0, "M3_mlp", fixed_epoch_budget=True)
+
+
+def test_the_override_is_off_by_default_and_passed_by_calibrate_r6_alone():
+    """It must be impossible to switch on accidentally: no other module may even
+    mention it, and `run_one`'s default is off."""
+    import inspect
+
+    import train as trainmod
+
+    assert (inspect.signature(trainmod.run_one)
+            .parameters["fixed_epoch_budget"].default is False)
+    assert (inspect.signature(trainmod.train_neural)
+            .parameters["disable_early_stopping"].default is False)
+    src = Path(trainmod.__file__).resolve().parent
+    users = sorted(p.name for p in src.rglob("*.py")
+                   if "fixed_epoch_budget" in p.read_text(encoding="utf-8"))
+    assert users == ["calibrate_r6.py", "train.py"], users
+
+
+def test_the_budget_resolution_makes_patience_inoperative_only_when_overridden():
+    """design 10.2 item 4: `early_stopping_patience` is made INOPERATIVE (it can never
+    be reached) and the 6.5 floor moot, while `max_epochs` is consumed in full and the
+    best-validation checkpoint rule is untouched."""
+    import train as trainmod
+    from utils import CFG
+
+    tcfg = CFG["training"]
+    normal = trainmod.resolve_epoch_budget(tcfg, None, None, None, False, False)
+    assert normal["max_epochs"] == 150 and normal["patience"] == 15
+    assert normal["min_epochs"] == 30                      # design 6.5 floor, intact
+    assert normal["early_stopping_disabled"] is False
+    assert normal["training_budget_mode"] == "early_stopping"
+
+    fixed = trainmod.resolve_epoch_budget(tcfg, 150, None, None, False, True)
+    assert fixed["max_epochs"] == 150
+    assert fixed["patience"] > fixed["max_epochs"]         # can never fire
+    assert fixed["min_epochs"] == fixed["max_epochs"]      # the floor is moot
+    assert fixed["early_stopping_disabled"] is True
+    assert fixed["training_budget_mode"] == "fixed_epoch_budget"
+    # the config carries the ruling, and it is not a switch
+    assert CFG["r6"]["fixed_epoch_budget"] is True
+    assert int(CFG["r6"]["max_epochs"]) == 150
+    assert CFG["r6"]["regime"] == "published6"
+
+
+def test_a_fixed_budget_r6_run_does_not_evict_the_patience_stopped_one(tmp_path):
+    """design 10.2 item 5: the four existing runs STAY on disk and are printed beside
+    the new ones. Deduplication keeps one run per cell, so the budget rule has to be
+    part of the cell identity -- otherwise re-running R6 silently deletes the row the
+    new figures are meant to be compared with."""
+    root = tmp_path / "runs"
+    _write_run(root, "r6_old", regime="published6", setting="M1_deepdta", fold=0,
+               mse=0.5915, params_source="default", budget_mode="early_stopping")
+    _write_run(root, "r6_new", regime="published6", setting="M1_deepdta", fold=0,
+               mse=0.4800, params_source="default",
+               budget_mode="fixed_epoch_budget")
+    df = agg.collect_runs(root)
+    assert df.height == 2, "the fixed-budget run evicted the patience-stopped one"
+    assert sorted(df["training_budget_mode"].to_list()) == ["early_stopping",
+                                                            "fixed_epoch_budget"]
+    assert agg.duplicate_report(root)["n_duplicate_cells"] == 0
+    mt = agg.main_table(df)
+    assert mt.height == 2 and set(mt["n_folds"].to_list()) == {1}
+    # and the two figures are never averaged into a third number
+    assert sorted(round(v, 4) for v in mt["mse_mean"].to_list()) == [0.48, 0.5915]
+
+
+def test_printing_the_two_r6_budgets_side_by_side_does_not_weaken_the_quarantine(
+        tmp_path):
+    """design 8.4.1 G5 must not be relaxed by design 10.2 item 5's side-by-side row.
+
+    A single-run R6 cell that is flagged is a MAJORITY of its own one-run cell, so it
+    publishes no mean. If the budget rule were not part of the cell key of
+    `quarantine()`, the flagged fixed-budget run and the clean patience-stopped run
+    would form one 2-fold "cell", 1 of 2 is a minority, and the flagged run would be
+    published as a mean with a footnote -- a gate weakened by a reporting change.
+    """
+    root = tmp_path / "runs"
+    _write_run(root, "r6_old", regime="published6", setting="M1_deepdta", fold=0,
+               mse=0.5915, params_source="default", budget_mode="early_stopping",
+               val_mse=0.30, val_floor=0.70)                       # clean
+    _write_run(root, "r6_new", regime="published6", setting="M1_deepdta", fold=0,
+               mse=0.4800, params_source="default",
+               budget_mode="fixed_epoch_budget",
+               val_mse=0.90, val_floor=0.70)                       # flagged
+    df = agg.collect_runs(root)
+    ok, bad = agg.quarantine(df)
+    assert {r["run_id"]: r["quarantine_status"] for r in bad.iter_rows(named=True)} == {
+        "r6_new": "quarantined_majority"}
+    assert ok["run_id"].to_list() == ["r6_old"]
+    mt = agg.main_table(df)
+    assert mt.height == 1 and mt["run_ids"].to_list() == ["r6_old"]
+
+
+def test_r6_refuses_use_hpo_unless_it_is_labelled_a_supplement(tmp_path):
+    """design 10.2 item 2: `--use-hpo` imports hyperparameters selected on validation
+    pairs that OVERLAP the published test fold, so it may not produce a published
+    calibration figure. It stays as a debugging switch behind an explicit label."""
+    import calibrate_r6
+
+    with pytest.raises(SystemExit):
+        calibrate_r6.main(["--use-hpo", "--datasets", "davis",
+                           "--splits-dir", str(tmp_path), "--build-manifest"])
+
+
+def test_r6_refuses_to_run_at_all_if_the_fixed_budget_is_switched_off(tmp_path,
+                                                                     monkeypatch):
+    """The ruling is a protocol clause, not a configuration preference: a
+    patience-stopped R6 figure cannot discriminate a weak re-implementation from an
+    unconverged run, which is the whole defect design 10.2 answers."""
+    import calibrate_r6
+    from utils import CFG
+
+    monkeypatch.setattr(calibrate_r6, "CFG",
+                        {**CFG, "r6": {**CFG["r6"], "fixed_epoch_budget": False}})
+    with pytest.raises(SystemExit):
+        calibrate_r6.main(["--datasets", "davis", "--splits-dir", str(tmp_path),
+                           "--build-manifest"])
 
 
 def test_plan_main_grid_uses_the_manifest_fold_ids():

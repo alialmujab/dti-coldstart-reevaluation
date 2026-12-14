@@ -55,6 +55,56 @@ ALL_SETTINGS = NEURAL_SETTINGS + TREE_SETTINGS + ANALYTIC_SETTINGS
 ARMS = ["cold", "warm", "full"]      # design 8.2.1; only trainable arms are passed here
 QUICK_PAIRS = 1500
 QUICK_EPOCHS = 1
+# design 10.2 item 4: the ONE regime for which the fixed-epoch budget (early stopping
+# disabled) is legal. Read from config.yaml so it is not a second hard-coded truth.
+R6_REGIME = str((CFG.get("r6") or {}).get("regime", "published6"))
+
+
+def assert_fixed_epoch_budget_allowed(regime: str, fixed_epoch_budget: bool) -> bool:
+    """design 10.2 item 4 (revision 8, J1): the fixed epoch budget with early stopping
+    DISABLED is granted to the R6 calibration block alone.
+
+    Every other block is governed by design 6.5 -- patience 15 counted after a
+    30-epoch floor -- and that clause was argued over five audit rounds. Disabling a
+    stopping rule for a block that reports a p-value, or for one whose cells are
+    compared on an equal budget, would be a protocol change made from a call site, so
+    the check lives here, in the one place `run_one` always passes through.
+    """
+    if fixed_epoch_budget and regime != R6_REGIME:
+        raise SystemExit(
+            f"ABORT: fixed_epoch_budget=True was passed for regime {regime!r}. "
+            f"design 10.2 item 4 grants it to the r6 block only (regime "
+            f"{R6_REGIME!r}); design 6.5's epoch floor and patience 15 govern every "
+            "other block and may not be disabled from a call site.")
+    return True
+
+
+def resolve_epoch_budget(tcfg: dict, max_epochs: int | None, patience: int | None,
+                         min_epochs: int | None, quick: bool,
+                         disable_early_stopping: bool) -> dict:
+    """The epoch budget of one run: `max_ep`, `pat`, `min_ep` and the budget mode.
+
+    design 10.2 item 4 makes `early_stopping_patience` INOPERATIVE for the r6 block
+    (it is set beyond the last epoch, so the counter can never reach it) and the
+    design 6.5 floor moot, while the best-validation checkpoint rule is untouched --
+    which is why the change is weakly dominant in convergence: the patience-stopped
+    trajectory is a prefix of the fixed-budget one under the same seed and the same
+    selection rule.
+    """
+    max_ep = int(max_epochs if max_epochs is not None else tcfg["max_epochs"])
+    pat = int(patience if patience is not None else tcfg["early_stopping_patience"])
+    # design 6.5 (revision 4): the patience counter may not start before this epoch
+    min_ep = int(min_epochs if min_epochs is not None
+                 else tcfg.get("min_epochs_before_early_stop", 0))
+    if quick:
+        max_ep, pat, min_ep = QUICK_EPOCHS, 1, 0
+    if disable_early_stopping:
+        pat = max_ep + 1
+        min_ep = max_ep
+    return {"max_epochs": max_ep, "patience": pat, "min_epochs": min_ep,
+            "early_stopping_disabled": bool(disable_early_stopping),
+            "training_budget_mode": ("fixed_epoch_budget" if disable_early_stopping
+                                     else "early_stopping")}
 
 
 # ============================================================== neural plumbing
@@ -173,6 +223,7 @@ def train_neural(
     seed: int, quick: bool, log, logfile_rows: list,
     max_epochs: int | None = None, patience: int | None = None,
     min_epochs: int | None = None, report_cb=None,
+    disable_early_stopping: bool = False,
 ) -> dict:
     import torch
 
@@ -187,13 +238,14 @@ def train_neural(
     opt = torch.optim.Adam(model.parameters(), lr=float(params["lr"]))
     lossf = torch.nn.MSELoss()
     bs = int(tcfg["batch_size"])
-    max_ep = int(max_epochs if max_epochs is not None else tcfg["max_epochs"])
-    pat = int(patience if patience is not None else tcfg["early_stopping_patience"])
-    # design 6.5 (revision 4): the patience counter may not start before this epoch
-    min_ep = int(min_epochs if min_epochs is not None
-                 else tcfg.get("min_epochs_before_early_stop", 0))
-    if quick:
-        max_ep, pat, min_ep = QUICK_EPOCHS, 1, 0
+    budget = resolve_epoch_budget(tcfg, max_epochs, patience, min_epochs, quick,
+                                  disable_early_stopping)
+    max_ep, pat, min_ep = (budget["max_epochs"], budget["patience"],
+                           budget["min_epochs"])
+    if budget["early_stopping_disabled"]:
+        log.info("design 10.2 item 4: early stopping DISABLED -- the fixed budget of "
+                 "%d epochs is consumed in full (patience %d is inoperative, the "
+                 "design 6.5 floor is moot)", max_ep, pat)
 
     rng = np.random.default_rng(seed)
     best = {"val_mse": float("inf"), "epoch": -1, "state": None}
@@ -274,6 +326,11 @@ def train_neural(
             "max_epochs": max_ep,
             "patience": pat,
             "min_epochs_before_early_stop": min_ep,   # design 6.5
+            # design 10.2 item 4: which budget rule produced this run. It is part of the
+            # cell identity in aggregate.py, so a fixed-budget R6 run never evicts the
+            # patience-stopped one it is printed beside.
+            "early_stopping_disabled": budget["early_stopping_disabled"],
+            "training_budget_mode": budget["training_budget_mode"],
             # design 8.4.1: a cell that stopped with its TRAINING loss still falling,
             # or whose training loss never beat the constant predictor on the data it
             # was fitting, is an unconverged optimisation -- not a cold-start finding
@@ -405,9 +462,12 @@ def run_one(
     params_source: str = "default",
     parallel_workers: int = 1,
     hpo_meta: dict | None = None,
+    fixed_epoch_budget: bool = False,
 ) -> dict:
     if setting not in ALL_SETTINGS:
         raise KeyError(f"unknown setting {setting!r}; known: {ALL_SETTINGS}")
+    # design 10.2 item 4: the r6 block is the only one allowed the fixed epoch budget
+    assert_fixed_epoch_budget_allowed(regime, fixed_epoch_budget)
     git = utils.require_clean_repo(allow_dirty)          # design 9.6 git gate
     datamod.verify_manifest_checksums(splits_dir)        # design 4.4 checksum gate
     processed_rep = datamod.verify_processed_checksums(processed_dir)  # MAJOR-9
@@ -454,7 +514,10 @@ def run_one(
     train_rows: list[dict] = []
     with utils.timer("fit_seconds", timings, log):
         if setting in NEURAL_SETTINGS:
-            res = train_neural(setting, enc, fold, params, seed, quick, log, train_rows)
+            res = train_neural(setting, enc, fold, params, seed, quick, log, train_rows,
+                               max_epochs=(int(CFG["r6"]["max_epochs"])
+                                           if fixed_epoch_budget else None),
+                               disable_early_stopping=fixed_epoch_budget)
         elif setting in TREE_SETTINGS:
             res = fit_tree(setting, enc, fold, params, seed, log)
         else:
@@ -625,6 +688,11 @@ def run_one(
                              "replicator knows the conditions (design 9.6)"},
         "processed_data": processed_rep["digests"],
         "fixed_training": dict(CFG["training"]),
+        # design 10.2 item 4: the r6 block's budget override, recorded in the run's own
+        # config so a figure can never be read without knowing which rule produced it
+        "r6_fixed_epoch_budget": bool(fixed_epoch_budget),
+        "training_budget_mode": ("fixed_epoch_budget" if fixed_epoch_budget
+                                 else "early_stopping"),
         "quick_mode": bool(quick),
         "git": git,
         "manifest": {"path": fold.manifest_path, "sha256": fold.manifest_sha256},
@@ -636,6 +704,9 @@ def run_one(
     write_json(run_dir / "metrics.json", {
         "run_id": run_id, "dataset": dataset, "regime": regime, "fold": fold_id,
         "setting": setting, "arm": arm, "params_source": params_source,
+        # design 10.2 item 4: part of the cell identity in aggregate.py
+        "training_budget_mode": ("fixed_epoch_budget" if fixed_epoch_budget
+                                 else "early_stopping"),
         "params": params, "parallel_workers": int(parallel_workers),
         "hpo_cell": hpo_meta or {},
         "is_tuning_fold": bool(fold_id == datamod.fold_ids(dataset, regime,
@@ -670,7 +741,10 @@ def run_one(
         torch.save(res["model"].state_dict(), run_dir / "best.pt")
 
     log.info("run complete -> %s", run_dir)
-    return {"run_id": run_id, "run_dir": str(run_dir), "metrics": metrics_out}
+    # `cost` is returned as well so a caller can report `epochs_run` / `best_epoch`
+    # beside its figures without re-reading metrics.json (design 10.2 item 4)
+    return {"run_id": run_id, "run_dir": str(run_dir), "metrics": metrics_out,
+            "cost": res["cost"]}
 
 
 def main(argv=None) -> int:
@@ -708,7 +782,8 @@ def main(argv=None) -> int:
         params_source=src, parallel_workers=a.parallel_workers,
         hpo_meta=json.loads(a.hpo_meta_json) if a.hpo_meta_json else None,
     )
-    print(json.dumps({k: v for k, v in out.items() if k != "metrics"}, indent=2))
+    print(json.dumps({k: v for k, v in out.items()
+                      if k not in ("metrics", "cost")}, indent=2))
     return 0
 
 

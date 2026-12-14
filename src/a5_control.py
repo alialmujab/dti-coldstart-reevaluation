@@ -908,6 +908,18 @@ def _pooled_gate(ds: str, control: str, man: dict, setting: str, bundle, root: P
     method = str(g.get("ci_method") or "")
     pc = getattr(out["T_E"], "percentile_ci", (None, None))
     g["percentile_ci_low"], g["percentile_ci_high"] = pc[0], pc[1]
+    # design 8.4.2, the companion REPORTING flag of condition 6: delta's own interval
+    # from the same pooled resample stream. It never changes `passes` -- an interval
+    # touching 0 annotates the share, it does not withhold it (only the SIGN of the
+    # point estimate withholds, which `decompose` decides).
+    g["delta_point"] = float(out["delta"].estimate)
+    g["delta_ci_low"] = float(out["delta"].ci_low)
+    g["delta_ci_high"] = float(out["delta"].ci_high)
+    g["delta_ci_method"] = out["delta"].ci_method
+    g["nu_point"] = float(out["nu"].estimate)
+    g["nu_ci_low"] = float(out["nu"].ci_low)
+    g["nu_ci_high"] = float(out["nu"].ci_high)
+    g["nu_ci_method"] = out["nu"].ci_method
     if g.get("passes") and not method.startswith("BCa"):
         g["passes"] = False
         g["reason"] = ("bca_unavailable_percentile_only: design 8.4.2 condition 3 "
@@ -954,10 +966,131 @@ def _mse_on(run_dir: Path, pair_ids: np.ndarray, y_lookup: np.ndarray) -> float:
     return float(np.mean((f - y) ** 2))
 
 
+# --------------------------------------------- design 8.4.1 G5 cell-level vocabulary
+# design 8.4.2 condition 2 (as re-worded in revision 8, J2) is a CELL-level existence
+# check expressed in design 8.4.1's granularity vocabulary (G5, harmonised by J4):
+#   flagged              = a per-FOLD fact decided at run time by train.py
+#   minority-flagged     = 1 .. floor(n/2) folds flagged -> the cell PUBLISHES a mean,
+#                          so there is a published collapse to decompose; the flag
+#                          sentence travels with every nu / delta / nu_share from it
+#   majority-quarantined = k > floor(n/2)                -> the cell publishes NO mean
+# Only the last one blocks anything. "Any flagged fold" is explicitly NOT the trigger:
+# an `.any()` reading is stricter than the design, imports VALIDATION-fold flags as a
+# fold-level veto (error class A3-C3 -- judging an arm on a set it is not scored on),
+# and is not even commensurable across the parent's n = 5 folds and the A5 row's
+# n_folds = 3. The fold-level protection this decomposition needs is condition 1, on
+# E(k).
+CELL_STATUS_ABSENT = "absent"
+
+
+def _cell_status(sub: pl.DataFrame, label: str) -> dict:
+    """design 8.4.1 G5 applied to ONE cell, delegating the arithmetic to
+    `aggregate.quarantine` so the A5 gate and the main table cannot disagree about
+    what "majority-quarantined" means (the class of defect A3-C3 belonged to).
+
+    `sub` must already be the rows of a single cell (one row per fold). The cell key
+    columns are normalised to one constant value before the call so that a cell
+    assembled from more than one `regime` (the mixed COLD-arm-source case) is still
+    judged as a single cell over its own `n_folds`.
+    """
+    out = {"label": label, "status": CELL_STATUS_ABSENT, "n_folds": 0,
+           "n_folds_flagged": 0, "flagged_folds": [], "majority_quarantined": False,
+           "minority_flagged": False, "flag_sentence": None}
+    if sub.is_empty():
+        return out
+    one = sub.with_columns(pl.lit("_cell").alias("regime"), pl.lit("_cell").alias("arm"))
+    ok, _bad = agg.quarantine(one)
+    n = int(sub.height)
+    flagged = sorted(int(f) for f in sub.filter(
+        pl.col("training_failure").fill_null(False))["fold"].to_list())
+    majority = ok.is_empty()          # quarantine() drops a majority cell as a whole
+    status = ("clean" if not flagged
+              else "quarantined_majority" if majority else "flagged_minority")
+    if not ok.is_empty() and "quarantine_status" in ok.columns:
+        got = set(ok["quarantine_status"].to_list())
+        assert got == {status}, (f"8.4.1 G5 disagreement on {label}: {got} vs {status}")
+    out.update({
+        "status": status, "n_folds": n, "n_folds_flagged": len(flagged),
+        "flagged_folds": flagged, "majority_quarantined": bool(majority),
+        "minority_flagged": bool(flagged and not majority),
+        # design 8.4.2 condition 2 (a): the sentence a minority-flagged parent forces
+        # into EVERY table cell, caption and sentence that shows this row's nu_share
+        "flag_sentence": (None if not flagged else
+                          f"{len(flagged)} of {n} folds did not beat the training mean "
+                          f"on validation (folds "
+                          f"{', '.join(str(f) for f in flagged)})"),
+    })
+    return out
+
+
+def _cell_rows(df: pl.DataFrame, dataset: str, regime: str, setting: str,
+               arm: str | None = None,
+               folds: list[int] | None = None) -> pl.DataFrame:
+    """The `split == "test"` rows of one (dataset, regime, arm, setting) cell."""
+    sub = df.filter((pl.col("dataset") == dataset) & (pl.col("regime") == regime)
+                    & (pl.col("setting") == setting) & (pl.col("split") == "test"))
+    sub = sub.filter(pl.col("arm").is_null() if arm is None
+                     else (pl.col("arm") == arm))
+    if folds is not None:
+        sub = sub.filter(pl.col("fold").is_in([int(f) for f in folds]))
+    return sub
+
+
+def parent_cold_cell_status(df: pl.DataFrame, dataset: str, cold_regime: str,
+                            setting: str) -> dict:
+    """design 8.4.2 condition 2 clause (a): the PARENT main-grid cold cell, over all
+    of its folds. Clause (a) is satisfied unless the cell is majority-quarantined."""
+    return _cell_status(_cell_rows(df, dataset, cold_regime, setting),
+                        f"{dataset}/{cold_regime} {setting} (parent cold cell)")
+
+
+def a5_cold_arm_cell_status(df: pl.DataFrame, dataset: str, control: str, man: dict,
+                            setting: str) -> dict:
+    """design 8.4.2 condition 2 clause (b): the A5 COLD arm's OWN cell, judged by the
+    same granularity rule over its own `n_folds` A5 folds.
+
+    Where the arm is retrained at `N*` (Davis) those runs are `a5-<control>` / arm
+    `cold`; where the arm reuses the main-grid cold run (KIBA) the cell is the
+    main-grid cold cell RESTRICTED to the A5 fold ids -- never its five parent folds,
+    which is the incommensurability clause (b) exists to avoid.
+    """
+    cold_regime = parent_regime_key(control)
+    parts = []
+    for fentry in man["folds"]:
+        k = int(fentry["fold"])
+        if fentry["arms"]["cold"]["source"] == "train":
+            parts.append(_cell_rows(df, dataset, f"a5-{control}", setting,
+                                    arm="cold", folds=[k]))
+        else:
+            parts.append(_cell_rows(df, dataset, cold_regime, setting, folds=[k]))
+    parts = [p for p in parts if not p.is_empty()]
+    sub = pl.concat(parts, how="vertical_relaxed") if parts else pl.DataFrame()
+    return _cell_status(sub, f"{dataset}/a5-{control} cold {setting} (A5 COLD arm cell)")
+
+
+# design 8.4.2 "Gate -- six conditions as of revision 8". Enumerated here so the count
+# is a fact of the code (and of every row of the CSV), not a sentence in a docstring.
+NU_SHARE_GATE_CONDITIONS = (
+    "1 every arm beats its own constant predictor on E(k) by the 8.4.1 margin",
+    "2 (a) the parent main-grid cold cell is not majority-quarantined, (b) the A5 COLD "
+    "arm's own cell is not majority-quarantined, (c) no A5 arm of this row is flagged "
+    "by 8.4.1 criterion 2",
+    "3 T_E is bounded away from 0 by its grouped-bootstrap BCa interval",
+    "4 identity_residual < identity_tolerance",
+    "5 n_units >= 30",
+    "6 delta >= 0 at the point estimate (revision 8, J3)",
+)
+
+
 def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
               splits_dir: Path | None = None, out_csv: Path | None = None,
               include_verify: bool = False) -> pl.DataFrame:
-    """results/a5_decomposition.csv exactly as design 8.5.5 specifies."""
+    """results/a5_decomposition.csv exactly as design 8.5.5 specifies.
+
+    The nu_share gate has SIX conditions as of design revision 8
+    (`NU_SHARE_GATE_CONDITIONS`): condition 2 is the three-clause cell-level check of
+    J2 and condition 6 is J3's `delta >= 0`.
+    """
     log = utils.get_logger("a5.decompose")
     df = agg.collect_runs(run_root, include_verify=include_verify)
     if df.is_empty():
@@ -982,15 +1115,15 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
             # per-fold unit counts are far below the 30-unit floor
             pooled = {s: _pooled_gate(ds, control, man, s, b, root0, df, tol, log)
                       for s in settings}
-            # design 8.4.2 condition 2 (revision 6): the PARENT main-grid cold cell of
-            # this (dataset, setting) must not be quarantined by 8.4.1
-            parent_q = {}
-            for s in settings:
-                sub = df.filter((pl.col("dataset") == ds)
-                                & (pl.col("regime") == cold_regime)
-                                & (pl.col("setting") == s))
-                _, bad = agg.quarantine(sub) if not sub.is_empty() else (sub, sub)
-                parent_q[s] = (not sub.is_empty()) and bad.height > 0
+            # design 8.4.2 condition 2, clauses (a) and (b) (re-worded in revision 8,
+            # J2): BOTH are cell-level checks under 8.4.1's granularity rule, and both
+            # bind only at "majority-quarantined". A minority-flagged cell SATISFIES
+            # them -- it publishes a mean, so there is a published collapse to
+            # decompose -- and carries its flag sentence into every caption instead.
+            parent_cell = {s: parent_cold_cell_status(df, ds, cold_regime, s)
+                           for s in settings}
+            cold_arm_cell = {s: a5_cold_arm_cell_status(df, ds, control, man, s)
+                             for s in settings}
             for fentry in man["folds"]:
                 k = int(fentry["fold"])
                 E = np.asarray(fentry["eval_pairs"], dtype=np.int64)
@@ -1058,10 +1191,11 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     # 1.1032, so the published nu_share = 0.8696 was the difference
                     # between a model that fails to beat the mean and one that does --
                     # a training-failure artefact, not a novelty effect.
-                    # ---- design 8.4.2 (revision 4): nu_share is published ONLY if all
-                    # four conditions hold. Condition 3 needs src/stats.py, which does
-                    # not exist, so nu_share is null in every table, figure and draft
-                    # until it does.
+                    # ---- design 8.4.2: nu_share is published ONLY if ALL SIX
+                    # conditions hold (six as of revision 8: J2 split condition 2 into
+                    # the three cell-level clauses below and J3 added condition 6,
+                    # `delta >= 0`). The enumeration is `NU_SHARE_GATE_CONDITIONS` and
+                    # the count travels into every row of the CSV.
                     # audit A4-M1: THREE arms, THREE floors. design 8.4.2 condition 1
                     # says `y_hat = mean(y_train)` *of the arm being judged*, and the
                     # three arms have different training sets by construction (COLD:
@@ -1091,13 +1225,17 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     beats = {a: mses[a] < thresholds[a] for a in floors}
                     ratios = {a: mses[a] / floors[a] for a in floors}
                     all_beat = all(beats.values())
-                    # condition 2 (revision 6, rewritten): the parent cold CELL must not
-                    # be quarantined, and no arm of THIS row may carry criterion 2
+                    # condition 2 clause (c): no A5 arm of THIS row is flagged by
+                    # 8.4.1 criterion 2 (best_epoch == 1 with the training loss still
+                    # falling). This one IS fold-level: it depends on no distributional
+                    # match, so it is valid for every arm including WARM.
                     crit2 = [a for a, r in (("cold", cold), ("warm", warm),
                                             ("full", full))
                              if bool(r.get("training_failure"))
                              and "best_epoch_is_first" in str(
                                  r.get("training_failure_reasons") or "")]
+                    p_cell = parent_cell[setting]
+                    c_cell = cold_arm_cell[setting]
                     quarantined = crit2
                     # design 8.4.2 condition 3 is a grouped-bootstrap interval on T_E,
                     # NOT the existence of a file. Checking `src/stats.py.is_file()`
@@ -1115,12 +1253,21 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                                 f"{a}: mse {mses[a]:.6f} vs floor {floors[a]:.6f} "
                                 f"(threshold {thresholds[a]:.6f}, ratio {ratios[a]:.6f})"
                                 for a in ("cold", "warm", "full")) + ")")
-                    if parent_q.get(setting):
+                    if p_cell["majority_quarantined"]:
                         unmet.append(
-                            f"(2) the parent main-grid {cold_regime} cell of "
-                            f"{ds}/{setting} is quarantined by design 8.4.1")
+                            f"(2a) the parent main-grid {cold_regime} cell of "
+                            f"{ds}/{setting} is MAJORITY-quarantined by design 8.4.1 "
+                            f"({p_cell['n_folds_flagged']} of {p_cell['n_folds']} "
+                            "folds flagged), so it publishes no mean and there is no "
+                            "published collapse to decompose")
+                    if c_cell["majority_quarantined"]:
+                        unmet.append(
+                            f"(2b) the A5 COLD arm cell {c_cell['label']} is "
+                            f"MAJORITY-quarantined by design 8.4.1 "
+                            f"({c_cell['n_folds_flagged']} of {c_cell['n_folds']} "
+                            "folds flagged)")
                     if crit2:
-                        unmet.append("(2) arm(s) " + ",".join(crit2)
+                        unmet.append("(2c) arm(s) " + ",".join(crit2)
                                      + " are flagged by design 8.4.1 criterion 2 "
                                        "(best epoch 1 with the training loss still "
                                        "falling)")
@@ -1138,17 +1285,83 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                             f"(point {resid:.3e}, worst replicate {resid_repl})")
                     if abs(T_E) <= 1e-6:
                         unmet.append("T_E is not bounded away from 0 (design 8.2.2)")
+                    # design 8.4.2 condition 6 (new in revision 8, J3): where delta < 0
+                    # the WARM arm scored WORSE than the FULL arm on the same E(k), so
+                    # nu > T_E, the ratio exceeds 1 and its complement is negative -- it
+                    # is not a share of anything. The trigger is a SIGN, not a
+                    # magnitude. nu, delta, T_E and the RAW ratio are still published in
+                    # absolute units (`nu_over_T_E_raw` below); only reading the ratio
+                    # as a percentage is withheld.
+                    raw_ratio = (None if abs(T_E) <= 0.0 else nu / T_E)
+                    if delta < 0.0:
+                        unmet.append(
+                            "(6) delta_negative_share_not_defined: delta = "
+                            f"{delta:.6f} < 0, so nu ({nu:.6f}) exceeds T_E "
+                            f"({T_E:.6f}) and the raw ratio "
+                            f"{'n/a' if raw_ratio is None else format(raw_ratio, '.6f')}"
+                            " has a negative complement -- it is not a share "
+                            "(design 8.4.2 condition 6)")
+                    # the companion flag of condition 6 does NOT suppress (design
+                    # 8.4.2: a point ratio above 1 is undefined as a share, an interval
+                    # touching 0 is uncertainty about the complement -- the first
+                    # removes the number, the second annotates it)
+                    d_lo, d_hi = gate.get("delta_ci_low"), gate.get("delta_ci_high")
+                    delta_ci_zero = (d_lo is not None and d_hi is not None
+                                     and float(d_lo) <= 0.0 <= float(d_hi))
+                    delta_note = (
+                        None if not delta_ci_zero else
+                        f"the complement of this share is not measurably positive: "
+                        f"delta = {gate.get('delta_point')} with "
+                        f"{gate.get('delta_ci_method')} interval "
+                        f"[{d_lo}, {d_hi}], which contains 0 (design 8.4.2, the "
+                        "companion reporting flag of condition 6)")
                     nu_share = None if unmet else nu / T_E
                     suppressed = None if not unmet else " ; ".join(unmet)
+                    # the flag sentences a published nu_share must carry (design 8.4.2
+                    # condition 2 (a) / 8.4.1 required-response item 3, J4)
+                    flag_sentences = [s for s in (
+                        (None if not p_cell["flag_sentence"] else
+                         f"parent cold cell {p_cell['label']}: "
+                         f"{p_cell['flag_sentence']}"),
+                        (None if not c_cell["flag_sentence"] else
+                         f"A5 COLD arm cell {c_cell['label']}: "
+                         f"{c_cell['flag_sentence']}"),
+                        delta_note) if s]
                     if unmet:
                         log.info("nu_share suppressed for %s/%s/f%d/%s: %s",
                                  ds, control, k, setting, suppressed)
+                    elif flag_sentences:
+                        log.info("nu_share published WITH a mandatory note for "
+                                 "%s/%s/f%d/%s: %s", ds, control, k, setting,
+                                 " | ".join(flag_sentences))
                     rows.append({
                         "dataset": ds, "control": control, "fold": k, "setting": setting,
                         "mse_cold_E": m_cold, "mse_warm_E": m_warm, "mse_full_E": m_full,
                         "T_E": T_E, "nu": nu, "delta": delta,
                         "nu_share": nu_share,
                         "nu_share_suppressed_reason": suppressed,
+                        # design 8.4.2 condition 6: the RAW ratio is printed even when
+                        # the share is withheld (it is the quantity the reader needs to
+                        # see that it exceeds 1), but it is NOT a share
+                        "nu_over_T_E_raw": raw_ratio,
+                        "delta_negative": bool(delta < 0.0),
+                        "nu_share_gate_n_conditions": len(NU_SHARE_GATE_CONDITIONS),
+                        # the companion REPORTING flag (not a suppression)
+                        "delta_pooled_point": gate.get("delta_point"),
+                        "delta_ci_low": d_lo,
+                        "delta_ci_high": d_hi,
+                        "delta_ci_method": gate.get("delta_ci_method"),
+                        "delta_ci_contains_zero": bool(delta_ci_zero),
+                        # design 8.4.2 condition 6: "nu, delta, T_E and the raw ratio
+                        # are all still printed in absolute units WITH THEIR BCa
+                        # INTERVALS" -- the pooled ones, since per-fold intervals are
+                        # not gate-eligible for any control
+                        "nu_pooled_point": gate.get("nu_point"),
+                        "nu_ci_low": gate.get("nu_ci_low"),
+                        "nu_ci_high": gate.get("nu_ci_high"),
+                        "nu_ci_method": gate.get("nu_ci_method"),
+                        "nu_share_mandatory_note": (" | ".join(flag_sentences)
+                                                    if flag_sentences else None),
                         # design 8.5.5 columns (revision 4)
                         "arm_beats_constant_on_E_cold": beats["cold"],
                         "arm_beats_constant_on_E_warm": beats["warm"],
@@ -1166,7 +1379,35 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                         "n_train_pairs_cold": int(arm_train["cold"].size),
                         "n_train_pairs_warm": int(arm_train["warm"].size),
                         "n_train_pairs_full": int(arm_train["full"].size),
-                        "parent_cold_cell_quarantined": bool(parent_q.get(setting)),
+                        # design 8.4.2 condition 2 (a): MAJORITY-quarantined and nothing
+                        # else. A minority-flagged parent satisfies the clause, and the
+                        # fields a table generator needs for its mandatory flag sentence
+                        # are emitted beside the boolean rather than only the boolean.
+                        "parent_cold_cell_quarantined": bool(
+                            p_cell["majority_quarantined"]),
+                        "parent_cold_cell_status": p_cell["status"],
+                        "parent_cold_cell_n_folds": p_cell["n_folds"],
+                        "parent_cold_cell_n_folds_flagged": p_cell["n_folds_flagged"],
+                        "parent_cold_cell_flagged_folds": ",".join(
+                            str(f) for f in p_cell["flagged_folds"]),
+                        "parent_cold_cell_minority_flagged": bool(
+                            p_cell["minority_flagged"]),
+                        "parent_cold_cell_flag_sentence": p_cell["flag_sentence"],
+                        # design 8.4.2 condition 2 (b): the A5 COLD arm's OWN cell,
+                        # judged over its own n_folds by the same granularity rule
+                        "a5_cold_arm_cell_quarantined": bool(
+                            c_cell["majority_quarantined"]),
+                        "a5_cold_arm_cell_status": c_cell["status"],
+                        "a5_cold_arm_cell_n_folds": c_cell["n_folds"],
+                        "a5_cold_arm_cell_n_folds_flagged": c_cell["n_folds_flagged"],
+                        "a5_cold_arm_cell_flagged_folds": ",".join(
+                            str(f) for f in c_cell["flagged_folds"]),
+                        "a5_cold_arm_cell_minority_flagged": bool(
+                            c_cell["minority_flagged"]),
+                        "a5_cold_arm_cell_flag_sentence": c_cell["flag_sentence"],
+                        "condition2_passes": bool(
+                            not p_cell["majority_quarantined"]
+                            and not c_cell["majority_quarantined"] and not crit2),
                         "arms_flagged_criterion2": ";".join(crit2),
                         "arms_quarantined_8_4_1": ";".join(quarantined),
                         # design 8.4.2 conditions 3 and 5, from the POOLED bootstrap

@@ -314,8 +314,12 @@ def test_train_time_leakage_assertions_for_both_arms():
 
 
 def _fake_run(root, run_id, dataset, regime, fold, setting, arm, pairs, y, pred,
-              params, mse=None):
-    """Write a minimal but REAL run directory (the three files decompose() reads)."""
+              params, mse=None, flagged=False, criterion2=False):
+    """Write a minimal but REAL run directory (the three files decompose() reads).
+
+    `flagged` / `criterion2` stamp the design 8.4.1 run-time flags that the cell-level
+    rule of 8.4.1 G5 -- and therefore 8.4.2 condition 2 -- is computed from.
+    """
     import polars as pl
 
     d = root / run_id
@@ -331,9 +335,21 @@ def _fake_run(root, run_id, dataset, regime, fold, setting, arm, pairs, y, pred,
         "manifest": {"sha256": "x" * 64}, "env": {"timestamp": "2026-01-01T00:00:00"},
     }), encoding="utf-8")
     m = float(np.mean((np.asarray(pred) - np.asarray(y)) ** 2)) if mse is None else mse
+    reasons = ((["does_not_beat_constant_predictor_on_val"] if flagged else [])
+               + (["best_epoch_is_first_while_training_loss_still_falling"]
+                  if criterion2 else []))
     (d / "metrics.json").write_text(json.dumps({
         "run_id": run_id, "dataset": dataset, "regime": regime, "fold": fold,
         "setting": setting, "arm": arm, "params_source": "hpo", "params": params,
+        "cost": {"training_failure": bool(reasons),
+                 "training_failure_reasons": reasons,
+                 "beats_constant_on_val": not flagged,
+                 "best_epoch_is_first": bool(criterion2),
+                 "val_mse": 0.5, "best_epoch": 1 if criterion2 else 20,
+                 "val_reference_levels": {
+                     "const_predictor_mse": 1.0, "const_predictor_best_mse": 1.0,
+                     "noise_floor": {"mse_floor": 0.0, "n_pairs_in_multi_cells": 0},
+                     "ci_ceiling": {"ci_ceiling": 1.0}}},
         "metrics": {"test": {
             "global": {"n": len(pairs), "mse": m, "ci": 0.7, "pearson": 0.5,
                        "spearman": 0.5, "kendall_tau_b": 0.4, "rm2": 0.3,
@@ -399,25 +415,40 @@ def test_decompose_really_runs_and_the_identity_holds(tmp_path, a5cfg):
     assert r["const_floor_mse_E"] > 0 and r["noise_floor_mse_E"] >= 0
 
 
-def _three_arm_runs(root, E, y, preds, setting, params=None, fold=0):
+def _three_arm_runs(root, E, y, preds, setting, params=None, fold=0,
+                    cold_arm_flagged=False, parent_flagged=False, crit2_arms=()):
     """Write the three A5 arms plus the parent main-grid cold run for one fold."""
     params = params or {"hidden": 512}
     _fake_run(root, f"A_cold_f{fold}", "davis", "a5-C1", fold, setting, "cold", E, y,
-              preds[0], params)
+              preds[0], params, flagged=cold_arm_flagged,
+              criterion2="cold" in crit2_arms)
     _fake_run(root, f"B_warm_f{fold}", "davis", "a5-C1", fold, setting, "warm", E, y,
-              preds[1], params)
+              preds[1], params, criterion2="warm" in crit2_arms)
     _fake_run(root, f"C_full_f{fold}", "davis", "random", fold, setting, None, E, y,
-              preds[2], params)
+              preds[2], params, criterion2="full" in crit2_arms)
+    _parent_cold_fold(root, setting, fold, params, flagged=parent_flagged)
+
+
+def _parent_cold_fold(root, setting, fold, params=None, flagged=False):
+    """One fold of the PARENT main-grid cold cell (design 8.4.2 condition 2 (a))."""
     cold_test = np.asarray(datamod.load_fold("davis", "colddrug", fold).test,
                            dtype=np.int64)
     b = datamod.load_bundle("davis")
     _fake_run(root, f"D_coldmain_f{fold}", "davis", "colddrug", fold, setting, None,
-              cold_test, b.y[cold_test], b.y[cold_test] + 0.3, params)
+              cold_test, b.y[cold_test], b.y[cold_test] + 0.3,
+              params or {"hidden": 512}, flagged=flagged)
 
 
-def _all_folds(root, setting, noise, a5cfg, seed=0):
+def _all_folds(root, setting, noise, a5cfg, seed=0, cold_arm_flagged_folds=(),
+               parent_flagged_folds=(), parent_extra_folds=(), crit2_arms=(),
+               preds_fn=None):
     """design 8.4.2 condition 5: the gate is decided on the bootstrap POOLED over the
-    three folds (42 units on Davis C1), so a fixture must write all of them."""
+    three folds (42 units on Davis C1), so a fixture must write all of them.
+
+    `parent_extra_folds` adds main-grid cold folds beyond the three A5 ones, so the
+    parent cell can be given its real five-fold shape and a minority / majority flag
+    pattern under design 8.4.1 G5.
+    """
     b = datamod.load_bundle("davis")
     man = datamod.read_manifest("davis", "a5-C1")
     rng = np.random.default_rng(seed)
@@ -425,11 +456,16 @@ def _all_folds(root, setting, noise, a5cfg, seed=0):
         k = int(fentry["fold"])
         E = np.asarray(fentry["eval_pairs"], dtype=np.int64)
         y = b.y[E]
-        _three_arm_runs(root, E, y,
-                        [y + rng.normal(0, noise[0], E.size),
-                         y + rng.normal(0, noise[1], E.size),
-                         y + rng.normal(0, noise[2], E.size)],
-                        setting, fold=k)
+        preds = (preds_fn(y, E, rng) if preds_fn is not None else
+                 [y + rng.normal(0, noise[0], E.size),
+                  y + rng.normal(0, noise[1], E.size),
+                  y + rng.normal(0, noise[2], E.size)])
+        _three_arm_runs(root, E, y, preds, setting, fold=k,
+                        cold_arm_flagged=(k in cold_arm_flagged_folds),
+                        parent_flagged=(k in parent_flagged_folds),
+                        crit2_arms=crit2_arms)
+    for k in parent_extra_folds:
+        _parent_cold_fold(root, setting, k, flagged=(k in parent_flagged_folds))
 
 
 def test_nu_share_is_suppressed_when_the_T_E_interval_contains_zero(tmp_path, a5cfg):
@@ -561,3 +597,188 @@ def test_mse_on_rejects_a_mismatched_evaluation_set(tmp_path, a5cfg):
 
 def test_identity_tolerance_is_configured_not_hard_coded(a5cfg):
     assert a5cfg["identity_tolerance"] <= 1e-9
+
+
+# ------------------------------------------- design 8.4.2 condition 2 (revision 8, J2)
+def test_a_minority_flagged_parent_cell_SATISFIES_condition_2_clause_a(tmp_path, a5cfg):
+    """design 8.4.2 condition 2 (a) + 8.4.1 G5 / required-response item 3 (J4).
+
+    THIS IS THE TEST THAT FAILS ON `.any()`. "Quarantined" in condition 2 means
+    8.4.1's MAJORITY row and nothing else: a minority-flagged parent publishes an
+    all-folds mean, so there IS a published collapse to decompose, and the clause is
+    satisfied. The earlier implementation read "the parent has ANY flagged fold" and
+    suppressed the share of a gap the main table publishes, on flags computed on the
+    parent's VALIDATION folds (error class A3-C3) for runs that are in part different
+    runs. What the design requires instead is that the row CARRY the parent's flag
+    sentence, so the fields a table generator needs are checked here too.
+    """
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    # a clear cold-start gap so conditions 1 and 3-6 all pass, and a parent cold cell
+    # with 2 of its 5 folds flagged -- the measured shape of davis/colddrug M3_mlp
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5,
+               parent_flagged_folds=(1, 3), parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "m.csv")
+    r = tab.row(0, named=True)
+    assert r["parent_cold_cell_status"] == "flagged_minority"
+    assert r["parent_cold_cell_n_folds"] == 5
+    assert r["parent_cold_cell_n_folds_flagged"] == 2
+    assert r["parent_cold_cell_flagged_folds"] == "1,3"
+    assert r["parent_cold_cell_minority_flagged"] is True
+    assert r["parent_cold_cell_quarantined"] is False      # NOT majority => satisfied
+    # the clause is satisfied and the share is published ...
+    assert r["condition2_passes"] is True
+    assert r["nu_share_suppressed_reason"] is None
+    assert r["nu_share"] == pytest.approx(r["nu"] / r["T_E"])
+    # ... but it may never be printed without the parent's flag sentence
+    assert (r["parent_cold_cell_flag_sentence"]
+            == "2 of 5 folds did not beat the training mean on validation (folds 1, 3)")
+    assert r["parent_cold_cell_flag_sentence"] in r["nu_share_mandatory_note"]
+
+
+def test_a_majority_quarantined_parent_cell_FAILS_condition_2_clause_a(tmp_path, a5cfg):
+    """The boundary the clause really binds at: 3 of 5 flagged folds means the parent
+    publishes NO mean, so the A5 block would become the only cold number in print for
+    that (dataset, setting) and would smuggle a withheld result back in."""
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5,
+               parent_flagged_folds=(0, 1, 3), parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "M.csv")
+    r = tab.row(0, named=True)
+    assert r["parent_cold_cell_status"] == "quarantined_majority"
+    assert r["parent_cold_cell_n_folds_flagged"] == 3
+    assert r["parent_cold_cell_quarantined"] is True
+    assert r["condition2_passes"] is False
+    assert r["nu_share"] is None
+    assert "(2a)" in r["nu_share_suppressed_reason"]
+    assert "MAJORITY-quarantined" in r["nu_share_suppressed_reason"]
+
+
+def test_a_majority_quarantined_a5_cold_arm_cell_FAILS_clause_b(tmp_path, a5cfg):
+    """design 8.4.2 condition 2 (b): the A5 COLD arm's OWN cell, judged over its own
+    n_folds. 2 of 3 is already a majority (floor(3/2) = 1), which is exactly why
+    `davis/C1/M3_mlp` stays suppressed after J2 even with a clean parent."""
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5,
+               cold_arm_flagged_folds=(0, 2), parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "b.csv")
+    r = tab.row(0, named=True)
+    assert r["parent_cold_cell_status"] == "clean"          # the parent is clean ...
+    assert r["parent_cold_cell_quarantined"] is False
+    assert r["a5_cold_arm_cell_status"] == "quarantined_majority"   # ... the arm is not
+    assert r["a5_cold_arm_cell_n_folds"] == 3
+    assert r["a5_cold_arm_cell_n_folds_flagged"] == 2
+    assert r["a5_cold_arm_cell_flagged_folds"] == "0,2"
+    assert r["condition2_passes"] is False
+    assert r["nu_share"] is None
+    assert "(2b)" in r["nu_share_suppressed_reason"]
+
+
+def test_a_minority_flagged_a5_cold_arm_cell_satisfies_clause_b_and_carries_its_note(
+        tmp_path, a5cfg):
+    """1 of 3 is a minority, so clause (b) is satisfied -- and the arm cell's flag
+    sentence travels with the published share just as the parent's does."""
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5,
+               cold_arm_flagged_folds=(2,), parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "n.csv")
+    r = tab.row(0, named=True)
+    assert r["a5_cold_arm_cell_status"] == "flagged_minority"
+    assert r["condition2_passes"] is True
+    assert r["nu_share_suppressed_reason"] is None
+    assert ("1 of 3 folds did not beat the training mean on validation (folds 2)"
+            in r["nu_share_mandatory_note"])
+
+
+def test_condition_2_clause_c_still_bites_per_arm(tmp_path, a5cfg):
+    """Clause (c) is the one fold-level member of condition 2: criterion 2 depends on
+    no distributional match, so it applies to every arm of the row."""
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5,
+               crit2_arms=("warm",), parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "c.csv")
+    r = tab.row(0, named=True)
+    assert r["arms_flagged_criterion2"] == "warm"
+    assert r["condition2_passes"] is False
+    assert r["nu_share"] is None
+    assert "(2c)" in r["nu_share_suppressed_reason"]
+
+
+# ------------------------------------------- design 8.4.2 condition 6 (revision 8, J3)
+def test_a_negative_delta_withholds_the_share_with_the_declared_reason(tmp_path, a5cfg):
+    """design 8.4.2 condition 6: where delta < 0 the WARM arm scored WORSE than the
+    FULL arm on the same E(k), so nu > T_E and the ratio's complement is negative -- it
+    is not a share of anything. The trigger is a SIGN, and the reason string is
+    machine-readable. nu, delta, T_E and the RAW ratio are still printed."""
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    # cold worst, FULL worse than WARM => delta = mse_warm - mse_full < 0
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.05, 0.25), a5cfg, seed=5,
+               parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "d6.csv")
+    for r in tab.iter_rows(named=True):
+        assert r["delta"] < 0.0 and r["delta_negative"] is True
+        assert r["nu"] > r["T_E"]
+        assert r["nu_share"] is None
+        assert "delta_negative_share_not_defined" in r["nu_share_suppressed_reason"]
+        # nothing is hidden: the raw ratio is still published, above 1
+        assert r["nu_over_T_E_raw"] == pytest.approx(r["nu"] / r["T_E"])
+        assert r["nu_over_T_E_raw"] > 1.0
+        # condition 2 is NOT what suppressed this row
+        assert r["condition2_passes"] is True
+
+
+def test_a_delta_interval_containing_zero_annotates_but_does_not_withhold(tmp_path,
+                                                                         a5cfg):
+    """design 8.4.2's companion flag: a point ratio above 1 is undefined as a share (an
+    arithmetic fact), while an interval touching 0 is uncertainty about the complement
+    (a statistical one). The first removes the number, the second annotates it."""
+    import a5_control as A5mod
+
+    b = datamod.load_bundle("davis")
+
+    def preds(y, E, rng):
+        # COLD far worse (T_E away from zero) while WARM and FULL are two independent
+        # draws of the SAME quality, so delta is tiny and its interval straddles 0
+        a = y + rng.normal(0, 0.25, E.size)
+        c = y + rng.normal(0, 0.25, E.size)
+        worse, better = ((a, c) if np.mean((a - y) ** 2) >= np.mean((c - y) ** 2)
+                         else (c, a))
+        return [y + rng.normal(0, 0.60, E.size), worse, better]   # delta >= 0 by order
+
+    root = tmp_path / "runs"
+    _all_folds(root, a5cfg["settings_map"]["M3"], None, a5cfg, seed=17,
+               parent_extra_folds=(3, 4), preds_fn=preds)
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "d7.csv")
+    r = tab.row(0, named=True)
+    assert b is not None
+    assert r["delta"] >= 0.0 and r["delta_negative"] is False
+    assert r["delta_ci_low"] <= 0.0 <= r["delta_ci_high"]
+    assert r["delta_ci_contains_zero"] is True
+    # published, WITH the mandatory note -- not withheld
+    assert r["nu_share_suppressed_reason"] is None
+    assert r["nu_share"] == pytest.approx(r["nu"] / r["T_E"])
+    assert "not measurably positive" in r["nu_share_mandatory_note"]
+
+
+def test_the_gate_enumerates_six_conditions(a5cfg):
+    """design 8.4.2 "Gate -- six conditions as of revision 8": the count is a fact of
+    the code and of every row, not a sentence in a docstring."""
+    import a5_control as A5mod
+
+    assert len(A5mod.NU_SHARE_GATE_CONDITIONS) == 6
+    assert [c.split()[0] for c in A5mod.NU_SHARE_GATE_CONDITIONS] == list("123456")
+    assert "delta >= 0" in A5mod.NU_SHARE_GATE_CONDITIONS[5]
+    # clause (a), (b) and (c) of condition 2 are all named in condition 2's text
+    assert all(x in A5mod.NU_SHARE_GATE_CONDITIONS[1] for x in ("(a)", "(b)", "(c)"))
+    assert "majority-quarantined" in A5mod.NU_SHARE_GATE_CONDITIONS[1]

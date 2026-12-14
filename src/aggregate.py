@@ -61,6 +61,16 @@ def _row_from(run_dir: Path, meta: dict, split: str, block: dict) -> dict:
         "quick": bool("_QUICK" in run_dir.name or meta.get("quick_mode")),
         "measurement": "_MEASURE" in run_dir.name,
         "params_source": meta.get("params_source"),
+        # design 10.2 item 4 (revision 8, J1): which epoch-budget rule produced the run.
+        # The R6 block is re-run at the full 150-epoch budget with early stopping
+        # disabled while the four patience-stopped runs STAY on disk and are printed
+        # beside the new ones (design 10.2 item 5 / 8.5.3's honest-reporting rule), so
+        # the mode has to be part of the cell identity below -- otherwise deduplication
+        # keeps the later run and silently deletes the row it is meant to be compared
+        # with. Every pre-existing run reads "early_stopping", so nothing else moves.
+        "training_budget_mode": (meta.get("training_budget_mode")
+                                 or (meta.get("cost") or {}).get(
+                                     "training_budget_mode") or "early_stopping"),
         "parallel_workers": meta.get("parallel_workers"),
     }
     cfg = _config_of(run_dir)
@@ -139,7 +149,11 @@ def _row_from(run_dir: Path, meta: dict, split: str, block: dict) -> dict:
 
 # re-audit RM-6: `quick` MUST be part of the identity of a cell, otherwise a later
 # _QUICK smoke run wins `group_by(...).last()` and silently evicts a real result.
-CELL_KEYS = ["dataset", "regime", "fold", "setting", "arm", "split", "quick"]
+CELL_KEYS = ["dataset", "regime", "fold", "setting", "arm", "split", "quick",
+             # design 10.2 item 4: a fixed-budget R6 run and the patience-stopped run it
+             # is printed beside are two results of one (dataset, regime, fold,
+             # setting), not a re-run of the same one
+             "training_budget_mode"]
 
 # Settings that have no hyperparameters at all (design 8.3 analytic references). They
 # are legitimately stamped params_source="default" and must never make the
@@ -268,7 +282,12 @@ def cell_is_done(done: dict, key: tuple, git_commit: str | None = None,
     return True
 
 
-CELL_GROUP = ["dataset", "regime", "arm", "setting", "split"]
+# design 10.2 item 4: `training_budget_mode` belongs here too. Without it the fixed
+# budget R6 run and the patience-stopped one would form a single 2-fold "cell", and a
+# flagged single run -- a MAJORITY of its own one-run cell today, hence no mean -- would
+# be downgraded to a published minority flag by the mere presence of its neighbour. The
+# quarantine gate must not be weakened by the side-by-side reporting of item 5.
+CELL_GROUP = ["dataset", "regime", "arm", "setting", "split", "training_budget_mode"]
 
 
 QUARANTINE_STATUSES = ("clean", "flagged_minority", "quarantined_majority")
@@ -315,8 +334,13 @@ def quarantine(df: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
         return df, df.head(0)
     # `arm` is null for every main-grid row, and a null key never matches itself in a
     # join, so the cell key is built on a filled copy
+    if "training_budget_mode" not in df.columns:
+        # a frame assembled by hand (or by a pre-10.2 run) has one budget rule
+        df = df.with_columns(pl.lit("early_stopping").alias("training_budget_mode"))
     keyed = df.with_columns(pl.col("training_failure").fill_null(False),
-                            pl.col("arm").fill_null("-").alias("_arm"))
+                            pl.col("arm").fill_null("-").alias("_arm"),
+                            pl.col("training_budget_mode")
+                              .fill_null("early_stopping"))
     group = [c if c != "arm" else "_arm" for c in CELL_GROUP]
     flagged = (keyed.group_by(group)
                     .agg(pl.col("training_failure").sum().alias("_n_failed_folds"),
@@ -358,7 +382,11 @@ def main_table(df: pl.DataFrame) -> pl.DataFrame:
     df, _ = quarantine(df)
     if df.is_empty():
         return df
-    keys = ["dataset", "regime", "arm", "setting", "split", "quick", "params_source"]
+    keys = ["dataset", "regime", "arm", "setting", "split", "quick", "params_source",
+            # design 10.2 item 4: the two R6 figure sets are printed SIDE BY SIDE, so
+            # the budget rule is a key here too -- averaging a patience-stopped run with
+            # a fixed-budget run of the same cell would invent a third number
+            "training_budget_mode"]
     agg_cols = []
     for m in ["mse", "ci", "pearson", "spearman", "kendall_tau_b", "rm2", "mae",
               "mse_noncensored",

@@ -88,6 +88,25 @@ training:                    # design 6, "Fixed (not tuned)"
   embed_dim: 128             # DeepDTA/GraphDTA character embedding width (not tuned)
   seed_formula: "1000 * fold + setting_index"   # design 9.6
 
+# design 10.2 item 4 (revision 8, J1) -- THE R6 CALIBRATION BLOCK AND NOTHING ELSE.
+# R6 is the publishers' split files + the publishers' untuned hyperparameter centres +
+# our training machinery, and a validation-based stopping rule tuned for a 5-fold grid
+# does not guarantee the convergence a calibration statement presupposes (measured: KIBA
+# M2_graphdta stopped at epoch 38 having selected 23, against 94-121 / best 79-106 for
+# the same architecture on our own KIBA random folds). The ruling: the full budget is
+# consumed, early stopping is DISABLED, the best-validation checkpoint rule is
+# unchanged, the publishers' centres are unchanged.
+# These keys are read ONLY by calibrate_r6.py, and `train.run_one` REFUSES the override
+# for any regime other than `r6.regime` -- it cannot be switched on for another block.
+r6:
+  regime: published6         # the only regime the override is legal for
+  fixed_epoch_budget: true   # design 10.2 item 4; calibrate_r6.py aborts if this is
+                             # false (the ruling is not a switch)
+  max_epochs: 150            # consumed in full; early_stopping_patience is inoperative
+                             # and the design 6.5 floor becomes moot
+  use_hpo_requires_supplement_label: true   # design 10.2 item 2: --use-hpo may not
+                             # produce a published calibration figure
+
 tuning:                      # design 6, revised by design 6.4 (revision 4)
   n_trials: 12               # B = 12, identical for every setting. No exceptions.
   sampler: TPE
