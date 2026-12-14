@@ -673,7 +673,8 @@ def run_block(a5cfg: dict, datasets: list[str], quick: bool, allow_dirty: bool,
               hpo: dict | None, splits_dir: Path | None = None,
               processed_dir: Path | None = None, run_root: Path | None = None,
               allow_untuned: bool = False, parallel: int = 1,
-              allow_failed_trials: bool = False) -> list:
+              allow_failed_trials: bool = False,
+              allow_mixed_commits: bool = False) -> list:
     """Run the A5 arms. NOTE: the arms are executed serially on purpose (they are few
     and must be comparable), so `parallel` only influences the cache prebuild policy
     of the caller -- each run records `parallel_workers=1`, which is the truth
@@ -748,6 +749,7 @@ def run_block(a5cfg: dict, datasets: list[str], quick: bool, allow_dirty: bool,
                             manifest_sha256=datamod.manifest_sha256(ds, regime,
                                                                     splits_dir),
                             params_hash=agg.params_hash(resolved),
+                            ignore_commit=allow_mixed_commits,
                         ) and not quick:
                             log.info("skip (done): %s", key)
                             continue

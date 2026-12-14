@@ -235,7 +235,7 @@ def _train_subprocess(payload: dict) -> dict:
 
 def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
               processed_dir=None, run_root=None, allow_untuned=False, parallel=1,
-              allow_failed_trials=False):
+              allow_failed_trials=False, allow_mixed_commits=False):
     import train as trainmod
 
     done = agg.completed_cells(run_root)
@@ -252,7 +252,8 @@ def run_cells(cells, hpo, quick, allow_dirty, status, log, splits_dir=None,
         if agg.cell_is_done(done, key, git_commit=head,
                             manifest_sha256=datamod.manifest_sha256(ds, regime,
                                                                     splits_dir),
-                            params_hash=agg.params_hash(resolved)) and not quick:
+                            params_hash=agg.params_hash(resolved),
+                            ignore_commit=allow_mixed_commits) and not quick:
             log.info("skip (done): %s", key)
             status["skipped"].append(list(key))
             continue
@@ -546,7 +547,8 @@ def main(argv=None) -> int:
             "for a deliberately throw-away grid.")
 
     kw = dict(allow_untuned=a.allow_untuned, parallel=a.parallel,
-              allow_failed_trials=a.allow_failed_trials)
+              allow_failed_trials=a.allow_failed_trials,
+              allow_mixed_commits=a.allow_mixed_commits)
     if "cheap" in a.blocks:
         run_cells(plan_main_grid(a.datasets, CHEAP, a.regimes, a.splits_dir),
                   hpo, a.quick, a.allow_dirty, status, log, a.splits_dir,
@@ -577,7 +579,8 @@ def main(argv=None) -> int:
         a5_control.run_block(a5cfg, a.datasets, a.quick, a.allow_dirty, hpo,
                              a.splits_dir, a.processed_dir, a.run_root,
                              allow_untuned=a.allow_untuned, parallel=a.parallel,
-                             allow_failed_trials=a.allow_failed_trials)
+                             allow_failed_trials=a.allow_failed_trials,
+                             allow_mixed_commits=a.allow_mixed_commits)
         a5_control.decompose(a5cfg, a.datasets, a.run_root, a.splits_dir)
 
     if "r6" in a.blocks:

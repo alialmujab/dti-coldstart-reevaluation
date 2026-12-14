@@ -453,6 +453,45 @@ def test_resume_key_is_provenance_aware(tmp_path):
     assert prov["commits"] == ["a" * 40] and prov["n_runs"] == 1
 
 
+def test_allow_mixed_commits_reaches_the_resume_index(tmp_path):
+    """`--allow-mixed-commits` was half a flag: the gate let the batch start, then the
+    resume index still called every run from the previous commit stale, so the runner
+    silently RETRAINED the block. Measured 2026-12-14: an aggregation-only commit (G5)
+    moved HEAD and `--blocks kiba_deep --allow-mixed-commits` began redoing kiba/random
+    -- 30 runs, ~9 GPU h, for 5 wanted -- leaving two runs of one cell at two commits.
+
+    What must stay true: the commit may be waived, the SPLIT and the HYPERPARAMETERS
+    never -- those decide the numbers.
+    """
+    import inspect
+
+    root = tmp_path / "runs"
+    _write_run(root, "r1", commit="a" * 40, params={"hidden": 512})
+    done = agg.completed_cells(root)
+    key = ("davis", "random", 0, "M3_mlp", None)
+    ph = agg.params_hash({"hidden": 512})
+
+    # the whole point: another commit, same inputs -> done when the flag is set
+    assert not agg.cell_is_done(done, key, git_commit="b" * 40)
+    assert agg.cell_is_done(done, key, git_commit="b" * 40, ignore_commit=True)
+    # ... and the two checks that bear on the numbers are NOT waived by it
+    assert not agg.cell_is_done(done, key, git_commit="b" * 40, ignore_commit=True,
+                                params_hash="deadbeef")
+    assert not agg.cell_is_done(done, key, git_commit="b" * 40, ignore_commit=True,
+                                manifest_sha256="deadbeef")
+    assert agg.cell_is_done(done, key, git_commit="b" * 40, ignore_commit=True,
+                            params_hash=ph)
+
+    # the flag must actually be wired from the CLI to both runners, or the above is moot
+    for fn in (run_all.run_cells,):
+        assert "allow_mixed_commits" in inspect.signature(fn).parameters
+    src = (utils.REPO_ROOT / "src" / "run_all.py").read_text(encoding="utf-8")
+    assert "allow_mixed_commits=a.allow_mixed_commits" in src
+    assert "ignore_commit=allow_mixed_commits" in src
+    a5src = (utils.REPO_ROOT / "src" / "a5_control.py").read_text(encoding="utf-8")
+    assert "ignore_commit=allow_mixed_commits" in a5src
+
+
 def test_measurement_runs_are_never_aggregated(tmp_path):
     root = tmp_path / "runs"
     _write_run(root, "kiba_coldtarget_f0_M2_graphdta_20261208_x_MEASURE")

@@ -238,14 +238,31 @@ def completed_cells(run_root: Path | None = None) -> dict:
 
 def cell_is_done(done: dict, key: tuple, git_commit: str | None = None,
                  manifest_sha256: str | None = None,
-                 params_hash: str | None = None) -> bool:
-    """A cell counts as done only if its provenance still matches (MAJOR-2)."""
+                 params_hash: str | None = None,
+                 ignore_commit: bool = False) -> bool:
+    """A cell counts as done only if its provenance still matches (MAJOR-2).
+
+    `ignore_commit` is what `--allow-mixed-commits` means for the resume index, and
+    without it that flag was half a flag: the mixed-commit GATE let the batch start,
+    then this check called every run from the previous commit stale and the runner
+    silently retrained the whole block. Measured on 2026-12-14: committing an
+    aggregation-only fix (G5) moved HEAD, and `--blocks kiba_deep
+    --allow-mixed-commits` began retraining kiba/random -- 30 runs, about 9 GPU h --
+    when 5 were wanted, and left duplicate runs of the same cell at two commits, which
+    is itself a provenance hazard. The two checks that bear on the NUMBERS,
+    `manifest_sha256` (the split) and `params_hash` (the hyperparameters), are never
+    relaxed, so a run whose inputs changed is still redone. The caller is responsible
+    for having verified that the commits differ in nothing that affects training; the
+    per-row `git_commit` and the grid's `n_commits` keep that auditable afterwards.
+    """
     rec = done.get(tuple(key))
     if rec is None:
         return False
-    for want, got in ((git_commit, rec.get("git_commit")),
-                      (manifest_sha256, rec.get("manifest_sha256")),
-                      (params_hash, rec.get("params_hash"))):
+    checks = [(manifest_sha256, rec.get("manifest_sha256")),
+              (params_hash, rec.get("params_hash"))]
+    if not ignore_commit:
+        checks.append((git_commit, rec.get("git_commit")))
+    for want, got in checks:
         if want is not None and got is not None and want != got:
             return False
     return True
