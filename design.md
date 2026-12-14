@@ -5,10 +5,26 @@
 - **Locked title / scope:** `projects/dti-deep-learning/profile.md` § `Title`, § `Locked scope`
 - **Inputs read:** `researcher-profile.md`, `profile.md`, `literature.md` (94 refs), `reports/contested-refs.md`, `templates/cs-experiment-checklist.md`
 - **Status:** protocol approved by the researcher 2026-12-05 (`profile.md` § Protocol approval). **Revision 4 (2026-12-08) raises the HPO trial budget, adds an early-stopping floor, and re-estimates the total from measured per-epoch times: the budget decision in § 13 item 14 blocks the HPO block and the main grid.** The § 9.0.3 timing gate must run first; it costs ≈ 15 min.
+- **Revision 8 (2026-12-14) — the grid is complete and five audits deep.** Four rulings taken *after* reading the results, each with its admissibility stated: the R6 comparability block is re-specified and must be re-run (§ 10.2), § 8.4.2 condition 2 is reworded to G5's vocabulary and `src/a5_control.py` must change to match (§ 8.4.2 cond. 2, J2), the `ν_share` gate gains a sixth condition (§ 8.4.2 cond. 6, J3), and § 11.4's Lacuna claim is corrected (J6). **Open items requiring the researcher: the R6 re-run as specified in § 10.2 item 4, and the 4 → 20-run strengthening of § 10.2 item 7.**
 
 ---
 
 ## Changelog
+
+### Revision 8 — 2026-12-14 (`experiment-designer`) — rulings taken **after** the grid was read: what R6 has to be, and what "quarantined" means inside § 8.4.2
+
+> **Admissibility rule I am holding myself to in this revision.** Every change below was decided *after* the completed grid, `reports/results-audit.md` (round 5) and `reports/results-analysis.md` (rewritten for the corrected grid) had been read. Three of the six are therefore protocol changes made with results in view, which is the thing this document spends revisions 5 and 6 forbidding. Each one is therefore stated with four things attached, and a change that cannot answer all four is not admissible however sensible it looks: **(a)** what triggered it; **(b)** whether that trigger is outcome-dependent (the value of a number) or mechanical (a diagnostic fixed in advance, such as epochs run, best epoch, a sign, a fold count); **(c)** whether it is applied to **every** member of its class or only to the member that failed; **(d)** the direction in which it can move a published number. The three substantive changes (J1, J2, J3) are triggered by mechanical diagnostics, applied class-wide, and two of them can only *remove* or *add* numbers in a direction stated below. Nothing here touches the § 7.3.1 primary family, α, the primary metric, the splits, or any of the 36 primary tests.
+
+| # | Change | Decision and basis |
+|---|---|---|
+| **J1** | **The R6 comparability block is re-specified and must be re-run for all four cells (§ 10 risk R6 rewritten, new § 10.2, § 12 step 10 rewritten).** R6 runs keep the publishers' split files and the publishers' untuned hyperparameter centres, and are now trained on a **fixed budget of `max_epochs = 150` with validation-based early stopping disabled** (`min_epochs`/patience inoperative), retaining the best-validation checkpoint exactly as before. Both the existing patience-stopped figures and the new fixed-budget figures are printed. **Neither of the two options I was offered is adopted:** substituting our HPO-selected configuration is refused (it imports hyperparameters selected on validation pairs that *overlap the published test fold*, § 10.2 item 2 — a selection leak into the only row the paper calls comparable), and "keep it and state it cannot discriminate" is refused as a final answer (it leaves risk R6 undischarged in the one cell where § 11.2 shows we have no retrieved literature value either). | **(a)** trigger: KIBA `M2_graphdta` selected best epoch 23 of 38 with the training loss still falling, against 94–121 epochs (best 79–106) for the same architecture on our own KIBA random folds. **(b)** mechanical: epochs run, best epoch, `train_mse_still_falling` — the same diagnostic class § 6.5 declared ("if a cell still stops at the floor with its training loss descending, the diagnostic flags of § 8.4 catch it"), not the value 0.5915. **(c)** applied to **all four** R6 runs including the three that converged and whose current numbers flatter us. **(d)** it is **weakly dominant in convergence**: with the same best-on-validation selection rule and a strictly longer trajectory, the selected checkpoint's validation MSE can only be equal or lower, so the change cannot be a device for stopping a run at a convenient place. The published R6 figures may move, most likely **toward** the literature regime, which is the direction that flatters our implementation — that direction is stated in § 10.2 item 6 and both figure sets are printed so a reader can see exactly what the change bought |
+| **J2** | **§ 8.4.2 condition 2 is reworded to say "majority-quarantined" where it said "quarantined", and is split into (a) parent cell, (b) A5 COLD arm's own cell, (c) criterion-2 flags.** `src/a5_control.py`'s reading ("the parent main-grid cold cell has **any** flagged fold") is **wrong and must be changed**: it is stricter than this document, and stricter in a way that contradicts G5. | Within revision 6, G5 *defines* the vocabulary: minority-flagged ⇒ "publishes the all-folds mean plus the flag count"; majority ⇒ "**no mean at all** — the cell is quarantined entirely". Condition 2 was written in the same revision and must be read with that definition. The substantive reason is in § 8.4.2 itself: condition 2 is the **cell-level** check that *there is a published collapse to decompose*, while the fold-level "is this arm a model?" protection is condition 1, measured per arm per fold **on `E(k)`** — the set each arm is scored on, which is the whole lesson of A3-C3. "Any flagged fold" would withhold the decomposition of a gap the main table publishes, and would do so on the basis of flags computed on a *different* set (the parent's validation folds) for runs that are in part *different runs* (on Davis the A5 COLD arm is retrained at `N*`). **Direction: the correction can only ever *add* `ν_share` rows, never remove one. It adds none today** — the only affected row, `davis/C1/M3_mlp`, stays suppressed by condition 1 (fold 2 floor ratio 1.102820) and by new clause (b) |
+| **J3** | **§ 8.4.2 gains a sixth condition: the share is not reported where `δ < 0` at the point estimate** (`nu_share_suppressed_reason = "delta_negative_share_not_defined"`), with `ν`, `δ`, `T_E` and the raw ratio still printed in absolute units. `results-analyst`'s remedy for audit M2 is **upheld and written into the gate** rather than left as a reporting convention. | A ratio `ν/T_E > 1` with a negative remainder is not a share of anything; § 8.2.2 already prescribes exactly this remedy ("otherwise report `ν` and `δ` in absolute units and no ratio") for the neighbouring case, so this is the design's own remedy applied to a case the five conditions failed to enumerate. **(b)** the trigger is a **sign**, not a magnitude. **(c)** evaluated on all 16 pooled rows, not the two where it bites. **(d)** it **removes** two published numbers (`davis/C2/C1b_rf_ecfp_aac` 1.0319, `kiba/C1/M3_mlp` 1.0244) and adds none. It is a condition and not a convention because the gate is the single place where the share's definedness is adjudicated and the only place that emits a machine-checkable suppression reason; a convention lives in prose and is lost at the next re-aggregation. The analyst's weaker companion flag (δ's BCa interval contains 0 ⇒ publish **with** a note) is kept as a **reporting requirement, not a condition**, and the asymmetry is deliberate: a point ratio above 1 is *undefined as a share*, whereas an interval touching 0 is *uncertainty about the complement* — the first is an arithmetic fact, the second a statistical one |
+| **J4** | **§ 8.4.1's required-response item 3 is harmonised with G5**: a **majority-quarantined** cell is excluded from every A5 decomposition; a minority-flagged cell is not excluded but carries its flag sentence into every A5 caption. | Item 3 was written in revision 4, when "flagged" and "deleted" were the same thing, and G5 (revision 6) split them without rewriting it. Read literally against G5 it contradicted condition 2 — which is precisely the disagreement the fifth audit and the analyst both reported. One vocabulary, one rule |
+| **J5** | **§ 7.3.3's secondary control family is confirmed as pre-registered and pinned to MSE.** The 36 comparisons (`M1/M2/M3` vs `C1a_rf_ecfp`, 18; vs `C3_target_only`, 18) are exactly the family enumerated in revision 5 (F4, 2026-12-08), before any grid run. Running them on 2026-12-14 rather than in the first analysis is a **late execution of a pre-registered family, not a post-hoc family** — but three things must be disclosed in the Methods, listed in § 7.3.3 | Pre-registration is about when *membership* was fixed, not when the arithmetic was done. Membership was fixed by an explicit generating rule, all 36 were computed together, none was added or dropped, and the result **contradicts** the literature claim the paper leans on (§ 4 of `results-analysis.md`) — which is evidence against selection rather than for it. The metric is pinned to MSE for the same reason § 7.3.1 pins it: an unpinned metric turns 36 comparisons into 144 |
+| **J6** | **§ 11.4 rewritten.** The claim "Lacuna's curated benchmark graph contains no Davis/KIBA drug–target-affinity cohort" is **no longer true** and is replaced by what was verified on 2026-12-14 (re-verified independently by me, not taken from the analyst's report). The *consequence* — no Lacuna number may be printed as a comparison row — is unchanged, and now rests on protocol mismatch rather than on absence | § 11.2 and § 11.3 item 2 are untouched: the original tables must still be read by `citation-verifier` |
+
+**What J1–J6 do not change.** No split, no fold, no metric definition, no member of the § 7.3.1 primary family, no α structure, no effect-size convention, and no number in the main table. J1 changes the four R6 figures (a calibration row that carries no p-value and consumes no α); J3 removes two `ν_share` values; J2 and J4 change no published number today.
 
 ### Revision 7 — 2026-12-11 (`experiment-designer`) — two launch blockers, both found by *running* rather than reading
 
@@ -617,8 +633,8 @@ The count is unchanged from the approved 36, so the α structure the researcher 
 |---|---|---|
 | **Primary** | the 36 tests of § 7.3.1, on **MSE**, via the § 7.1 grouped bootstrap | **consumes α**: Holm within cell (6), BH across all 36 |
 | Secondary | the same 36 comparisons on **CI, Pearson, Spearman, Kendall τ-b** | reported with BCa CIs and effect sizes; **no α**; described as "supporting", never as "significant" |
-| Secondary | `M1/M2/M3` vs **`C3_target_only`** (6 cells × 3 = 18) | no α |
-| Secondary | `M1/M2/M3` vs **`C1a_rf_ecfp`** (18) — the #39-analogous comparison | no α |
+| Secondary | `M1/M2/M3` vs **`C3_target_only`** (6 cells × 3 = 18), **on MSE** (revision 8, J5) | no α |
+| Secondary | `M1/M2/M3` vs **`C1a_rf_ecfp`** (18), **on MSE** (revision 8, J5) — the #39-analogous comparison | no α |
 | Secondary | `M1/M2/M3` and all controls vs **`Z1_constant`** and **`Z2_nn_copy`** (§ 8.3) | no α. **But note:** the `Z1` comparison is *not* a hypothesis test in this paper — failing to beat `Z1` on validation is a **training failure** under § 8.4.1, handled there, not here |
 | Secondary | between-regime degradations `Δ_MSE`, `R_CI` (§ 7.4) | no α; these are **descriptive effect sizes**, and § 7.4's `R_CI` remains the paper's headline number |
 | Secondary | the A5 decomposition `ν`, `δ`, `T_E` (§ 8.2.2) | no α, and gated by § 8.4.2 |
@@ -626,6 +642,14 @@ The count is unchanged from the approved 36, so the α structure the researcher 
 | Secondary | RQ5 rank-stability τ (§ 7.5) | no α |
 
 **No test outside this table may be reported with a p-value.** If a reviewer asks for one, it is run, reported as **post-hoc and exploratory**, and labelled so in the response letter — never folded into the 36.
+
+**The secondary control family, confirmed and pinned (revision 8, J5).** The two `C1a`/`C3` rows above constitute **36 comparisons** (2 controls × 3 models × 6 cells). That family is the one enumerated here in revision 5 (F4, 2026-12-08), **before any grid run existed**; it was computed in full on 2026-12-14, after the first analysis had omitted it. **Late execution of a pre-registered family is not a post-hoc family**, because pre-registration constrains when *membership* was fixed, not when the arithmetic was done — and membership here is fixed by a generating rule a reader can rebuild, as for the primary 36. Three facts make the claim checkable rather than asserted, and **all three must appear in the Methods or the supplement**:
+
+1. **All 36 were computed together and reported irrespective of outcome.** No member was added, dropped, or substituted between revision 5 and execution. A reader may verify the count against this table.
+2. **The metric is MSE**, pinned here for the same reason § 7.3.1 pins it: with four metrics these 36 would be 144, and a secondary family whose metric is chosen after the fact is a selection even when it consumes no α. The same comparisons on CI, Pearson, Spearman and τ-b remain available as descriptive columns and must never be presented as a test.
+3. **The outcome contradicted the expectation the paper leans on** — `C1a_rf_ecfp` does not beat the deep models under cold-drug on either benchmark (`reports/results-analysis.md` § 4). This is disclosed in the same paragraph as the family's late execution, because a pre-registered family that ran late and then *supported* the authors would deserve more suspicion than one that ran late and refuted them.
+
+These 36 carry **BCa intervals and effect sizes, no α correction, and no significance language**, exactly as the table above states. They may not be promoted into the primary family, and the primary family's count stays 36.
 
 ### 7.4 Effect size (no p-value stands alone)
 
@@ -852,7 +876,9 @@ The exemption is **narrow by design**: criterion 2 still applies to WARM, becaus
 
 **Averaging the surviving folds is forbidden.** It filters on a criterion correlated with the outcome, and the audit measured the damage: a 5-fold cell with folds 0 and 2 flagged published `mse_mean = 0.5000` where the honest five-fold mean was **0.6600** — a **24 % optimistic bias**. For the A5 decomposition the suppression stays at **fold** level (each fold's `ν`/`δ` is its own quantity), with the cell-level parent check carried by § 8.4.2 condition 2.
 
-**Required response to a flagged cell**, in order: (1) it is re-run under § 6.5's epoch floor; (2) if it still fails, the full `B`-trial HPO study for that cell is inspected and the number of trials that also failed is reported; (3) it is excluded from every A5 decomposition. A single failed configuration is a failed configuration — nothing more.
+**Required response to a flagged cell**, in order: (1) it is re-run under § 6.5's epoch floor; (2) if it still fails, the full `B`-trial HPO study for that cell is inspected and the number of trials that also failed is reported; (3) *(harmonised with G5 in revision 8, J4)* **a majority-quarantined cell is excluded from every A5 decomposition**, as either the parent cold cell or the A5 COLD arm's own cell (§ 8.4.2 condition 2, clauses (a) and (b)); a **minority-flagged** cell is **not** excluded — it publishes a mean, so there is a published collapse to decompose — but its flag sentence travels with every `ν`, `δ` and `ν_share` derived from it. A single failed configuration is a failed configuration — nothing more.
+
+> **Why item 3 was amended (revision 8).** It was written in revision 4, when "flagged" and "deleted from the main table" were the same thing; G5 (revision 6) separated them and did not rewrite it, so read literally against G5 it contradicted § 8.4.2 condition 2 for a minority-flagged parent — which is exactly the disagreement the fifth audit and `results-analyst` independently reported. The vocabulary is now single: **flagged** is a per-fold fact, **minority-flagged** is a cell that publishes with a flag count, **majority-quarantined** is a cell that publishes no mean. Only the last one blocks anything.
 
 **The task-level claim** ("the cold task may be near-unlearnable at this scale", § 8.4's last row) may be made **only** when all five hold, and the paper must list them:
 
@@ -868,13 +894,35 @@ The exemption is **narrow by design**: criterion 2 still applies to WARM, becaus
 
 The verification runs produced `ν_share = 0.8696` with the **COLD arm at MSE 1.1684 against a constant-predictor floor of 1.1032 on the same `E(k)`**. The numerator of that share was therefore *(a model that fails to beat the mean)* − *(a model that beats it)*: it measured a training failure, not entity novelty, and publishing it would have been an invented finding with a real number attached.
 
-**Gate — five conditions as of revision 6.** `ν_share` is computed and reported **only if all** of the following hold for the `(dataset, control, fold, setting)` row; otherwise `nu_share` is written as `null` with `nu_share_suppressed_reason`, and `ν` and `δ` are reported in absolute units only:
+**Gate — six conditions as of revision 8.** `ν_share` is computed and reported **only if all** of the following hold for the `(dataset, control, fold, setting)` row; otherwise `nu_share` is written as `null` with `nu_share_suppressed_reason`, and `ν` and `δ` are reported in absolute units only:
 
 1. `mse_cold_E`, `mse_warm_E` **and** `mse_full_E` each beat the constant-predictor MSE on `E(k)` (`ŷ = mean(y_train)` of the respective arm) **by at least the § 8.4.1 margin of 1 %** — i.e. `mse_arm_E < const_floor_E · 0.99`, with `floor_ratio_E` printed per arm. *(Revision 6: the margin is inherited from § 8.4.1 so that the two gates cannot disagree about what "beats the floor" means — the class of defect A3-C3 belonged to.)* **This is the arm-level "is it a model?" test, and for the WARM arm it is the only one** (§ 8.4.1 scope table).
-2. *(rewritten in revision 6, G2)* **The parent main-grid cold cell** for this `(dataset, setting)` — i.e. the cell of the regime the control is built from, `colddrug` for C1 and `coldtarget` for C2 — **is not quarantined under § 8.4.1**, *and* no A5 arm of this row is flagged by § 8.4.1 **criterion 2** (`best_epoch == 1` ∧ training loss still falling). The old wording ("all three arms pass § 8.4.1") is **withdrawn**: it applied a cold-validation floor test to the WARM arm, which § 8.2.3 deliberately mismatched, and thereby made this gate unsatisfiable whenever the cold regime was hard — the only case in which A5 is interesting (A3-C3).
+2. *(rewritten in revision 6, G2; re-worded in revision 8, J2, to use G5's vocabulary)* **All three of the following hold:**
+
+   **(a) the parent main-grid cold cell** for this `(dataset, setting)` — i.e. the cell of the regime the control is built from, `colddrug` for C1 and `coldtarget` for C2 — **publishes a mean under § 8.4.1's granularity rule, i.e. it is not *majority*-quarantined**. A **minority-flagged** parent (1 … ⌊n/2⌋ folds flagged) satisfies this clause, and the row then carries the parent's flag sentence ("k of n folds did not beat the training mean on validation", with the folds named) in **every** table cell, caption and sentence that shows its `ν_share`;
+
+   **(b) the A5 COLD arm's own cell** for this row — its `n_folds` A5 folds, judged by the same § 8.4.1 granularity rule — **is likewise not majority-quarantined**; and
+
+   **(c) no A5 arm of this row is flagged by § 8.4.1 criterion 2** (`best_epoch == 1` ∧ training loss still falling).
+
+   **"Quarantined" in this condition means § 8.4.1's majority row, and nothing else.** "The parent has **any** flagged fold" is explicitly **not** the trigger, and an implementation that uses `.any()` here is non-compliant (`src/a5_control.py` as of 2026-12-14 is; see the revision-8 changelog, J2). Three reasons, in order of weight:
+   - **Condition 2 is a cell-level existence check, not a fold-level validity check.** What it protects against is decomposing a collapse that the paper does not publish: if the parent publishes no mean at all, the A5 block would become the only cold number in print for that `(dataset, setting)` and would smuggle a withheld result back in through the side door. That failure mode binds exactly at the "publishes no mean" boundary — the majority row — and nowhere else.
+   - **The fold-level protection the decomposition actually needs is condition 1**, which tests each arm against the constant-predictor floor **on `E(k)`**, the set that arm is scored on. Importing the parent's *validation*-fold flags as a fold-level veto is the error class A3-C3: judging an arm on a set it is not evaluated on.
+   - **The parent's flags are not even commensurable with the A5 folds.** The parent has `n = 5` folds and the A5 row has `n_folds = 3`; on Davis the A5 COLD arm is a *different run*, retrained at `N*`, and on KIBA it is the main-grid run restricted to `E(k)`. A per-fold veto across that mapping is not defined, which is why clause (b) judges the COLD arm on **its own** cell instead.
+
+   **Direction of this re-wording (revision 8, J2):** relative to the `.any()` implementation it can only ever **add** `ν_share` rows, never remove one. **It adds none on the current grid:** the single affected row, `davis/C1/M3_mlp`, remains suppressed by condition 1 (fold 2 floor ratio 1.102820) and by clause (b), since `davis/a5-C1 cold M3_mlp` is itself majority-quarantined at 2 of 3 folds. The re-wording is therefore a compliance fix, not a result change — but it must still be implemented and re-run, because the next re-aggregation must not depend on which of two rules the code happens to encode.
+
+   The revision-4 wording ("all three arms pass § 8.4.1") remains **withdrawn**: it applied a cold-validation floor test to the WARM arm, which § 8.2.3 deliberately mismatched, and thereby made this gate unsatisfiable whenever the cold regime was hard — the only case in which A5 is interesting (A3-C3).
 3. `T_E` is bounded away from zero by its grouped-bootstrap **BCa** interval (§ 8.2.2, § 7.1). **A percentile interval does not license this condition** (revision 6, G6): if BCa is unavailable or falls back, the gate returns `passes = False` with `reason = "bca_unavailable_percentile_only"`, and the percentile interval is reported descriptively only. `src/stats.py` now exists and implements this.
 4. `identity_residual < 1e-9` (§ 8.5.5).
 5. *(new in revision 6, G6)* **`n_units ≥ 30`**, where `n_units` is the number of independent resampling clusters (held-out grouping entities) available to the `T_E` bootstrap in that fold. Below 30 the BCa corrections are outside the regime where they are a refinement rather than a guess, and the gate fails with `reason = "n_units_below_30"`.
+6. *(new in revision 8, J3 — `results-analyst`'s remedy for audit M2, upheld and promoted from a reporting convention to a gate condition)* **`δ ≥ 0` at the point estimate.** Where `δ < 0` the WARM arm scored *worse* than the FULL arm on the same `E(k)`, so `ν > T_E`, the ratio exceeds 1 and its complement is negative: it is not a share of anything. The gate fails with `reason = "delta_negative_share_not_defined"`, and `ν`, `δ`, `T_E` **and the raw ratio** are all still printed in absolute units with their BCa intervals — nothing is hidden, only the reading of the ratio as a percentage is withheld.
+
+   **Why a condition rather than a convention.** This gate is the one place where the share's definedness is adjudicated and the only place that emits a machine-checkable `nu_share_suppressed_reason`; a convention stated in prose is lost at the next re-aggregation. The trigger is a **sign**, not a magnitude, so it cannot be tuned after the fact, and it is evaluated on **all 16** pooled rows rather than on the two where it bites.
+
+   **A weaker companion flag that does *not* suppress.** Where `δ`'s BCa interval **contains 0** the share **is** published, with the note that its complement is not measurably positive (on the current grid: `davis/C1/C1b` 0.9390 [0.8593, 1.0078]; `davis/C2/M1` 0.9428 [0.7949, 1.0743]; `kiba/C2/C1b` 0.9710 [0.9423, 1.0044]). The asymmetry between condition 6 and this flag is deliberate: a point ratio above 1 is **undefined as a share** (an arithmetic fact about the quantity), while an interval touching 0 is **uncertainty about the complement** (a statistical fact about the estimate). The first must remove the number; the second must annotate it.
+
+   **Direction (revision 8):** condition 6 **removes** two previously published numbers — `davis/C2/C1b_rf_ecfp_aac` 1.0319 and `kiba/C1/M3_mlp` 1.0244 — and adds none.
 
 **Why 30, and what it costs us (revision 6, G6/G7).** BCa's bias (`z₀`) and acceleration (`a`) corrections are first-order asymptotic in the number of *independent* units; the working floor for a cluster bootstrap is 30–50. The measured diagnostic at `n_units = 14` (Davis cold-drug) is decisive: percentile `[0.3476, 1.0393]` vs BCa `[0.3901, 1.1156]` — the correction shifts **both** ends by ≈ 0.04–0.08 on an estimate of 0.66, i.e. ~10 % of the estimate, and a resample there contains a median of only **9 distinct** clusters. A correction of that size at that sample size is not a refinement.
 
@@ -1166,7 +1214,7 @@ experiment/runs/<run-id>/
 | **R3** | **Our CI differs from the originals' CI** by convention | our replicated random-split CI diverges from the literature values in § 11 by more than ~0.01 at matching MSE | (a) the definition and its tie policy are pinned and printed in the Methods (§ 1.3); (b) Kendall τ-b is reported alongside as a convention-free ranking metric; (c) R6's calibration run on the published 6-fold split localises whether the divergence is the metric or the model; (d) if an alternative convention (tied labels counted in `Z`) reproduces the published value, report **both** CI variants in a supplementary column rather than switching silently |
 | **R4** | **KIBA RF too slow or RAM-hungry** | > 45 min/run or memory pressure | `uint8` fingerprints; `n_jobs = 5` (not 10, to leave cores for the GPU feeder); cap `n_estimators ≤ 300` on KIBA (already reflected in § 6's space); `max_features = 'sqrt'`. If still infeasible, substituting `ExtraTreesRegressor` or `HistGradientBoostingRegressor` would **deviate from the locked scope** and requires approval (§ 13 item 6) |
 | **R5** | **Davis cold-drug variance is still huge** with 5 folds of ~14 drugs | fold-level SD comparable to the mean effect | Report **all five fold values individually**, never mean ± SD alone. Primary inference is the drug-level grouped bootstrap (§ 7.1), which handles this correctly. Escalation if the researcher approves: `GroupKFold(10)` on Davis cold-drug for M1/M2/C1 only (+ ≈ 1.2 GPU h) |
-| **R6** | **Our re-implementations are simply weaker than the originals**, making any "collapse" claim unsafe | our random-split MSE is far from § 11's reference values | Pre-planned **calibration replication**: train M1 and M2 once per dataset on the DeepDTA release's **own published 6-fold split** (4 runs, ≈ 43 min) and print the result beside the literature numbers. If we land in the right regime, the collapse claims rest on a credible implementation; if we do not, we report the gap honestly before interpreting anything else. **This table goes in the paper, not just in the supplement** |
+| **R6** | **Our re-implementations are simply weaker than the originals**, making any "collapse" claim unsafe | our random-split MSE is far from § 11's reference values | Pre-planned **calibration replication**: train M1 and M2 once per dataset on the DeepDTA release's **own published 6-fold split** and print the result beside the literature numbers. If we land in the right regime, the collapse claims rest on a credible implementation; if we do not, we report the gap honestly before interpreting anything else. **This table goes in the paper, not just in the supplement.** ⚠️ **Revision 8 (J1): the execution rule is re-specified in § 10.2 — fixed 150-epoch budget, early stopping disabled, publishers' untuned centres kept, all four runs re-run, both the old and the new figures printed.** The "4 runs, ≈ 43 min" estimate is superseded by § 10.2 item 7 |
 | **R7** | **A split bug produces a suspiciously good cold-start result** | cold-start ≈ random for some setting | The § 4.1 assertions run before training and abort on violation; additionally the § 5.3 similarity distributions are inspected — a cold split whose test-drug NN-Tanimoto distribution looks like the random split's is a bug, not a finding |
 | **R9** | **A5 matching is infeasible on a fold** (an assertion in § 8.5.3 cannot be made `true`) | `src/a5_control.py --dry-run` reports `PAIR_COUNT_MATCH_COLD_WARM_EXACT = false` on a fold where § 8.2.4 predicts `true`, or `|E(k)| < eval_pairs_min` | Order of fallbacks, all configurable and all requiring disclosure: (a) raise `cold_arm_reuse_tolerance_frac` only to a value that is *reported*; (b) switch that dataset to `match_train_pairs: "exact_by_extra_entities"` and name the diversity mismatch in the caption; (c) if `|E(k)|` is too small, set `eval_set_source: "random_subset_of_cold_test"` — which costs a trained FULL arm per cell (**+≈ 5 h GPU, not budgeted**) and must come back to the researcher. **What is never acceptable is reporting `ν` and `δ` from unmatched arms**: that is the defect revision 2 exists to remove |
 | **R10** | **Two split generators write to `data/splits/`** (`src/data_splits.py` from `dataset-curator` vs `src/splits.py` from `ml-engineer`), silently breaking the "folds identical across all settings" guarantee of § 4.3 | both files exist; `data-card.md` § 9 flags the collision | **`src/data_splits.py` is authoritative** for the six main manifests and **`src/a5_control.py` is authoritative** for the four A5 manifests; `src/splits.py` must be deleted or renamed to `src/_unused_splits.py` before any training run, and `MANIFEST.sha256` must be verified at the start of every run (§ 4.4). This is an orchestrator-level decision recorded here so it is not lost |
@@ -1242,6 +1290,160 @@ cell. The pooled value over all 42 real studies is **0.2972**, and it varies by 
 late, so ASHA keeps more alive). This affected the *estimate* of the tuning block only,
 which is now spent; it changes no result. It is recorded because § 9.0 quotes 0.2450.
 
+### 10.2 The R6 comparability block — what it is, what broke, and the ruling (new in revision 8, J1)
+
+**The defect, stated as a defect of this document and not of the run.** As executed, the
+four R6 runs are compliant with every clause of this protocol: `max_epochs 150`,
+`patience 15`, the § 6.5 floor of 30, best-validation checkpoint. KIBA `M2_graphdta`
+stopped at epoch 38 having selected epoch 23 — i.e. patience fired 15 epochs after its
+last improvement, exactly as specified — while the same architecture on our own KIBA
+random folds runs **94–121 epochs with best epochs 79–106**. The run is therefore
+*correct and useless*: it cannot discriminate "our GraphDTA re-implementation on KIBA is
+weak" from "this one run stopped before it converged", which is the only question § 10
+risk R6 asks it to answer. **What is missing is a convergence precondition on a
+calibration row, and that omission is mine.** A validation-based stopping rule tuned for
+a 5-fold grid, applied to a single untuned run on one fold, does not guarantee the
+convergence that a calibration statement presupposes; nothing in revisions 1–7 required
+it to.
+
+**1. What R6 is comparable *in*, precisely.** § 11.3 item 3 grounds the comparability
+claim on one thing and one thing only: *"it uses the publishers' own split files"*.
+Nowhere does this document claim that R6 reproduces the publishers' **training
+schedule** — and as executed it does not and never did: `src/calibrate_r6.py` spends one
+of the five published training folds on validation (its docstring says so, and says the
+paper must say so), and the epoch budget, patience, floor, batch size, AMP policy and
+checkpoint rule are **ours**. R6 has always been *the publishers' splits + the
+publishers' untuned hyperparameter centres + our training machinery*. Any ruling must
+start from that fact rather than from the idea that a publishers' schedule is being
+preserved and could be violated.
+
+**2. Why substituting our HPO-selected configuration is refused.** This is the analyst's
+proposal and it is the wrong fix, for a reason stronger than "it stops being a
+comparability row":
+
+- **It leaks model selection into the R6 test fold.** The `kiba_random_M2_graphdta` study
+  selects on the **validation fold of our own random split**, which is a random subset of
+  the same ~118k pairs. The published test fold is also a subset of those pairs, drawn
+  independently of our folds, so the two **overlap**. Hyperparameters chosen on pairs that
+  sit inside the evaluation set of the one row the paper calls "legitimately comparable to
+  the literature" is precisely the defect class this paper exists to audit in others. The
+  magnitude is small (hyperparameter-level, four parameters) but the objection is
+  categorical, and a reviewer of an evaluation-integrity paper will raise it.
+- **It changes the question.** "Our implementation, tuned by us, on their split" answers
+  *can our code reach the published regime if we are allowed to tune*, not *is our
+  untuned re-implementation of the published architecture in the right regime*. The second
+  is the question risk R6 was written for; the first is answered already by the main grid.
+- **It is the only option of the three whose direction is chosen to help us**, and it
+  would be applied because one number came out badly. That is the definition of a
+  result-driven protocol change.
+
+`--use-hpo` stays in `src/calibrate_r6.py` as a debugging switch and **may not be used for
+any published figure**; if it is ever run, the output is labelled a tuned replication, not
+a calibration, and printed in the supplement only.
+
+**3. Why "reproduce the publishers' own schedule" is refused as such.** Superficially this
+is what comparability demands, and it is the option I came closest to adopting. Against
+it:
+
+- It would make two **unretrieved literature facts load-bearing for our protocol**: the
+  epoch budget and stopping rule of Öztürk et al. 2018 and of Nguyen et al. 2021. Those
+  must be read from the papers' own training-setup paragraphs —
+  `[PUBLISHED-SCHEDULE-DEEPDTA: epochs, batch size, stopping rule — read from Öztürk et
+  al. 2018 (10.1093/bioinformatics/bty593) "Experiments"/training setup]` and
+  `[PUBLISHED-SCHEDULE-GRAPHDTA: epochs, batch size, stopping rule — read from Nguyen et
+  al. 2021 (10.1093/bioinformatics/btaa921) training setup]`, both to be retrieved by
+  `citation-verifier` — and § 11.2 already shows that this literature has not yielded even
+  the **numbers** for GraphDTA on KIBA. Building a training path on facts we do not hold
+  is worse than the problem.
+- The two schedules differ from each other, so the four R6 runs would no longer share one
+  rule, and the block would lose its internal comparability as the price of external
+  comparability it cannot verify.
+- It requires a **new, unaudited training path** in `src/train.py` (no floor, no patience,
+  foreign batch size), five audit rounds after the last code review.
+
+**4. The ruling.** All four R6 runs are re-run under one rule:
+
+| element | R6 as executed (kept and still printed) | **R6 as ruled (revision 8)** |
+|---|---|---|
+| split files | publishers' `train_fold_setting1.txt` / `test_fold_setting1.txt` | **unchanged** |
+| train / val / test | published folds 1–4 / published fold 5 / published test fold | **unchanged** |
+| hyperparameters | publishers' untuned centres (`params_source = "default"`) | **unchanged** — `--use-hpo` forbidden for publication |
+| epoch budget | `max_epochs = 150` | **`max_epochs = 150`, consumed in full** |
+| early stopping | patience 15 after a 30-epoch floor | **disabled** (`training.early_stopping_patience` inoperative for the `r6` block only; the § 6.5 floor becomes moot) |
+| checkpoint kept | best validation MSE | **unchanged** — best validation MSE over the whole 150 epochs |
+| runs | 4 (1 fold each) | 4, re-run; see item 7 for the recommended strengthening |
+| reporting | — | **both figure sets printed side by side**, with `best_epoch` and `epochs_run` in the same table |
+
+**5. Why this is admissible although it was decided after seeing a result.** It is a
+protocol change made with results in view, and the four admissibility questions of the
+revision-8 preamble are answered as follows:
+
+- **Trigger: mechanical, not outcome-dependent.** `epochs_run = 38`, `best_epoch = 23`,
+  `train_mse_still_falling = true`, against 94–121/79–106 for the same architecture on our
+  own folds. Not one of those is the *value* 0.5914612. § 6.5 declared this diagnostic
+  class in advance, in its own closing sentence.
+- **Applied to the whole class.** All four R6 runs, including the three that converged
+  (Davis M1 44/59, Davis M2 85/100, KIBA M1 58/73) and whose current figures flatter the
+  implementation. A rule applied only to the run that failed would be selection.
+- **Weakly dominant in convergence, so it cannot be a device.** The patience-stopped
+  trajectory is a *prefix* of the fixed-budget trajectory under the same seed and the same
+  best-on-validation selection rule, so the selected checkpoint's **validation** MSE can
+  only be equal or lower. The change can only make a run more converged, never less, and
+  it cannot be steered toward a convenient stopping point.
+- **It touches nothing pre-registered.** R6 appears nowhere in § 7.3.3, carries no
+  p-value, consumes no α, and enters no table that feeds the 36 primary tests.
+- **Nothing is replaced silently.** The four existing runs stay on disk and in the table
+  beside the new ones — the § 8.5.3 honest-reporting rule ("a flag that cannot be made
+  `true` is written as `false` with the achieved number beside it … never renamed or
+  hidden"), applied to a row rather than a flag. The analyst's "cannot discriminate"
+  sentence therefore survives as the verdict on the *old* row.
+
+**6. Direction of the change in the published numbers, stated plainly.** Test MSE may move
+either way per run, but the expected direction for the under-converged run is
+**downward (better), i.e. closer to the literature regime** — and that is the direction
+that **flatters our implementation and supports the paper's premise** that the collapse
+claims rest on credible re-implementations. That is why items 4–5 above insist on
+class-wide application and on printing both figure sets: the admissibility of this change
+rests on its mechanical trigger and its uniform scope, **not** on its being neutral, and
+the Methods must say so in those words.
+
+**7. Strengthening the row from one run to five — specified, recommended, and subject to
+the researcher's approval.** The audit's criticism of R6 has two halves; the ruling above
+answers "unconverged" and leaves "single, untuned, one fold, one seed" standing. The
+clean strengthening uses the publishers' **own** fold structure rather than inventing one:
+**rotate which of the five published training folds serves as validation** (5 runs per
+dataset × setting, train = the other four, test = the same published test fold every
+time), and report **mean ± SD over the five rotations** plus the per-run `best_epoch` and
+`epochs_run`. This measures exactly the run-to-run variability that produced this
+question, and it removes the "single run" objection without introducing any
+hyperparameter selected on overlapping data. Cost: **20 runs instead of 4** (≈ 20 min each
+at the full 150-epoch budget ⇒ ≈ 6.7 GPU h, against ≈ 1.3 h for 4). Cost is explicitly not
+a consideration for this project (`profile.md`; researcher's standing instruction that
+correctness outranks time), but a 4 → 20 run change is a **scope and budget item**, and
+by system rule 5 and § 13's discipline it is the researcher's decision, not mine.
+**Recommendation: take it.** If it is refused, the four-run version of the ruling in item 4
+stands and the Methods must say: *"each calibration figure is a single run on one
+published fold at the published hyperparameter centre; it bounds the regime, it does not
+estimate it."*
+
+**8. What must be stated in the paper regardless of item 7.** (a) R6 shares the
+publishers' **split files and hyperparameter centres**, not their training schedule, and
+one of the five published training folds is spent on validation rather than selecting on
+the test fold; (b) the figures are untuned; (c) the **literature side of the KIBA
+GraphDTA comparison does not exist yet** — § 11.2 records GraphDTA on KIBA as
+`not retrieved`, and it must be read from Nguyen et al. 2021 Table 2 by
+`citation-verifier`
+(`[LIT-GRAPHDTA-KIBA: MSE, CI — Nguyen et al. 2021, 10.1093/bioinformatics/btaa921,
+Table 2]`), so that row is literature-blocked independently of any re-run; (d) if, at the
+full budget, KIBA GraphDTA still sits far from the published value once it is read, the
+honest conclusion is the one risk R6 already prescribes — *"we report the gap honestly
+before interpreting anything else"* — and every GraphDTA-on-KIBA claim in the main grid
+then carries that calibration caveat in the same paragraph; (e) as a cross-check, and
+**not** as a substitute for R6, our own `kiba/random M2_graphdta` cell trains normally
+(94–121 epochs, best 79–106, MSE 0.167–0.177), which is evidence that the implementation
+is not structurally weak — but it is measured on **our** split and § 11.3 item 1 forbids
+reading it against any published number.
+
 ---
 
 ## 11. Reference numbers from the literature (random split, Davis / KIBA)
@@ -1310,11 +1512,24 @@ Two reporting rules follow, and they are not optional:
 
 1. They are **context, not a leaderboard we enter.** Every number above comes from a *different* split (DeepDTA's own 6-fold protocol, or HiF-DTA's 5-fold CV), different tuning and different implementations. Our random-split numbers will not be directly comparable.
 2. Three of the five Davis/KIBA rows are **third-party restatements** ("reported from Öztürk et al. 2018"). Before submission, `citation-verifier` must read **Öztürk et al. 2018 Table 2/3 and Nguyen et al. 2021 Table 2 directly** and either confirm or correct every value used. `profile.md` already carries this caveat: *"Baseline numbers for GraphDTA … were not available in retrieved abstracts; any number used must be read from the papers' own tables."*
-3. Only the **R6 calibration run** (§ 10) produces a figure that is legitimately comparable to these, because it uses the publishers' own split files.
+3. Only the **R6 calibration run** (§ 10, § 10.2) produces a figure that is legitimately comparable to these, because it uses the publishers' own split files. **Revision 8 sharpens what "comparable" covers:** R6 shares the publishers' **split files and untuned hyperparameter centres**, *not* their training schedule (ours: 150 epochs, early stopping disabled as of § 10.2, best-validation checkpoint, one of the five published training folds spent on validation). The paper must say exactly that; "comparable" here means *the same evaluation pairs*, not *the same experiment*.
 
-### 11.4 Transparency: why Lacuna's benchmark endpoint supplied nothing
+### 11.4 Transparency: what Lacuna's benchmark endpoint does and does not supply
 
-`search_benchmarks(query="Davis KIBA drug target affinity")` returned **0 results**; `search_benchmarks(query="Davis")` returned 28 benchmarks, **all of which are the video-object-segmentation DAVIS family** (DAVIS 2016/2017, Ref-DAVIS17, TAP-Vid-DAVIS, …). Lacuna's curated benchmark graph contains **no Davis/KIBA drug–target-affinity cohort**, so `get_benchmark_results` could not be used and no evidence-backed cohort of Davis/KIBA DTA scores exists there. `get_paper("10.1093/bioinformatics/bty593")` also returned `found: false` — the DeepDTA paper itself is outside Lacuna's indexed corpus. Every reference number in § 11.1 was therefore obtained by reading **full text of indexed ML/AI papers that tabulate those baselines** (`get_paper(view="fulltext")`), which is why they are third-party restatements and why § 11.3 item 2 is mandatory.
+**As first written (2026-12-05), and now superseded in its factual claim.** ~~`search_benchmarks(query="Davis KIBA drug target affinity")` returned **0 results**; `search_benchmarks(query="Davis")` returned 28 benchmarks, **all of which are the video-object-segmentation DAVIS family** (DAVIS 2016/2017, Ref-DAVIS17, TAP-Vid-DAVIS, …). Lacuna's curated benchmark graph contains **no Davis/KIBA drug–target-affinity cohort**, so `get_benchmark_results` could not be used and no evidence-backed cohort of Davis/KIBA DTA scores exists there.~~
+
+**Corrected and re-verified 2026-12-14 (revision 8, J6 — measured by `experiment-designer` with the connector, not taken from another agent's report).** Keyword search still fails (`search_benchmarks(query="KIBA drug target affinity")` and `(query="Davis kinase binding affinity")` both return `total: 0`), but **resolving the slugs directly does return DTA evidence**:
+
+| slug | what it resolves to | DTA observations | protocols returned |
+|---|---|---|---|
+| `kiba` (`bmk_a703e086429afbff`) | a **DTA benchmark**, `default_task = drug-target-interaction-prediction`, `is_curated: false`, 18 papers, **39 observations** | 8 tagged `drug-target-affinity-prediction`, 22 `drug-target-interaction-prediction`, 4 `drug-target-binding-affinity-prediction` | "authors' proportional dataset split; results are not from 5-fold cross-validation"; "five-fold cross-validation"; "cold-both … mean across 10 folds"; random / drug-based / protein-based / new-drug-protein splits |
+| `davis` (`bmk_f6c4a063b25b02f7`) | the **video-object-segmentation** node (`default_task = video-object-segmentation`, 764 observations, 280 papers, `is_curated: false`), which nevertheless **carries 21 observations tagged `drug-target-affinity-prediction`** plus 6 `drug-target-interaction-prediction` | 21 + 6 | regimes `cold-both`, `five-fold-cross-validation`, `0-shot`; splits `val`, `test`, **`cold-drug`**; only one DTA cohort is formed (`drug-target-affinity-prediction:rmse:raw:unspecified:standard`) |
+
+**The consequence is unchanged, and now rests on protocol mismatch rather than on absence: no number from this endpoint may be printed as a comparison row in this paper.** Three reasons, each sufficient: (1) **not one** returned point uses the Öztürk/Nguyen **published-split** protocol that § 11.3 item 3 makes the sole basis of comparability — the protocols on offer are proportional splits, five-fold CV and cold-both-over-10-folds; (2) both nodes are `is_curated: false` with no scientist-approved reproducible baseline (`kiba`: *"Stage 1 rejected … introducing_paper_unknown"*; `davis`: *"weak_or_stale_strawman"*), and the `davis` node mixes a DTA minority into a video-segmentation benchmark, so its cohort statistics are not a DTA leaderboard; (3) cross-split comparison of MSE between Davis and KIBA protocols is already forbidden by § 11.3 item 1 and § 7.2.1.
+
+**What it *is* now good for, and this is a gain:** the endpoint returns **verbatim source quotes with line numbers and file SHA-256s** for each observation, so `citation-verifier` may use it as a *retrieval aid* when discharging § 11.3 item 2 — while the authority for every printed number remains the original table in the original paper. `get_paper("10.1093/bioinformatics/bty593")` returning `found: false` (the DeepDTA paper is outside the indexed corpus) is **unchanged**, which is why § 11.2's `not retrieved` rows and § 11.3 item 2 both stand in full. Every reference number in § 11.1 was and remains obtained by reading **full text of indexed ML/AI papers that tabulate those baselines** (`get_paper(view="fulltext")`), which is why they are third-party restatements.
+
+**One lead recorded, not used:** the `kiba`/`davis` cohorts include cold-split DTA work (e.g. `cold-both` and `cold-drug` tagged observations, and a paper on mitigating cold-start in DTA by interaction-knowledge transfer) that `literature-scout` should screen for the cold-start framing of § 0 — as literature, never as a number in our tables.
 
 ---
 
@@ -1335,7 +1550,7 @@ Two reporting rules follow, and they are not optional:
 | 8b | `ml-engineer` | **`src/noise_ceiling.py`** (§ 2.5) → `results/noise_ceiling.json`: `MSE_floor` and `CI_ceiling` per dataset and per (regime × fold) test set, plus the dataset-level table of § 2.5.3 | the regenerated Davis/KIBA values reproduce § 2.5.3 (0.03223 / 0.00092) to 5 decimals; no GPU |
 | 9a | `ml-engineer` | **`src/a5_control.py`** (§ 8.5) + `configs/a5.json` → the four `*_a5-C*_k3.json` manifests + audits; `--dry-run` reproduces the feasibility table of § 8.2.4; `SUPERSEDED_BY` stamped into the four old `*_ctrl-C*` files; `MANIFEST.sha256` regenerated | **every flag in § 8.5.3 `matching` is `true`** for all 12 fold-cells, with the one declared exception (Davis `deficit_frac` where `cold_arm_source = "train"`). No matching parameter hard-coded |
 | 9b | `ml-engineer` | **A5 runs** (§ 8.2.5): 48 WARM GPU/CPU runs + **24** Davis matched-COLD runs ≈ **5.8 GPU h**; COLD-on-KIBA and FULL arms extracted from saved `predictions.parquet` | `identity_residual < 1e-9` on every (cell, fold, setting) row of `results/a5_decomposition.csv`; `ν` and `δ` reported with their bootstrap CIs; `ν_share` suppressed where `T_E` is not bounded away from 0 |
-| 10 | `ml-engineer` | **R6 calibration replication** on the published 6-fold split: 4 runs, ≈ 0.7 h | result printed next to § 11.1 |
+| 10 | `ml-engineer` | **R6 calibration replication** on the published 6-fold split. ⚠️ **Re-specified in revision 8 (§ 10.2 item 4): fixed `max_epochs = 150` with early stopping disabled for the `r6` block only, publishers' untuned centres kept, `--use-hpo` forbidden for any published figure, all four runs re-run (≈ 1.3 GPU h), the existing four runs retained on disk.** Optional and recommended (§ 10.2 item 7, **researcher's approval required**): 5 validation-fold rotations per cell instead of 1 → 20 runs, ≈ 6.7 GPU h, reported as mean ± SD | result printed next to § 11.1 **with `best_epoch` and `epochs_run` in the same table**, both the patience-stopped and the fixed-budget figures shown, and the § 10.2 item 8 statements attached |
 | 11 | `ml-engineer` | `src/aggregate.py` → `results/all_runs.parquet`, `main_table.csv`; `src/stats.py` → grouped bootstrap, Holm/BH, effect sizes, Friedman/Nemenyi, RQ5 τ table; A6/A7 re-analyses from saved predictions | every manuscript cell traceable to a run-id |
 | 12 | `experiment-auditor` | audit report: leakage, split integrity, metric correctness, budget parity, statistics | **no results chapter is written before this clears** (system rule 3) |
 | 13 | `results-analyst` → `academic-writer` | tables + the 3 locked figures (performance collapse; convergence curves; similarity distributions) and the Results/Discussion text | — |
@@ -1425,4 +1640,8 @@ The A5 decomposition is best shown as a fourth panel; if the 3-figure limit hold
 
 16. **قرار المصمّم — بروتوكول «النموذج عند الأرضية» (§ 8.4.1).** ثلاثة صفوف إلزامية جديدة في § 8.4 + تعريف الحدّ الفاصل: نموذج لا يهزم المتنبئ الثابت **على التحقق** يُبلَّغ **فشل تدريب** (حجر صحي: يخرج من الجدول الرئيسي ومن كل تفكيك A5) لا نموذجاً؛ وادعاء «المهمة مستعصية» مشروط بخمسة شروط مجتمعة (كل الإعدادات بما فيها RF وناسخ أقرب جار، وبعد أرضية § 6.5، وأغلبية محاولات الضبط، وأن تنجح الخلية نفسها تحت التقسيم العشوائي، وطبع الأرضيات) وبصياغة محصورة: «داخل فضاء بحثنا وميزانيتنا لم يهزم أي إعداد متنبئ المتوسط» — لا «المهمة غير قابلة للتعلم».
 
+   > **تصحيح التنقيح 8 (J4) على صياغة هذا البند.** عبارة «يخرج من الجدول الرئيسي ومن كل تفكيك A5» كُتبت في التنقيح 4 يوم كان «العَلَم» و«الحذف» شيئاً واحداً. قاعدة G5 (التنقيح 6) فصلتهما: خلية **أقلية** الطيّات معلَّمة تنشر متوسط كل الطيّات مع عدد الطيّات المعلَّمة، وخلية **أغلبية** الطيّات هي وحدها التي لا تنشر متوسطاً وتخرج من تفكيك A5. المفردات الآن موحّدة في § 8.4.1 و § 8.4.2 الشرط 2. **لا يتغيّر أي رقم منشور بهذا التصحيح.**
+
 17. **قرار المصمّم — كتم `ν_share` (§ 8.4.2).** `ν_share = 0.8696` في تشغيلات التحقق كان بسطه «نموذج يفشل في هزم المتوسط ناقص نموذج يهزمه» (ذراع COLD 1.1684 مقابل أرضية 1.1032). الشرط الجديد: **لا تُبلَّغ الحصة إذا لم تهزم كل الأذرع الثلاث المتنبئ الثابت على `E(k)`**، وشرط فاصل الثقة المُبوتسترَب على `T_E` **باقٍ** ومعطّل حتى يُكتب `src/stats.py`. و`ν`/`δ` تبقى بالقيم المطلقة مع علَم صريح في التعليق.
+
+   > **إضافة التنقيح 8 (J3).** صار للبوابة **شرط سادس**: لا تُنشر الحصة إذا كان `δ < 0` عند التقدير النقطي، لأن النسبة حينها تتجاوز 1 ومتمّمها سالب — وهذا ليس «حصة» من شيء. أثره على الأرقام الحالية: **يحذف رقمين منشورين** (`davis/C2/C1b` 1.0319 و `kiba/C1/M3_mlp` 1.0244) ولا يضيف شيئاً. `ν` و `δ` و `T_E` والنسبة الخام تبقى كلها مطبوعة.
