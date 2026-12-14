@@ -50,6 +50,13 @@ results/aggregate_integrity.json
 results/training_failures.csv
 results/duplicate_input_leakage.json
 results/r6_calibration.json
+# The analysis stage rewrites these two every time it runs, so tracking them had the
+# exact effect rule (a) warns about: after the analysis was re-run on the corrected
+# grid, the next training command (the three A5 WARM re-trains) aborted on the design
+# 9.6 clean-tree gate. The CODE that produces them (analysis/*.py) stays tracked --
+# that is where attribution lives, together with the run_ids each row cites.
+results/stats.csv
+results/tables.md
 # the R6 published-fold manifest is rebuilt deterministically from the release fold
 # files, whose SHA-256s are pinned in the committed data/verification.json, and every
 # run records this manifest's own SHA-256 in its config.json

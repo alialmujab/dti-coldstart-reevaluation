@@ -62,13 +62,20 @@ for ds in C.DATASETS:
                 "const_floor_mse_mean": float(np.mean(folds["const_floor_mse"].to_list())),
                 "noise_floor_mse_mean": float(np.mean(folds["noise_floor_mse"].to_list())),
                 "ci_mean": float(np.mean(folds["ci"].to_list())),
-                "quarantined": q is not None,
+                # design 8.4.1 G5 is three-way: `flagged` is any cell with k >= 1,
+                # `majority` alone means "publishes no mean at all"
+                "flagged": q is not None,
+                "quarantine_status": None if q is None else q["quarantine_status"],
+                "majority_quarantined": C.is_majority(QI, ds, rg, st),
+                "minority_flagged": C.is_minority(QI, ds, rg, st),
                 "n_failed_folds": None if q is None else q["n_failed_folds"],
                 "n_folds_present": None if q is None else q["n_folds_present"],
+                "flagged_folds": None if q is None else q["flagged_folds"],
+                "g5_footnote": C.g5_footnote(QI, ds, rg, st),
                 "run_ids": ";".join(p.name for p in dirs)})
             print(f"[{time.time()-t0:7.1f}s] {ds}/{rg}/{st}: mse={r.estimate:.6f} "
                   f"[{r.ci_low:.6f},{r.ci_high:.6f}] {r.ci_method} n_units={r.n_units}"
-                  f"{' QUARANTINED' if q else ''}", flush=True)
+                  f"{' [' + out[-1]['quarantine_status'] + ']' if q else ''}", flush=True)
 
 (CACHE / "absolute_mse.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
 print(f"wrote {len(out)} rows in {time.time()-t0:.0f}s")

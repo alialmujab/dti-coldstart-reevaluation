@@ -43,6 +43,46 @@ def arm_dirs(ds, control, setting):
     return res
 
 
+def _params(run_dir):
+    p = Path(run_dir) / "config.json"
+    if not p.is_file():
+        return None
+    return dict(json.loads(p.read_text(encoding="utf-8")).get("params") or {})
+
+
+def computability(ad):
+    """Is this (dataset, control, setting) decomposable from the runs ON DISK NOW?
+
+    Two ways it can fail after the 2026-12-14 `kiba/colddrug M1_deepdta` re-run:
+
+      1. `results/a5_decomposition.csv` names a COLD run that is no longer under
+         `runs/` (it was moved to `rerun-archive-kiba-colddrug-M1-deepdta/`), so the
+         row describes superseded artefacts;
+      2. the COLD and WARM arms no longer carry identical hyperparameters, which
+         design 8.2.3 requires and `src/a5_control.py` enforces with a hard ABORT --
+         `nu` would otherwise silently absorb a hyperparameter difference.
+
+    Neither is repairable by analysis: it needs the three WARM runs retrained with the
+    re-tuned configuration. The row is reported as NOT COMPUTABLE rather than computed
+    from a mixture of generations.
+    """
+    problems = []
+    for fold, arms in sorted(ad.items()):
+        for a, d in arms.items():
+            if not (Path(d) / "predictions.parquet").is_file():
+                problems.append(
+                    f"fold {fold}: the {a.upper()} run named in "
+                    f"results/a5_decomposition.csv ({Path(d).name}) is not under runs/ "
+                    "any more -- it was superseded and archived")
+        pc, pw = _params(arms["cold"]), _params(arms["warm"])
+        if pc is not None and pw is not None and pc != pw:
+            problems.append(
+                f"fold {fold}: COLD params {pc} != WARM params {pw}; design 8.2.3 "
+                "requires them identical (src/a5_control.py aborts on this), so nu is "
+                "not interpretable for this row")
+    return (not problems), problems
+
+
 out = []
 t0 = time.time()
 for ds in C.DATASETS:
@@ -52,6 +92,19 @@ for ds in C.DATASETS:
         ucol = UNIT_COL[control]
         for st in A5_SETTINGS:
             ad = arm_dirs(ds, control, st)
+            ok, probs = computability(ad)
+            if not ok:
+                out.append({
+                    "dataset": ds, "control": control, "setting": st,
+                    "unit": ucol, "computable": False,
+                    "not_computable_reasons": probs,
+                    "stale_run_ids_in_a5_csv": {
+                        f: {a: Path(d).name for a, d in arms.items()}
+                        for f, arms in sorted(ad.items())}})
+                print(f"!! {ds}/{control}/{st}: NOT COMPUTABLE on the corrected grid")
+                for p in probs:
+                    print("     -", p)
+                continue
             ys, fc, fw, ff, uu, perfold_units = [], [], [], [], [], []
             for fold in sorted(ad):
                 ev = eval_by_fold[fold]
@@ -84,7 +137,7 @@ for ds in C.DATASETS:
             ns_fin = [x for x in ns if x is not None and np.isfinite(x)]
             rec = {
                 "dataset": ds, "control": control, "setting": st,
-                "unit": ucol, "n_units_pooled": inf["n_units"],
+                "unit": ucol, "computable": True, "n_units_pooled": inf["n_units"],
                 "n_units_per_fold": perfold_units,
                 "units_disjoint": bool(sum(perfold_units) == inf["n_units"]),
                 "n_pairs": inf["n_pairs"],

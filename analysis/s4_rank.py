@@ -24,7 +24,10 @@ CACHE.mkdir(exist_ok=True)
 pf = C.per_fold()
 QI = C.quarantine_index()
 TAU7 = list(S.TAU_SETTINGS)
-D2 = [("kiba", "colddrug", "M1_deepdta", 9), ("kiba", "random", "M1_deepdta", 8)]
+# design 10.1 D2 after the re-run: only kiba/random M1_deepdta is still under-searched
+# (8 distinct configurations of 12, measured in s8_hpo_configs.py). kiba/colddrug
+# M1_deepdta was re-tuned to 12 of 12.
+D2 = [("kiba", "random", "M1_deepdta", 8)]
 
 
 def fold_mse(ds, rg, st):
@@ -35,13 +38,17 @@ def fold_mse(ds, rg, st):
 
 
 def q_state(ds, rg, st):
-    """'' | 'minority(k/n)' | 'majority(k/n)' -- design 8.4.1 granularity rule."""
+    """'' | 'minority(k/n)' | 'majority(k/n)' -- design 8.4.1 granularity rule.
+
+    The kind is taken from the aggregator's own `quarantine_status`, not re-derived.
+    """
     k = (ds, rg, None, st)
     if k not in QI:
         return ""
-    f, n = QI[k]["n_failed_folds"], QI[k]["n_folds_present"]
-    kind = "majority" if f > n // 2 else "minority"
-    return f"{kind}({f}/{n})"
+    c = QI[k]
+    kind = ("majority" if c["quarantine_status"] == "quarantined_majority"
+            else "minority")
+    return f"{kind}({c['n_failed_folds']}/{c['n_folds_present']})"
 
 
 out = {"friedman_nemenyi": [], "rank_stability": [], "quarantine_states": {}}
@@ -58,12 +65,17 @@ for ds in C.DATASETS:
     for rg in C.REGIMES:
         for variant, settings, tier in (
                 ("pinned_7_settings", TAU7, "secondary"),
-                ("excl_quarantined_settings",
-                 [s for s in TAU7 if not q_state(ds, rg, s)], "exploratory"),
+                # only a MAJORITY-flagged cell has no publishable mean (design 8.4.1 G5),
+                # so the sensitivity variant drops those and keeps the minority-flagged
+                # cells, which the main table publishes as all-folds means
+                ("excl_majority_quarantined_settings",
+                 [s for s in TAU7 if not q_state(ds, rg, s).startswith("majority")],
+                 "exploratory"),
                 ("excl_D2_M1_deepdta", [s for s in TAU7 if s != "M1_deepdta"],
                  "exploratory")):
-            if len(settings) < 2 or (variant == "excl_quarantined_settings"
-                                     and len(settings) == len(TAU7)):
+            if len(settings) < 2 or (
+                    variant == "excl_majority_quarantined_settings"
+                    and len(settings) == len(TAU7)):
                 continue
             M = np.column_stack([fold_mse(ds, rg, s) for s in settings])
             fn = S.friedman_nemenyi(M, labels=settings, lower_is_better=True)
@@ -131,8 +143,9 @@ for ds in C.DATASETS:
                 "n_comparable_setting_pairs": len(six) * (len(six) - 1) // 2,
                 "is_primary": False, "tier": "exploratory",
                 "note": ("design 10.1 D2 consequence 3: M1_deepdta removed from the "
-                         "ranked set because its kiba/colddrug and kiba/random cells "
-                         "were tuned over 9 and 8 distinct configurations of B=12. "
+                         "ranked set because its kiba/random cell was tuned over 8 "
+                         "distinct configurations of B=12 (the kiba/colddrug cell was "
+                         "re-tuned on 2026-12-14 and now has 12 of 12). "
                          "Removing a setting changes the ranked set, so this is NOT the "
                          "pinned design 7.5 statistic and is exploratory"),
                 "blocking_majority_quarantined_cells": sorted(

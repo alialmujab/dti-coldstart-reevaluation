@@ -70,13 +70,72 @@ def quarantined_cells() -> list[dict]:
 
 
 def quarantine_index() -> dict:
-    """(dataset, regime, arm, setting) -> {'n_failed': k, 'n_present': n}."""
+    """(dataset, regime, arm, setting) -> flag census for every cell with k >= 1 folds
+    flagged, including the cell's design 8.4.1 G5 `quarantine_status`.
+
+    G5 is a THREE-way rule and this index covers the two non-clean branches:
+
+      * `flagged_minority`     (1 <= k <= floor(n/2)) -- the cell IS published, as the
+        **all-folds** mean +- SD with `n_folds_flagged`, the per-fold values and a
+        footnote naming the flagged folds. It is not quarantined.
+      * `quarantined_majority` (k > floor(n/2))       -- the cell publishes **no mean at
+        all** and has no row in `main_table.csv`.
+
+    Membership in this index therefore does NOT mean "not publishable" -- use
+    `is_majority()` for that. The earlier analysis conflated the two because
+    `aggregate.quarantine` deleted both kinds (audit 5 item C1).
+    """
     out = {}
     for c in quarantined_cells():
         out[(c["dataset"], c["regime"], c["arm"], c["setting"])] = {
             "n_failed_folds": c["n_failed_folds"],
-            "n_folds_present": c["n_folds_present"]}
+            "n_folds_present": c["n_folds_present"],
+            "quarantine_status": c.get("quarantine_status"),
+            "folds": c.get("folds"),
+            "flagged_folds": flagged_folds(c)}
     return out
+
+
+def flagged_folds(cell: dict) -> str:
+    """The fold indices flagged in one cell, read from per_fold.csv (never guessed)."""
+    pf = per_fold()
+    q = pf.filter((pl.col("dataset") == cell["dataset"])
+                  & (pl.col("regime") == cell["regime"])
+                  & (pl.col("setting") == cell["setting"])
+                  & (pl.col("arm").is_null() if cell["arm"] is None
+                     else pl.col("arm") == cell["arm"])
+                  & pl.col("training_failure")).sort("fold")
+    return ",".join(str(f) for f in q["fold"].to_list())
+
+
+def is_majority(qi: dict, dataset: str, regime: str, setting: str,
+                arm=None) -> bool:
+    """True iff the cell publishes NO mean at all under design 8.4.1 G5."""
+    c = qi.get((dataset, regime, arm, setting))
+    return bool(c) and c["quarantine_status"] == "quarantined_majority"
+
+
+def is_minority(qi: dict, dataset: str, regime: str, setting: str,
+                arm=None) -> bool:
+    """True iff the cell is published as an all-folds mean with a flag count."""
+    c = qi.get((dataset, regime, arm, setting))
+    return bool(c) and c["quarantine_status"] == "flagged_minority"
+
+
+def g5_footnote(qi: dict, dataset: str, regime: str, setting: str, arm=None) -> str:
+    """The sentence design 8.4.1 G5 requires in the same place as the number."""
+    c = qi.get((dataset, regime, arm, setting))
+    if not c:
+        return ""
+    k, n = c["n_failed_folds"], c["n_folds_present"]
+    if c["quarantine_status"] == "quarantined_majority":
+        return (f"design 8.4.1 G5: {k} of {n} folds flagged "
+                f"`does_not_beat_constant_predictor_on_val` (folds "
+                f"{c['flagged_folds']}) -- a MAJORITY, so this cell publishes NO mean "
+                "at all")
+    return (f"{k} of {n} folds did not beat the training mean on validation (folds "
+            f"{c['flagged_folds']}); design 8.4.1 G5 publishes the ALL-FOLDS mean with "
+            f"n_folds_flagged = {k}, never a mean over the surviving folds")
 
 
 def a5_manifest(dataset: str, control: str) -> dict:

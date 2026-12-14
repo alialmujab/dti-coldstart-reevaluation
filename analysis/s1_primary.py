@@ -30,22 +30,45 @@ def cell_fold_mse(dataset, regime, setting):
 
 
 def is_quarantined(dataset, regime, setting):
-    return (dataset, regime, None, setting) in QI
+    """design 8.4.1 G5: only a MAJORITY-flagged cell is quarantined (no mean at all)."""
+    return C.is_majority(QI, dataset, regime, setting)
 
 
 def quarantine_note(dataset, regime, *settings):
+    """The G5 note, which is DIFFERENT for the two non-clean branches.
+
+    A majority-flagged cell publishes no mean, so a test touching it is not a
+    performance claim. A minority-flagged cell IS published (all-folds mean + flag
+    count), so its tests are live -- but every claim built on them must carry the
+    "k of n folds did not beat the training mean on validation" sentence in the same
+    paragraph, naming the folds. Both notes are emitted verbatim into stats.csv.
+    """
     bits = []
     for s in settings:
         k = (dataset, regime, None, s)
-        if k in QI:
-            bits.append(f"{s} is QUARANTINED under design 8.4.1 "
-                        f"({QI[k]['n_failed_folds']}/{QI[k]['n_folds_present']} folds "
-                        "flagged `does_not_beat_constant_predictor_on_val`); its MSE is "
-                        "not a publishable model result")
+        if k not in QI:
+            continue
+        c = QI[k]
+        if c["quarantine_status"] == "quarantined_majority":
+            bits.append(f"{s} is QUARANTINED under design 8.4.1 G5 "
+                        f"({c['n_failed_folds']}/{c['n_folds_present']} folds flagged "
+                        f"`does_not_beat_constant_predictor_on_val`, folds "
+                        f"{c['flagged_folds']}): a MAJORITY, so the cell publishes no "
+                        "mean and this row is not a performance claim")
+        else:
+            bits.append(f"{s} is MINORITY-FLAGGED under design 8.4.1 G5 and IS "
+                        f"published as its all-folds mean: {c['n_folds_flagged'] if 'n_folds_flagged' in c else c['n_failed_folds']} "
+                        f"of {c['n_folds_present']} folds did not beat the training mean "
+                        f"on validation (folds {c['flagged_folds']}). That sentence must "
+                        "appear in the same paragraph as any claim built on this row")
     return "; ".join(bits)
 
 
-D2_CELLS = {("kiba", "colddrug", "M1_deepdta"): 9, ("kiba", "random", "M1_deepdta"): 8}
+# design 10.1 D2 after the 2026-12-14 re-run: `kiba/colddrug M1_deepdta` was re-tuned to
+# 12 DISTINCT configurations of 12 (measured in analysis/s8_hpo_configs.py from
+# runs/hpo/kiba_colddrug_M1_deepdta/study.db), so it is no longer a D2 cell.
+# `kiba/random M1_deepdta` was NOT re-run and remains the only one.
+D2_CELLS = {("kiba", "random", "M1_deepdta"): 8}
 
 
 def d2_note(dataset, regime, *settings):
@@ -147,6 +170,13 @@ for ds in C.DATASETS:
                          "wilcoxon_p": wil["p_value"],
                          "wilcoxon_min_attainable_p": wil["min_attainable_p"],
                          "quarantine_note": quarantine_note(ds, rg, a, b),
+                         "majority_quarantined_settings": [
+                             s for s in (a, b) if C.is_majority(QI, ds, rg, s)],
+                         "minority_flagged_settings": [
+                             s for s in (a, b) if C.is_minority(QI, ds, rg, s)],
+                         "g5_footnote": "; ".join(
+                             x for x in (C.g5_footnote(QI, ds, rg, a),
+                                         C.g5_footnote(QI, ds, rg, b)) if x),
                          "d2_note": d2_note(ds, rg, a, b),
                          "notes": notes})
             print(f"[{time.time()-t0:7.1f}s] {ds}/{rg} {a} vs {b} "
