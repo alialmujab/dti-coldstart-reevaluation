@@ -1082,6 +1082,64 @@ NU_SHARE_GATE_CONDITIONS = (
 )
 
 
+def _apply_pooled_gate_verdict(rows: list[dict], log) -> None:
+    """design 8.4.2 condition 6 on the POOLED row, not only on the per-fold ones.
+
+    The share the paper actually prints per `(dataset, control, setting)` is the pooled
+    one -- `nu` and `delta` pooled over the three A5 folds, which is the level § 7.1
+    and § 8.4.2 condition 5 put the inference at -- and the design states condition 6
+    "is evaluated on **all 16** pooled rows rather than on the two where it bites".
+    The verdict is therefore written into every row of the cell as well, so the pooled
+    number cannot be re-derived from the CSV without its suppression reason:
+
+      * `delta < 0` pooled      -> the pooled ratio is not a share (condition 6);
+      * any constituent per-fold row suppressed for a condition OTHER than 6 -> the
+        pooled quantity is built out of folds that are not decomposable, so it is not
+        decomposable either (and the surviving folds may not be averaged -- § 8.4.1
+        forbids averaging survivors).
+    """
+    cells: dict[tuple, list[dict]] = {}
+    for r in rows:
+        cells.setdefault((r["dataset"], r["control"], r["setting"]), []).append(r)
+    for (ds, control, setting), rs in cells.items():
+        T0 = rs[0].get("T_E_pooled_point")
+        nu0 = rs[0].get("nu_pooled_point")
+        d0 = rs[0].get("delta_pooled_point")
+        reasons = []
+        if T0 is None or nu0 is None or d0 is None or abs(float(T0)) <= 1e-12:
+            reasons.append("pooled_inference_unavailable: the pooled bootstrap did not "
+                           "produce nu, delta and a non-zero T_E for this cell")
+        elif float(d0) < 0.0:
+            reasons.append(
+                "(6) delta_negative_share_not_defined: the POOLED delta = "
+                f"{float(d0):.6f} < 0, so pooled nu ({float(nu0):.6f}) exceeds pooled "
+                f"T_E ({float(T0):.6f}) and the pooled ratio "
+                f"{float(nu0) / float(T0):.6f} has a negative complement -- it is not a "
+                "share (design 8.4.2 condition 6)")
+        blocked = sorted({c for r in rs for c in (r["nu_share_suppressed_codes"] or
+                                                  "").split(";") if c and c != "6"})
+        if blocked:
+            reasons.append(
+                "per-fold condition(s) " + ",".join(blocked) + " failed on "
+                f"{sum(1 for r in rs if r['nu_share_suppressed_codes'])} of {len(rs)} "
+                "folds of this cell, so the pooled share is built out of folds that "
+                "are not decomposable (and design 8.4.1 forbids averaging the "
+                "survivors)")
+        share = (None if reasons else float(nu0) / float(T0))
+        for r in rs:
+            r["nu_share_pooled"] = share
+            r["nu_share_pooled_suppressed_reason"] = (" ; ".join(reasons) if reasons
+                                                      else None)
+            r["pooled_delta_negative"] = (None if d0 is None else bool(float(d0) < 0.0))
+            r["nu_over_T_E_pooled_raw"] = (
+                None if (T0 is None or nu0 is None or abs(float(T0)) <= 1e-12)
+                else float(nu0) / float(T0))
+        if reasons:
+            log.info("POOLED nu_share suppressed for %s/%s/%s (raw pooled ratio %s): %s",
+                     ds, control, setting, rs[0]["nu_over_T_E_pooled_raw"],
+                     " ; ".join(reasons))
+
+
 def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
               splits_dir: Path | None = None, out_csv: Path | None = None,
               include_verify: bool = False) -> pl.DataFrame:
@@ -1243,8 +1301,9 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     # and would have published nu_share with no inference behind it.
                     gate = pooled.get(setting) or {"passes": False,
                                                    "reason": "no pooled inference"}
-                    unmet = []
+                    unmet, codes = [], []
                     if not all_beat:
+                        codes.append("1")
                         unmet.append(
                             "(1) arm(s) " + ",".join(a for a, v in beats.items() if not v)
                             + f" do not beat their own constant predictor on E(k) by "
@@ -1254,6 +1313,7 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                                 f"(threshold {thresholds[a]:.6f}, ratio {ratios[a]:.6f})"
                                 for a in ("cold", "warm", "full")) + ")")
                     if p_cell["majority_quarantined"]:
+                        codes.append("2a")
                         unmet.append(
                             f"(2a) the parent main-grid {cold_regime} cell of "
                             f"{ds}/{setting} is MAJORITY-quarantined by design 8.4.1 "
@@ -1261,17 +1321,20 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                             "folds flagged), so it publishes no mean and there is no "
                             "published collapse to decompose")
                     if c_cell["majority_quarantined"]:
+                        codes.append("2b")
                         unmet.append(
                             f"(2b) the A5 COLD arm cell {c_cell['label']} is "
                             f"MAJORITY-quarantined by design 8.4.1 "
                             f"({c_cell['n_folds_flagged']} of {c_cell['n_folds']} "
                             "folds flagged)")
                     if crit2:
+                        codes.append("2c")
                         unmet.append("(2c) arm(s) " + ",".join(crit2)
                                      + " are flagged by design 8.4.1 criterion 2 "
                                        "(best epoch 1 with the training loss still "
                                        "falling)")
                     if not gate["passes"]:
+                        codes.append("3/5")
                         unmet.append("(3/5) " + str(gate.get("reason")))
                     resid_repl = gate.get("identity_residual_max_replicate")
                     # the identity must hold for EVERY bootstrap replicate, not only at
@@ -1280,10 +1343,12 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     worst_resid = max([resid] + [r for r in (resid_repl,)
                                                  if r is not None and r == r])
                     if not worst_resid < tol:
+                        codes.append("4")
                         unmet.append(
                             f"(4) identity_residual {worst_resid:.3e} >= {tol:.0e} "
                             f"(point {resid:.3e}, worst replicate {resid_repl})")
                     if abs(T_E) <= 1e-6:
+                        codes.append("T_E_zero")
                         unmet.append("T_E is not bounded away from 0 (design 8.2.2)")
                     # design 8.4.2 condition 6 (new in revision 8, J3): where delta < 0
                     # the WARM arm scored WORSE than the FULL arm on the same E(k), so
@@ -1294,6 +1359,7 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                     # as a percentage is withheld.
                     raw_ratio = (None if abs(T_E) <= 0.0 else nu / T_E)
                     if delta < 0.0:
+                        codes.append("6")
                         unmet.append(
                             "(6) delta_negative_share_not_defined: delta = "
                             f"{delta:.6f} < 0, so nu ({nu:.6f}) exceeds T_E "
@@ -1340,6 +1406,9 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                         "T_E": T_E, "nu": nu, "delta": delta,
                         "nu_share": nu_share,
                         "nu_share_suppressed_reason": suppressed,
+                        # the machine-readable form of the same verdict: the condition
+                        # numbers that failed, in design 8.4.2's own numbering
+                        "nu_share_suppressed_codes": ";".join(codes) if codes else None,
                         # design 8.4.2 condition 6: the RAW ratio is printed even when
                         # the share is withheld (it is the quantity the reader needs to
                         # see that it exceeds 1), but it is NOT a share
@@ -1450,6 +1519,7 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                         "run_id_cold": cold["run_id"], "run_id_warm": warm["run_id"],
                         "run_id_full": full["run_id"],
                     })
+    _apply_pooled_gate_verdict(rows, log)
     tab = pl.DataFrame(rows)
     out = out_csv or (repo_path("results") / "a5_decomposition.csv")
     out.parent.mkdir(parents=True, exist_ok=True)

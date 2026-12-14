@@ -771,6 +771,55 @@ def test_a_delta_interval_containing_zero_annotates_but_does_not_withhold(tmp_pa
     assert "not measurably positive" in r["nu_share_mandatory_note"]
 
 
+def test_condition_6_is_also_evaluated_on_the_pooled_row(tmp_path, a5cfg):
+    """design 8.4.2 condition 6 "is evaluated on all 16 POOLED rows rather than on the
+    two where it bites" -- and the two numbers the ruling removes
+    (`davis/C2/C1b_rf_ecfp_aac` 1.0319, `kiba/C1/M3_mlp` 1.0244) are pooled ones. The
+    verdict therefore travels in the CSV at the pooled level too, so the pooled share
+    cannot be re-derived from the per-fold rows without its suppression reason."""
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    # WARM worse than FULL in every fold => pooled delta < 0 as well
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.05, 0.25), a5cfg, seed=5,
+               parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "p.csv")
+    for r in tab.iter_rows(named=True):
+        assert r["pooled_delta_negative"] is True
+        assert r["nu_share_pooled"] is None
+        assert ("delta_negative_share_not_defined"
+                in r["nu_share_pooled_suppressed_reason"])
+        assert r["nu_over_T_E_pooled_raw"] > 1.0        # printed, but not as a share
+        assert r["nu_share_suppressed_codes"] == "6"
+
+    # the complement: a clean cell publishes the pooled share with no reason
+    root2 = tmp_path / "runs2"
+    _all_folds(root2, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5,
+               parent_extra_folds=(3, 4))
+    tab2 = A5mod.decompose(a5cfg, ["davis"], run_root=root2,
+                           out_csv=tmp_path / "p2.csv")
+    r2 = tab2.row(0, named=True)
+    assert r2["pooled_delta_negative"] is False
+    assert r2["nu_share_pooled_suppressed_reason"] is None
+    assert r2["nu_share_pooled"] == pytest.approx(r2["nu_over_T_E_pooled_raw"])
+
+
+def test_a_fold_blocked_by_another_condition_also_blocks_the_pooled_share(tmp_path,
+                                                                         a5cfg):
+    """A pooled share built out of folds that are not decomposable is not decomposable
+    either, and design 8.4.1 forbids averaging the survivors."""
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5,
+               crit2_arms=("warm",), parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "q.csv")
+    r = tab.row(0, named=True)
+    assert r["nu_share_suppressed_codes"] == "2c"
+    assert r["nu_share_pooled"] is None
+    assert "2c" in r["nu_share_pooled_suppressed_reason"]
+
+
 def test_the_gate_enumerates_six_conditions(a5cfg):
     """design 8.4.2 "Gate -- six conditions as of revision 8": the count is a fact of
     the code and of every row, not a sentence in a docstring."""
