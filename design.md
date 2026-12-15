@@ -5,11 +5,25 @@
 - **Locked title / scope:** `projects/dti-deep-learning/profile.md` § `Title`, § `Locked scope`
 - **Inputs read:** `researcher-profile.md`, `profile.md`, `literature.md` (94 refs), `reports/contested-refs.md`, `templates/cs-experiment-checklist.md`
 - **Status:** protocol approved by the researcher 2026-12-05 (`profile.md` § Protocol approval). **Revision 4 (2026-12-08) raises the HPO trial budget, adds an early-stopping floor, and re-estimates the total from measured per-epoch times: the budget decision in § 13 item 14 blocks the HPO block and the main grid.** The § 9.0.3 timing gate must run first; it costs ≈ 15 min.
-- **Revision 8 (2026-12-14) — the grid is complete and five audits deep.** Four rulings taken *after* reading the results, each with its admissibility stated: the R6 comparability block is re-specified and must be re-run (§ 10.2), § 8.4.2 condition 2 is reworded to G5's vocabulary and `src/a5_control.py` must change to match (§ 8.4.2 cond. 2, J2), the `ν_share` gate gains a sixth condition (§ 8.4.2 cond. 6, J3), and § 11.4's Lacuna claim is corrected (J6). **Open items requiring the researcher: the R6 re-run as specified in § 10.2 item 4, and the 4 → 20-run strengthening of § 10.2 item 7.**
+- **Revision 8 (2026-12-14) — the grid is complete and five audits deep.** Four rulings taken *after* reading the results, each with its admissibility stated: the R6 comparability block is re-specified and must be re-run (§ 10.2), § 8.4.2 condition 2 is reworded to G5's vocabulary and `src/a5_control.py` must change to match (§ 8.4.2 cond. 2, J2), the `ν_share` gate gains a sixth condition (§ 8.4.2 cond. 6, J3), and § 11.4's Lacuna claim is corrected (J6). **Open items requiring the researcher: the 4 → 20-run strengthening of § 10.2 item 7 (the researcher has since fixed R6 at four runs; recorded as declined unless he reopens it).**
+- **Revision 8a (2026-12-15).** The R6 re-run of § 10.2 item 4 **has been executed**. One leg of revision 8's own admissibility argument for it ("weakly dominant in convergence") was measured **false** and is struck: `cudnn.benchmark = True` means two invocations of one cell are not one trajectory (§ 9.6). The ruling stands on its remaining three legs plus a parameter-free replacement (§ 10.2 item 5); the direction of the change is now **measured, not predicted** (§ 10.2 item 6: three better, one worse); the superseded rows are provenance and not an ablation (§ 10.2 item 9); run-to-run variance is **unmeasured and unmeasurable from what is on disk** (§ 10.2 item 10, § 9.6).
 
 ---
 
 ## Changelog
+
+### Revision 8a — 2026-12-15 (`experiment-designer`) — one leg of revision 8's own admissibility argument was measured FALSE; struck and replaced
+
+> **A correction against myself, and it is the right kind of defect to find.** Revision 8 (J1) justified re-running the R6 block partly by claiming the change was *weakly dominant in convergence*: the patience-stopped trajectory being a prefix of the fixed-budget one, the selected checkpoint's validation MSE could "only be equal or lower". The coordinator executed the four runs and measured the opposite on one of them, then established the cause rather than guessing at it. **The claim is false, and it was false when I wrote it** — not falsified by new behaviour. Its premise (one seed ⇒ one trajectory) contradicts a clause **this document already contained**: § 9.6 says `cudnn.benchmark = True` makes runs non-bit-wise reproducible. I argued from determinism in § 10.2 while disclaiming determinism in § 9.6, five revisions apart, which is the same class of defect as A3-C3 (§ 8.4.1 vs § 8.2.3) and G5-vs-condition-2 (J2): **two clauses written at different times, never read against each other.** Three for three now; § 12 should grow a cross-clause read-back step before any further revision is called final.
+
+| # | Change | Decision and basis |
+|---|---|---|
+| **K1** | **§ 10.2 item 5's dominance leg is struck through (not deleted) and replaced by a parameter-free argument.** The replacement: the new rule has **no free parameter** — `max_epochs = 150` is the value § 6.4 fixed for every setting on 2026-12-08, and the checkpoint rule is unchanged — so there is no quantity a reader could suspect of having been chosen to suit a number. **The other three legs are untouched and are stated as untouched:** the trigger is still mechanical (`best_epoch` 23 of 38, loss still falling — a within-run fact needing no cross-run comparison), the rule was still applied class-wide to all four runs, and it still touches nothing pre-registered. The ruling therefore survives the loss of its weakest leg, and the replacement is **stronger** because it is a property of the rule rather than of the hardware | Measured: `davis/M1_deepdta` best **validation** MSE 0.225388 → 0.233038 on the longer budget, which a prefix relation makes impossible. Cause established by the coordinator from the artefacts and the code, not inferred: the two invocations diverge at **epoch 1** (`train_mse_first` 2.674657 vs 1.9835); the `src/train.py` diff between `88be1fd` and HEAD only refactors budget resolution and adds the regime guard (no new RNG draw, no change to seeding, batching or the model), `src/calibrate_r6.py` changed no seed, split, fold or batch logic, and `src/train.py:686` already records `cudnn.benchmark = True` as the reason. **Two invocations of one cell are not one trajectory, so no prefix argument can be made about them at all** |
+| **K2** | **§ 10.2 item 6 rewritten from a prediction to a measurement.** Measured: **three of four better, one worse on validation *and* test** (`davis/M1_deepdta` 0.242675 → 0.255850). The predicted direction ("better, closer to the literature regime, which flatters us") held for three of four and **may not be printed as a property of the change**. Two findings are added rather than buried: `davis/M1_deepdta` going backwards on a longer budget says its validation curve is noisy and its checkpoint unstable; and the run-to-run movement (0.0132 test MSE) is of the same order as the distances a reader would read between our figures and the published ones, so **the R6 table licenses a statement about the regime and none about a ranking, a margin or a third decimal** | The four re-runs. The vindication is also recorded: KIBA GraphDTA 23/38 → **146/150**, test MSE 0.591461 → **0.279019**, landing in the same regime as the other three — which is what the ruling was for |
+| **K3** | **§ 10.2 item 9 (new): the superseded and published rows stay side by side as *provenance*, and the caption must say they are not a comparison.** They differ in **two** factors at once (stopping rule *and* trajectory realisation) at **n = 1 per condition**, so no difference between a superseded and a published figure may be attributed to the stopping rule. Exact required caption given in item 9 | Revision 8 required both sets printed, for honest reporting. That requirement is right and is kept; what was missing is the *status* of the pair. A reader meeting two rows of one cell will read an ablation unless told otherwise, and this is not one |
+| **K4** | **§ 9.6's determinism bullet amended, and § 10.2 item 10 (new) rules that no further disclosure is needed beyond it.** The clause is correct in kind and needs no replacement; two things are added, both weakening our position: its second half (*"neural runs are reproducible to within fold-level noise"*) was an **assertion** and is **not measurable from anything on disk, because no two runs in this study share a configuration** — the R6 pair differs in stopping rule, the superseded `kiba/colddrug M1_deepdta` runs differ in `n_filters` — so the Methods must say the magnitude is **unknown**; and the clean measured instance is the **epoch-1 divergence**, not the 0.0132 test-MSE gap, which confounds nondeterminism with the budget change | A correction to the brief's own framing, in the direction that costs us: the headline pair is *not* evidence of nondeterminism alone. **No claim may be extracted from the pair, and nothing is re-run to make it comparable** — R6 is fixed at four runs by the researcher, and a deterministic re-run would itself be a protocol change made after seeing a result. § 4.3's trimmed 3-extra-seeds footnote is named as the instrument that *would* measure it; reinstating it is the researcher's call and is not required by this ruling |
+
+**What revision 8a does not change.** The R6 ruling itself (fixed 150-epoch budget, early stopping disabled, publishers' splits and untuned centres, four runs, both sets printed) stands. J2, J3, J4, J5 and J6 of revision 8 are untouched — none of them argued from determinism. No main-table number, no primary test, no α.
 
 ### Revision 8 — 2026-12-14 (`experiment-designer`) — rulings taken **after** the grid was read: what R6 has to be, and what "quarantined" means inside § 8.4.2
 
@@ -17,7 +31,7 @@
 
 | # | Change | Decision and basis |
 |---|---|---|
-| **J1** | **The R6 comparability block is re-specified and must be re-run for all four cells (§ 10 risk R6 rewritten, new § 10.2, § 12 step 10 rewritten).** R6 runs keep the publishers' split files and the publishers' untuned hyperparameter centres, and are now trained on a **fixed budget of `max_epochs = 150` with validation-based early stopping disabled** (`min_epochs`/patience inoperative), retaining the best-validation checkpoint exactly as before. Both the existing patience-stopped figures and the new fixed-budget figures are printed. **Neither of the two options I was offered is adopted:** substituting our HPO-selected configuration is refused (it imports hyperparameters selected on validation pairs that *overlap the published test fold*, § 10.2 item 2 — a selection leak into the only row the paper calls comparable), and "keep it and state it cannot discriminate" is refused as a final answer (it leaves risk R6 undischarged in the one cell where § 11.2 shows we have no retrieved literature value either). | **(a)** trigger: KIBA `M2_graphdta` selected best epoch 23 of 38 with the training loss still falling, against 94–121 epochs (best 79–106) for the same architecture on our own KIBA random folds. **(b)** mechanical: epochs run, best epoch, `train_mse_still_falling` — the same diagnostic class § 6.5 declared ("if a cell still stops at the floor with its training loss descending, the diagnostic flags of § 8.4 catch it"), not the value 0.5915. **(c)** applied to **all four** R6 runs including the three that converged and whose current numbers flatter us. **(d)** it is **weakly dominant in convergence**: with the same best-on-validation selection rule and a strictly longer trajectory, the selected checkpoint's validation MSE can only be equal or lower, so the change cannot be a device for stopping a run at a convenient place. The published R6 figures may move, most likely **toward** the literature regime, which is the direction that flatters our implementation — that direction is stated in § 10.2 item 6 and both figure sets are printed so a reader can see exactly what the change bought |
+| **J1** | **The R6 comparability block is re-specified and must be re-run for all four cells (§ 10 risk R6 rewritten, new § 10.2, § 12 step 10 rewritten).** R6 runs keep the publishers' split files and the publishers' untuned hyperparameter centres, and are now trained on a **fixed budget of `max_epochs = 150` with validation-based early stopping disabled** (`min_epochs`/patience inoperative), retaining the best-validation checkpoint exactly as before. Both the existing patience-stopped figures and the new fixed-budget figures are printed. **Neither of the two options I was offered is adopted:** substituting our HPO-selected configuration is refused (it imports hyperparameters selected on validation pairs that *overlap the published test fold*, § 10.2 item 2 — a selection leak into the only row the paper calls comparable), and "keep it and state it cannot discriminate" is refused as a final answer (it leaves risk R6 undischarged in the one cell where § 11.2 shows we have no retrieved literature value either). | **(a)** trigger: KIBA `M2_graphdta` selected best epoch 23 of 38 with the training loss still falling, against 94–121 epochs (best 79–106) for the same architecture on our own KIBA random folds. **(b)** mechanical: epochs run, best epoch, `train_mse_still_falling` — the same diagnostic class § 6.5 declared ("if a cell still stops at the floor with its training loss descending, the diagnostic flags of § 8.4 catch it"), not the value 0.5915. **(c)** applied to **all four** R6 runs including the three that converged and whose current numbers flatter us. **(d)** ~~it is **weakly dominant in convergence**: with the same best-on-validation selection rule and a strictly longer trajectory, the selected checkpoint's validation MSE can only be equal or lower, so the change cannot be a device for stopping a run at a convenient place. The published R6 figures may move, most likely **toward** the literature regime, which is the direction that flatters our implementation~~ — **both halves of (d) are superseded by revision 8a: the dominance claim was measured FALSE (K1) and the predicted direction held for only three of four runs (K2).** Replaced by the parameter-free argument of § 10.2 item 5 and the measured direction table of § 10.2 item 6; both figure sets are printed so a reader can see exactly what the change bought |
 | **J2** | **§ 8.4.2 condition 2 is reworded to say "majority-quarantined" where it said "quarantined", and is split into (a) parent cell, (b) A5 COLD arm's own cell, (c) criterion-2 flags.** `src/a5_control.py`'s reading ("the parent main-grid cold cell has **any** flagged fold") is **wrong and must be changed**: it is stricter than this document, and stricter in a way that contradicts G5. | Within revision 6, G5 *defines* the vocabulary: minority-flagged ⇒ "publishes the all-folds mean plus the flag count"; majority ⇒ "**no mean at all** — the cell is quarantined entirely". Condition 2 was written in the same revision and must be read with that definition. The substantive reason is in § 8.4.2 itself: condition 2 is the **cell-level** check that *there is a published collapse to decompose*, while the fold-level "is this arm a model?" protection is condition 1, measured per arm per fold **on `E(k)`** — the set each arm is scored on, which is the whole lesson of A3-C3. "Any flagged fold" would withhold the decomposition of a gap the main table publishes, and would do so on the basis of flags computed on a *different* set (the parent's validation folds) for runs that are in part *different runs* (on Davis the A5 COLD arm is retrained at `N*`). **Direction: the correction can only ever *add* `ν_share` rows, never remove one. It adds none today** — the only affected row, `davis/C1/M3_mlp`, stays suppressed by condition 1 (fold 2 floor ratio 1.102820) and by new clause (b) |
 | **J3** | **§ 8.4.2 gains a sixth condition: the share is not reported where `δ < 0` at the point estimate** (`nu_share_suppressed_reason = "delta_negative_share_not_defined"`), with `ν`, `δ`, `T_E` and the raw ratio still printed in absolute units. `results-analyst`'s remedy for audit M2 is **upheld and written into the gate** rather than left as a reporting convention. | A ratio `ν/T_E > 1` with a negative remainder is not a share of anything; § 8.2.2 already prescribes exactly this remedy ("otherwise report `ν` and `δ` in absolute units and no ratio") for the neighbouring case, so this is the design's own remedy applied to a case the five conditions failed to enumerate. **(b)** the trigger is a **sign**, not a magnitude. **(c)** evaluated on all 16 pooled rows, not the two where it bites. **(d)** it **removes** two published numbers (`davis/C2/C1b_rf_ecfp_aac` 1.0319, `kiba/C1/M3_mlp` 1.0244) and adds none. It is a condition and not a convention because the gate is the single place where the share's definedness is adjudicated and the only place that emits a machine-checkable suppression reason; a convention lives in prose and is lost at the next re-aggregation. The analyst's weaker companion flag (δ's BCa interval contains 0 ⇒ publish **with** a note) is kept as a **reporting requirement, not a condition**, and the asymmetry is deliberate: a point ratio above 1 is *undefined as a share*, whereas an interval touching 0 is *uncertainty about the complement* — the first is an arithmetic fact, the second a statistical one |
 | **J4** | **§ 8.4.1's required-response item 3 is harmonised with G5**: a **majority-quarantined** cell is excluded from every A5 decomposition; a minority-flagged cell is not excluded but carries its flag sentence into every A5 caption. | Item 3 was written in revision 4, when "flagged" and "deleted" were the same thing, and G5 (revision 6) split them without rewriting it. Read literally against G5 it contradicted condition 2 — which is precisely the disagreement the fifth audit and the analyst both reported. One vocabulary, one rule |
@@ -1199,7 +1213,7 @@ experiment/runs/<run-id>/
 
 - `run-id = {dataset}_{regime}_f{fold}_{setting}_{YYYYMMDDHHMMSS}_{git7}`; for A5 runs `regime` is `a5-C1` / `a5-C2` and an `_{arm}` field (`cold` / `warm`) is inserted after the fold, so that `davis_a5-C1_f0_warm_M2_...` and `davis_a5-C1_f0_cold_M2_...` cannot be confused. `config.json` carries `a5_arm`, `a5_manifest_sha256`, `matched_train_pair_count` and, for reused arms, `reused_from_run_id`.
 - **Seeds:** `seed = 1000 * fold + setting_index`, set for `random`, `numpy`, `torch`, `torch.cuda`, and the DataLoader generator. Recorded in `config.json`.
-- **Determinism, stated honestly:** `cudnn.benchmark = True` is kept for speed, so GPU reductions are not bit-wise reproducible. **Splits, folds, feature encodings and the RF are exactly reproducible; neural runs are reproducible to within fold-level noise.** The paper will say this rather than claim bit-wise determinism.
+- **Determinism, stated honestly:** `cudnn.benchmark = True` is kept for speed, so GPU reductions are not bit-wise reproducible. **Splits, folds, feature encodings and the RF are exactly reproducible; neural runs are reproducible to within fold-level noise.** The paper will say this rather than claim bit-wise determinism. ⚠️ **Amended 2026-12-15 (revision 8a, K4): the second half of that sentence is an assertion, and it is not measurable from anything on disk — no two runs in this study share a configuration.** A measured instance of the divergence now exists: the two R6 invocations of `davis/M1_deepdta` differ from **epoch 1** (`train_mse_first` 2.674657 vs 1.9835, ≈ 35 % relative), which no stopping rule can explain. Wherever "within fold-level noise" would carry weight, the paper must instead say that **the magnitude of run-to-run variation was not measured in this study**. Full reasoning, and why no claim may be extracted from the one available repeat, in **§ 10.2 item 10**.
 - **Git:** `experiment/` is a Git repository. The runner refuses to start if `git status --porcelain` is non-empty (override `--allow-dirty` for debugging only, which stamps `"dirty": true` into `config.json`). The commit hash is in the run-id and in `config.json`.
 - **Single aggregation point:** one script globs `runs/*/metrics.json` → `results/all_runs.parquet` → `results/main_table.csv`, `results/stats.csv`, `results/figures/*`. **Every number that reaches the manuscript carries its run-id**, satisfying system rule 2 and the checklist item "every number auto-generated from run outputs".
 
@@ -1385,11 +1399,29 @@ revision-8 preamble are answered as follows:
 - **Applied to the whole class.** All four R6 runs, including the three that converged
   (Davis M1 44/59, Davis M2 85/100, KIBA M1 58/73) and whose current figures flatter the
   implementation. A rule applied only to the run that failed would be selection.
-- **Weakly dominant in convergence, so it cannot be a device.** The patience-stopped
+- ~~**Weakly dominant in convergence, so it cannot be a device.** The patience-stopped
   trajectory is a *prefix* of the fixed-budget trajectory under the same seed and the same
   best-on-validation selection rule, so the selected checkpoint's **validation** MSE can
   only be equal or lower. The change can only make a run more converged, never less, and
-  it cannot be steered toward a convenient stopping point.
+  it cannot be steered toward a convenient stopping point.~~ **WITHDRAWN — measured false,
+  2026-12-15 (revision 8a, K1). `davis/M1_deepdta`'s best *validation* MSE got WORSE on the
+  longer budget (0.225388 → 0.233038), which a prefix relation makes impossible.** The
+  premise was wrong, not the arithmetic: with `training.cudnn_benchmark = True` (§ 9.6) two
+  invocations of the same cell are **not the same trajectory**, and the two R6 invocations
+  are measured to diverge from **epoch 1** (`train_mse_first` 2.674657 old vs 1.9835 new) —
+  a difference no stopping rule can produce, since a stopping rule cannot reach backwards
+  into epoch 1. No prefix argument can be made about these runs at all. **Replaced by the
+  parameter-free argument below**, which does not depend on determinism.
+- **No free parameter survives the change, so there is nothing left to steer** *(replaces
+  the withdrawn leg; revision 8a, K1)*. The old rule had a parameter whose effect is exactly
+  "where the run stops" (patience, plus the § 6.5 floor, plus wherever the validation curve
+  happened to wobble). The new rule has **none**: the budget is fixed at `max_epochs = 150`,
+  the value § 6.4 declared for **every** setting in the whole study on 2026-12-08, and the
+  checkpoint rule is unchanged. There is no quantity a later reader could suspect of having
+  been chosen to suit a number, which is a **stronger** anti-gaming property than weak
+  dominance was, because it is a property of the rule rather than of the runs — it holds
+  whether or not the hardware is deterministic. It is also verifiable: the rule was written
+  into this document on 2026-12-14 and the four runs were executed afterwards.
 - **It touches nothing pre-registered.** R6 appears nowhere in § 7.3.3, carries no
   p-value, consumes no α, and enters no table that feeds the 36 primary tests.
 - **Nothing is replaced silently.** The four existing runs stay on disk and in the table
@@ -1398,14 +1430,40 @@ revision-8 preamble are answered as follows:
   hidden"), applied to a row rather than a flag. The analyst's "cannot discriminate"
   sentence therefore survives as the verdict on the *old* row.
 
-**6. Direction of the change in the published numbers, stated plainly.** Test MSE may move
-either way per run, but the expected direction for the under-converged run is
-**downward (better), i.e. closer to the literature regime** — and that is the direction
-that **flatters our implementation and supports the paper's premise** that the collapse
-claims rest on credible re-implementations. That is why items 4–5 above insist on
-class-wide application and on printing both figure sets: the admissibility of this change
-rests on its mechanical trigger and its uniform scope, **not** on its being neutral, and
-the Methods must say so in those words.
+**6. Direction of the change — MEASURED, superseding the prediction (rewritten 2026-12-15,
+revision 8a, K2).** Revision 8 predicted "downward (better), i.e. closer to the literature
+regime". **The paper prints the measured direction, never the predicted one.** Measured
+over all four runs:
+
+| run | best epoch, old → new | best **val** MSE, old → new | **test** MSE, old → new | direction |
+|---|---|---|---|---|
+| davis `M1_deepdta` | 44 → 108 | 0.225388 → **0.233038** | 0.242675 → **0.255850** | **worse on both** |
+| davis `M2_graphdta` | 85 → 142 | 0.285003 → 0.270262 | 0.325152 → 0.307697 | better |
+| kiba `M1_deepdta` | 58 → 146 | 0.188486 → 0.178280 | 0.198710 → 0.195813 | better |
+| kiba `M2_graphdta` | 23 → **146** | 0.610986 → **0.271411** | 0.591461 → **0.279019** | better, and by an order more than the rest |
+
+**Three better, one worse — on validation as well as on test.** The prediction was right
+for three of four and must not be stated as a property of the change. Three consequences,
+all binding on the Methods:
+
+1. **The substance of the ruling is vindicated and is a within-run fact.** KIBA GraphDTA's
+   diagnosis (best epoch 23 of 38, training loss still falling) needed no cross-run
+   comparison, and neither does its repair (best epoch 146 of 150, test MSE 0.279019, the
+   same regime as the other three). The "cannot discriminate" verdict on the superseded row
+   stands exactly as `results-analyst` wrote it.
+2. **`davis/M1_deepdta` going backwards on a longer budget is itself a reportable
+   diagnostic**, not an embarrassment to be smoothed over: it says that cell's validation
+   curve is noisy enough that the selected checkpoint is unstable between invocations.
+3. **Therefore the R6 row may not be read finely.** The run-to-run movement visible here
+   (0.0132 on `davis/M1_deepdta` test MSE) is of the same order as the distances a reader
+   would be tempted to interpret between our figures and the published ones. **The R6
+   table licenses a statement about the *regime* — "our re-implementations land where the
+   published models land" — and no statement about a ranking, a margin, or a third
+   decimal.** That sentence belongs in the caption, not only in the limitations.
+
+The admissibility of the change rests on its mechanical trigger, its class-wide scope and
+its parameter-free rule (item 5), **not** on the direction of its outcome, and the Methods
+must say so in those words.
 
 **7. Strengthening the row from one run to five — specified, recommended, and subject to
 the researcher's approval.** The audit's criticism of R6 has two halves; the ruling above
@@ -1443,6 +1501,69 @@ then carries that calibration caveat in the same paragraph; (e) as a cross-check
 (94–121 epochs, best 79–106, MSE 0.167–0.177), which is evidence that the implementation
 is not structurally weak — but it is measured on **our** split and § 11.3 item 1 forbids
 reading it against any published number.
+
+**9. May the superseded and published rows be printed side by side? Yes — as provenance,
+never as a comparison (new 2026-12-15, revision 8a, K3).** Revision 8 required both figure
+sets in the table, on the honest-reporting ground that nothing may be replaced silently.
+That requirement **stands**, but its status has to be stated or a reader will take the pair
+for something it is not:
+
+- **It is not an ablation of the stopping rule.** The two sets differ in **two** factors at
+  once — the stopping rule *and* the trajectory realisation (§ 9.6; measured divergence
+  from epoch 1) — so every per-run difference in the item-6 table is a confounded sum of
+  the two, with **n = 1 per condition**. Not one of those eight numbers supports a
+  statement of the form "the fixed budget improves/worsens the result by X".
+- **It is not a measurement of run-to-run variance either**, for the same reason in
+  reverse: the stopping rule is not held fixed. See item 10.
+- **What it is:** the audit trail required by system rule 2 and by § 8.5.3's
+  honest-reporting discipline — the record of what stood in `results/r6_calibration.json`
+  before this ruling and what stands there after it. The **published calibration figures
+  are the fixed-budget runs**; the patience-stopped runs are superseded provenance, kept on
+  disk and printed so that no reader has to take the swap on trust.
+
+**Required caption, and it may not be paraphrased into something weaker:** *"Published R6
+figures are the fixed-budget runs (150 epochs, early stopping disabled, publishers' split
+files and untuned hyperparameter centres). The superseded patience-stopped runs of
+2026-12-13 are shown for provenance only. The two sets are **not** a controlled comparison
+of stopping rules: they differ in the stopping rule and in the trajectory realisation
+(`cudnn.benchmark = True`; the two invocations of `davis/M1_deepdta` diverge from epoch 1,
+training MSE 2.6747 vs 1.9835), and each condition has n = 1. No difference between a
+superseded and a published figure may be attributed to the stopping rule."*
+
+**10. Does non-bit-wise reproducibility need a disclosure beyond § 9? The clause exists and
+is correct in kind; revision 8a adds the measured instance and one honest limit (K4).**
+The clause is **§ 9.6, bullet "Determinism, stated honestly"**: *"`cudnn.benchmark = True`
+is kept for speed, so GPU reductions are not bit-wise reproducible. Splits, folds, feature
+encodings and the RF are exactly reproducible; neural runs are reproducible to within
+fold-level noise."* Nothing in it is contradicted by what was measured, and no new clause is
+needed. Two amendments only, both of which make it weaker rather than stronger:
+
+- **Its second half was an assertion and remains unquantified.** "Reproducible to within
+  fold-level noise" was never measured and **cannot** be measured from anything on disk:
+  **no two runs in this study share a configuration.** The two R6 invocations differ in
+  stopping rule; the superseded `kiba/colddrug M1_deepdta` runs differ in hyperparameters
+  (`n_filters` 128 → 96). So the magnitude of pure run-to-run variation is **unknown in this
+  study**, and the Methods must say "unknown", not "within fold-level noise", wherever that
+  phrase would carry weight.
+- **The coordinator's framing needs one correction, in our own favour's opposite
+  direction.** The 0.242675 vs 0.255850 pair is **not** a measured instance of
+  nondeterminism: it confounds nondeterminism with the budget change. What *is* clean
+  evidence is the **epoch-1 divergence** (`train_mse_first` 2.674657 vs 1.9835, ≈ 35 %
+  relative), because no stopping rule can alter epoch 1. That is the instance to cite, and
+  it is a strong one — it shows the divergence begins immediately and is not a late
+  accumulation.
+- **No claim may be made from the pair.** Specifically: we may not say how much of the
+  0.0132 is the budget and how much is the trajectory, and we may not re-run to find out —
+  the researcher has fixed R6 at four runs, and a deterministic re-run would be a further
+  protocol change made after seeing a result, which is the thing revision 8 is at pains to
+  constrain. **The design already names the instrument that would measure it** — § 4.3's
+  optional "3 extra seeds for M1 and M2 on fold 1 only" footnote, removed by § 9.3 trim 5
+  — and reinstating it is the researcher's call, is **not** required by this ruling, and
+  would answer a different question (initialisation variance on the main grid, not R6).
+  Until then the honest sentence is: *"neural runs are not bit-wise reproducible
+  (`cudnn.benchmark = True`); the magnitude of run-to-run variation was not measured in this
+  study, and the one available repeat of a cell confounds it with a change of stopping
+  rule."*
 
 ---
 
@@ -1550,15 +1671,17 @@ Two reporting rules follow, and they are not optional:
 | 8b | `ml-engineer` | **`src/noise_ceiling.py`** (§ 2.5) → `results/noise_ceiling.json`: `MSE_floor` and `CI_ceiling` per dataset and per (regime × fold) test set, plus the dataset-level table of § 2.5.3 | the regenerated Davis/KIBA values reproduce § 2.5.3 (0.03223 / 0.00092) to 5 decimals; no GPU |
 | 9a | `ml-engineer` | **`src/a5_control.py`** (§ 8.5) + `configs/a5.json` → the four `*_a5-C*_k3.json` manifests + audits; `--dry-run` reproduces the feasibility table of § 8.2.4; `SUPERSEDED_BY` stamped into the four old `*_ctrl-C*` files; `MANIFEST.sha256` regenerated | **every flag in § 8.5.3 `matching` is `true`** for all 12 fold-cells, with the one declared exception (Davis `deficit_frac` where `cold_arm_source = "train"`). No matching parameter hard-coded |
 | 9b | `ml-engineer` | **A5 runs** (§ 8.2.5): 48 WARM GPU/CPU runs + **24** Davis matched-COLD runs ≈ **5.8 GPU h**; COLD-on-KIBA and FULL arms extracted from saved `predictions.parquet` | `identity_residual < 1e-9` on every (cell, fold, setting) row of `results/a5_decomposition.csv`; `ν` and `δ` reported with their bootstrap CIs; `ν_share` suppressed where `T_E` is not bounded away from 0 |
-| 10 | `ml-engineer` | **R6 calibration replication** on the published 6-fold split. ⚠️ **Re-specified in revision 8 (§ 10.2 item 4): fixed `max_epochs = 150` with early stopping disabled for the `r6` block only, publishers' untuned centres kept, `--use-hpo` forbidden for any published figure, all four runs re-run (≈ 1.3 GPU h), the existing four runs retained on disk.** Optional and recommended (§ 10.2 item 7, **researcher's approval required**): 5 validation-fold rotations per cell instead of 1 → 20 runs, ≈ 6.7 GPU h, reported as mean ± SD | result printed next to § 11.1 **with `best_epoch` and `epochs_run` in the same table**, both the patience-stopped and the fixed-budget figures shown, and the § 10.2 item 8 statements attached |
+| 10 | `ml-engineer` | **R6 calibration replication** on the published 6-fold split. ⚠️ **Re-specified in revision 8 (§ 10.2 item 4): fixed `max_epochs = 150` with early stopping disabled for the `r6` block only, publishers' untuned centres kept, `--use-hpo` forbidden for any published figure, all four runs re-run (≈ 1.3 GPU h), the existing four runs retained on disk.** Optional and recommended (§ 10.2 item 7, **researcher's approval required**): 5 validation-fold rotations per cell instead of 1 → 20 runs, ≈ 6.7 GPU h, reported as mean ± SD | result printed next to § 11.1 **with `best_epoch` and `epochs_run` in the same table**, both the patience-stopped and the fixed-budget figures shown **under the § 10.2 item 9 caption (provenance, not an ablation)**, and the § 10.2 item 8 statements attached. **Executed 2026-12-15; outcome in § 10.2 item 6** |
 | 11 | `ml-engineer` | `src/aggregate.py` → `results/all_runs.parquet`, `main_table.csv`; `src/stats.py` → grouped bootstrap, Holm/BH, effect sizes, Friedman/Nemenyi, RQ5 τ table; A6/A7 re-analyses from saved predictions | every manuscript cell traceable to a run-id |
 | 12 | `experiment-auditor` | audit report: leakage, split integrity, metric correctness, budget parity, statistics | **no results chapter is written before this clears** (system rule 3) |
 | 13 | `results-analyst` → `academic-writer` | tables + the 3 locked figures (performance collapse; convergence curves; similarity distributions) and the Results/Discussion text | — |
 
-**Two operating rules that follow from the failed first launch (revision 7, binding):**
+**Three operating rules, binding (1–2 from the failed first launch, revision 7; 3 added in revision 8a):**
 
 1. **A block that writes a Git-tracked artefact is never combined in one command with a training block.** Manifest/calibration/aggregation blocks dirty the tree the moment they succeed, and the § 9.6 gate is evaluated per run, so a mixed command fails *after* consuming GPU time rather than before. The runner now refuses such a combination outright and prints the two correct commands to issue instead.
 2. **The runner does not commit, by design.** An automatic commit would manufacture a code revision that no human reviewed, and §  9.6's audit trail depends on the commit hash denoting reviewed code. The operator commits between blocks; that is the intended friction, not an omission.
+
+3. **Cross-clause read-back before any revision of this document is called final (added in revision 8a, binding on `experiment-designer`).** Three defects of one class have now been found — § 8.4.1 criterion 1 vs § 8.2.3's deliberate WARM mismatch (A3-C3); § 8.4.2 condition 2 vs G5's vocabulary (J2/J4); § 10.2's dominance argument vs § 9.6's non-determinism disclaimer (K1) — and in every case **both clauses were already in this document, written in different revisions, and never read against each other.** None was caught by re-reading the clause being written; each was caught by *running* something. Therefore: whenever a revision adds or rewrites a clause, its author must name the clauses elsewhere in this document that the new one **presupposes** — a distribution, a determinism property, a vocabulary term, a granularity, a budget — and read each of them, citing the section numbers in the changelog entry. **A revision whose changelog cites no cross-clause read-back has not had one.**
 
 **Figures (locked at 3 by `profile.md`, with the panel content specified here):**
 1. *Performance collapse* — MSE and CI per setting across the three regimes, both datasets, individual fold points overlaid on the mean, with the constant-predictor floor as a reference line.
