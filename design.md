@@ -6,11 +6,28 @@
 - **Inputs read:** `researcher-profile.md`, `profile.md`, `literature.md` (94 refs), `reports/contested-refs.md`, `templates/cs-experiment-checklist.md`
 - **Status:** protocol approved by the researcher 2026-12-05 (`profile.md` § Protocol approval). **Revision 4 (2026-12-08) raises the HPO trial budget, adds an early-stopping floor, and re-estimates the total from measured per-epoch times: the budget decision in § 13 item 14 blocks the HPO block and the main grid.** The § 9.0.3 timing gate must run first; it costs ≈ 15 min.
 - **Revision 8 (2026-12-14) — the grid is complete and five audits deep.** Four rulings taken *after* reading the results, each with its admissibility stated: the R6 comparability block is re-specified and must be re-run (§ 10.2), § 8.4.2 condition 2 is reworded to G5's vocabulary and `src/a5_control.py` must change to match (§ 8.4.2 cond. 2, J2), the `ν_share` gate gains a sixth condition (§ 8.4.2 cond. 6, J3), and § 11.4's Lacuna claim is corrected (J6). **Open items requiring the researcher: the 4 → 20-run strengthening of § 10.2 item 7 (the researcher has since fixed R6 at four runs; recorded as declined unless he reopens it).**
+- **Revision 8b (2026-12-16).** Audit 6 (C3) found four complete **repeat runs of published cells at an identical configuration, seed and training-code generation** in `rerun-archive-kiba-colddrug-M1-deepdta/stray-duplicates-84f435f/` — the instrument § 9.6 and § 10.2 item 10 both asserted this study does not possess. Both assertions are **struck as false** (L1). The researcher decided on 2026-12-16 to **publish the four pairs as the study's measured bound on run-to-run variation** (`profile.md` item 3); the protocol for doing so, including what it forbids, is **§ 10.3**. Audit 6's M3 is ruled in favour of J4 (**§ 8.4.2, L6: three A5 components withdrawn**).
 - **Revision 8a (2026-12-15).** The R6 re-run of § 10.2 item 4 **has been executed**. One leg of revision 8's own admissibility argument for it ("weakly dominant in convergence") was measured **false** and is struck: `cudnn.benchmark = True` means two invocations of one cell are not one trajectory (§ 9.6). The ruling stands on its remaining three legs plus a parameter-free replacement (§ 10.2 item 5); the direction of the change is now **measured, not predicted** (§ 10.2 item 6: three better, one worse); the superseded rows are provenance and not an ablation (§ 10.2 item 9); run-to-run variance is **unmeasured and unmeasurable from what is on disk** (§ 10.2 item 10, § 9.6).
 
 ---
 
 ## Changelog
+
+### Revision 8b — 2026-12-16 (`experiment-designer`) — the study *does* possess the instrument I said it lacked; the measurement is published, and its use is constrained
+
+> **Second correction against myself in two days, and the same shape as the first.** Revision 8a struck a claim of mine that argued from determinism. Revision 8b strikes the claim I replaced it with: that **"no two runs in this study share a configuration"**, so run-to-run variation was unmeasurable and the Methods had to say "unknown". Four complete repeats of published `kiba/random` cells were on disk when I wrote that — outside `runs/`, in an archive whose existence I knew about and whose contents I did not enumerate. I checked the two cases I happened to have in mind (the R6 pair; the superseded `kiba/colddrug` runs) and generalised from them to a universal negative about the artefacts. That is not a clerical slip: **a negative claim about a corpus requires an enumeration of the corpus**, and I asserted one without it. Operating rule 3 is amended accordingly (§ 12), and so is my own standing: the auditor, not I, is the one who enumerates.
+
+| # | Change | Decision and basis |
+|---|---|---|
+| **L1** | **§ 9.6's "unknown" amendment and § 10.2 item 10's "no two runs share a configuration" are struck (not deleted) and replaced by the measurement.** The four repeats differ from their published counterparts in exactly two `config.json` keys (`git`, `run_id`), with nothing in the training path changed between the commits; measured test-MSE movements **+0.007154, −0.003681, +0.012517, +0.004536**, best epochs 122→98 / 100→79 / 138→85 / 106→89. **Published as the study's measured bound** per the researcher's decision of 2026-12-16 (`profile.md` item 3) | Audit 6 C3, verified key by key against the artefacts; `rerun-archive-kiba-colddrug-M1-deepdta/PROVENANCE.md` as the primary record. What survives from item 10 is only its narrow part: **the R6 pair still licenses no magnitude**, because it still confounds the stopping rule with the trajectory. The magnitude now comes from pairs that hold the configuration fixed |
+| **L2** | **New § 10.3: the measurement's protocol.** The word "bound" is pinned to **"movement *reaches* 0.0125 test MSE"** — a *demonstrated lower bound on the magnitude*, never an upper one, because four observations can show a magnitude is attained and cannot cap it. Forbidden outright: a mean of the four, an SD, a standard error, a CI, any "±", any `√n` reduction for the five-fold cell means, and any extrapolation to Davis, the cold regimes, `M3_mlp`, the RF or the analytic references | n = 4 pairs, one dataset, one regime, two architectures, two folds, **zero design**. The transportable forms are the two scale-free ones (**≈ 7 % of the cell mean**, **≈ 4 × the printed fold-to-fold SD**), because § 7.2.1 forbids carrying an MSE across datasets |
+| **L3** | **§ 10.3 item 4 — the reading limit now binds the 36 primary tests, superseding § 10.2 item 6's R6-only version.** The § 7.1 bootstrap resamples **evaluation units** and is blind to training-run variability, so the published intervals carry one source of uncertainty and not the other. `results-analyst` must print every primary effect **as a multiple of the measured movement** and flag every test below **3×**; flagged tests keep their numbers and lose their adjectives. Candidates visible today: `kiba/coldtarget` M2 vs `C2` (+0.025309, BH-only), M1 vs `C1b` (−0.021796), M2 vs `C1b` (+0.022428) | Zero GPU, zero new instrument — it is arithmetic over `stats.csv`. This is the consequence the researcher's decision makes unavoidable ("no comparison anywhere in the paper may rest on a difference of this order") and it is stated uniformly for our own comparisons **and** for any comparison against § 11.1 |
+| **L4** | **§ 10.3 item 5 — the selection asymmetry is disclosed with the measurement, and the bound is one-sided in practice.** Required: which run was kept (the original sweep), that **provenance and not value decided** and was fixed before any number was compared, the 4-of-4 validation asymmetry, **and its weight quantified** — four pairs falling the same way has probability 1/8 two-sided under a no-difference null, which is *arithmetic, not evidence of integrity*: consistent with chance and equally consistent with mild favourable selection, and the data cannot separate them. Consequence: *"the published figures may be optimistic by up to the measured amount"*, **never a symmetric ± whisker**. Plus a **required zero-GPU sensitivity**: recompute the two affected cell means with **all four** repeats substituted (a complete, pre-specified swap, never a per-run choice) and report the movement | The asymmetry is a fact the reader is entitled to and the one thing that could make the bound self-serving. Quantifying its weight is the only way to avoid both overclaiming integrity and conceding bias we have no evidence for |
+| **L5** | **§ 10.3 items 6–7: the aborted shells are named in the paper's run census (not in any results table), and Table 12's "duplicate (cell, fold) runs: 0" is re-scoped to `runs/`.** Two archived shells and three in `runs/`, none holding a `config.json` or `metrics.json`, measure nothing — but the release's directory count must reconcile, and as printed the integrity line is **a check that cannot fail on the thing a reader takes it to cover** | Audit 6 C3 (d) and minor 7. Same defect class as the vacuous trial census in `checkpoint-1.md`: a true statement whose scope is narrower than its reading |
+| **L6** | **§ 8.4.2's "`ν` and `δ` remain meaningful" is scoped, resolving audit 6 M3 in favour of J4.** Conditions 1/3/4/5/6 → components still printed with a flag (the cell is publishable). **Condition 2 by majority-quarantine → the components are withheld too, not only the share**; the row prints `not computable (A5 COLD arm majority-quarantined, k of n folds)`. **This removes three published numbers** (`davis/C1/M3_mlp`'s `ν` +0.359474, `δ` +0.063263, `T_E` +0.422737) **and adds none** | `ν`'s numerator contains `mse_cold_E`, which G5 **withholds from the main table** for a majority-quarantined cell. Publishing a difference built on a mean we refuse to publish lets the withheld quantity re-enter through the A5 table — the side door clause (a) exists to close. No conclusion depends on it: `davis/C1` is the marginal `n_units = 42` cell and the decomposition claim rests on KIBA (§ 8.4, § 8.2.4) |
+| **L7** | **§ 12 operating rule 3 amended after failing on its first outing** (two further instances in the next audit): the cross-clause read-back is now owned by **`experiment-auditor`, not the clause's author**, and **any clause asserting a negative about the artefacts must cite the enumeration that establishes it** or be written as "I did not find", not "there is none" | Four of the five instances were invisible to me while I was writing the contradicting clause, because the presupposition was mine. The named root cause: this document states most rules twice, as a clause and as a worked example, and **the examples age faster than the clauses** |
+
+**What revision 8b does not change.** No split, no fold, no metric, no member of the primary family, no α, no R6 figure, and no main-table mean. It removes three A5 components (L6), adds one required sensitivity and one required per-test multiple (L3, L4), and replaces a mandated Methods sentence that was false (L1).
 
 ### Revision 8a — 2026-12-15 (`experiment-designer`) — one leg of revision 8's own admissibility argument was measured FALSE; struck and replaced
 
@@ -955,7 +972,13 @@ The verification runs produced `ν_share = 0.8696` with the **COLD arm at MSE 1.
 
 **Reporting requirement (G6).** For **every** row with `n_units < 30`, the percentile interval is printed beside the BCa one and `n_units` is printed in the same table. The columns already exist; they must be surfaced, not merely stored.
 
-`ν` and `δ` themselves remain meaningful and are still reported when condition 1 fails, **but** with an explicit flag in the caption that at least one arm does not beat the training mean, so the reader cannot mistake a failure gap for a novelty gap. The three per-arm booleans and the floor on `E(k)` go into `results/a5_decomposition.csv` (§ 8.5.5) as `arm_beats_constant_on_E_{cold,warm,full}` and `const_floor_E`.
+`ν` and `δ` themselves remain meaningful and are still reported when condition 1 fails, **but** with an explicit flag in the caption that at least one arm does not beat the training mean, so the reader cannot mistake a failure gap for a novelty gap.
+
+> **Which failures this sentence covers, and which it does not — the fifth cross-clause disagreement, ruled in revision 8b (L6; audit 6 M3).** Read without a scope, the sentence above collides with § 8.4.1 required-response item 3 as harmonised by J4 ("a majority-quarantined cell is excluded from **every** A5 decomposition"), and the implementation took this sentence's side: `davis/C1/M3_mlp` prints `ν = +0.359474`, `δ = +0.063263`, `T_E = +0.422737` in Table 6 although its A5 COLD-arm cell is majority-quarantined 2 of 3. **Ruling: J4 governs, and the two clauses are scoped so that their domains no longer overlap.**
+> - **Conditions 1, 3, 4, 5 and 6** concern the *quality or definedness of a quantity* in a cell that is itself publishable. There the sentence above holds: the identity `ν + δ = T_E` is exact by construction, the components are informative, and printing them with a flag is more honest than a blank. **Unchanged.**
+> - **Condition 2** concerns whether *the cell exists as a published result at all*. Where it fails by majority-quarantine — clause (a) the parent main-grid cold cell, or clause (b) the A5 COLD arm's own cell — **the components are withheld too, not only the share.** The row prints `not computable (A5 COLD arm majority-quarantined, k of n folds)` with the per-fold diagnostics remaining in `results/a5_decomposition.csv`.
+> - **Why, in one sentence a reviewer will accept:** `ν = mse_cold_E − mse_warm_E` has `mse_cold_E` in its numerator, and for a majority-quarantined cold cell that mean is **withheld from the main table by G5**. Publishing a difference built on a mean we refuse to publish, in the same paper, is incoherent — and it would let the withheld quantity re-enter through the A5 table, which is exactly the side door § 8.4.2 clause (a) was written to close.
+> - **This ruling changes published numbers: it removes three** (`davis/C1/M3_mlp`'s `ν`, `δ` and `T_E` from Table 6) **and adds none.** No conclusion depends on them: `davis/C1` is the marginal `n_units = 42` cell already restricted to exploratory language, and § 8.2.4 shows the Davis control is the weaker one for an unrelated reason, so the decomposition claim rests on KIBA either way (§ 8.4). `davis/C1/M1_deepdta` is **not** affected — condition 1 fails for it in 1 of 3 folds, so its share is suppressed while its components keep printing with the flag, which is precisely the first bullet above. The three per-arm booleans and the floor on `E(k)` go into `results/a5_decomposition.csv` (§ 8.5.5) as `arm_beats_constant_on_E_{cold,warm,full}` and `const_floor_E`.
 
 ### 8.5 A5 artefact specification (new in revision 2 — hand-off contract for `ml-engineer`)
 
@@ -1213,7 +1236,7 @@ experiment/runs/<run-id>/
 
 - `run-id = {dataset}_{regime}_f{fold}_{setting}_{YYYYMMDDHHMMSS}_{git7}`; for A5 runs `regime` is `a5-C1` / `a5-C2` and an `_{arm}` field (`cold` / `warm`) is inserted after the fold, so that `davis_a5-C1_f0_warm_M2_...` and `davis_a5-C1_f0_cold_M2_...` cannot be confused. `config.json` carries `a5_arm`, `a5_manifest_sha256`, `matched_train_pair_count` and, for reused arms, `reused_from_run_id`.
 - **Seeds:** `seed = 1000 * fold + setting_index`, set for `random`, `numpy`, `torch`, `torch.cuda`, and the DataLoader generator. Recorded in `config.json`.
-- **Determinism, stated honestly:** `cudnn.benchmark = True` is kept for speed, so GPU reductions are not bit-wise reproducible. **Splits, folds, feature encodings and the RF are exactly reproducible; neural runs are reproducible to within fold-level noise.** The paper will say this rather than claim bit-wise determinism. ⚠️ **Amended 2026-12-15 (revision 8a, K4): the second half of that sentence is an assertion, and it is not measurable from anything on disk — no two runs in this study share a configuration.** A measured instance of the divergence now exists: the two R6 invocations of `davis/M1_deepdta` differ from **epoch 1** (`train_mse_first` 2.674657 vs 1.9835, ≈ 35 % relative), which no stopping rule can explain. Wherever "within fold-level noise" would carry weight, the paper must instead say that **the magnitude of run-to-run variation was not measured in this study**. Full reasoning, and why no claim may be extracted from the one available repeat, in **§ 10.2 item 10**.
+- **Determinism, stated honestly:** `cudnn.benchmark = True` is kept for speed, so GPU reductions are not bit-wise reproducible. **Splits, folds, feature encodings and the RF are exactly reproducible; neural runs are reproducible to within fold-level noise.** The paper will say this rather than claim bit-wise determinism. ⚠️ **Amended 2026-12-15 (revision 8a, K4): the second half of that sentence is an assertion** — "reproducible to within fold-level noise" was never measured, and conflating it with the printed fold-to-fold SD is forbidden (§ 10.3 item 3). ~~It is not measurable from anything on disk — no two runs in this study share a configuration. Wherever "within fold-level noise" would carry weight, the paper must instead say that **the magnitude of run-to-run variation was not measured in this study**.~~ **STRUCK 2026-12-16 (revision 8b, L1): measurably false. The study does possess repeats of one configuration under one training-code generation** — four complete ones (`rerun-archive-kiba-colddrug-M1-deepdta/stray-duplicates-84f435f/`, whose `config.json` differs from its published counterpart in exactly two keys, `git` and `run_id`, with nothing in the training path changed between the two commits; audit 6 C3 verified this key by key). **Run-to-run movement in this study reaches 0.012517 in test MSE** (`kiba/random` f1 `M1_deepdta`, 0.173195 → 0.185711) — ≈ 7 % of that cell's published mean and ≈ 4 × the fold-to-fold SD printed beside it — with the four measured differences +0.007154, −0.003681, +0.012517, +0.004536 and best epochs moving 122→98, 100→79, 138→85, 106→89. **Published as the study's measured bound by the researcher's decision of 2026-12-16** (`profile.md` § Researcher decisions, item 3). What that bound does and does not license, and the four reporting rules that are not optional, are in **§ 10.3**. The earlier measured instance — the two R6 invocations of `davis/M1_deepdta` diverging from **epoch 1**, `train_mse_first` 2.674657 vs 1.9835 — stands as corroboration of the *mechanism*, and § 10.2 item 10's refusal to extract a *magnitude* from that confounded pair also stands.
 - **Git:** `experiment/` is a Git repository. The runner refuses to start if `git status --porcelain` is non-empty (override `--allow-dirty` for debugging only, which stamps `"dirty": true` into `config.json`). The commit hash is in the run-id and in `config.json`.
 - **Single aggregation point:** one script globs `runs/*/metrics.json` → `results/all_runs.parquet` → `results/main_table.csv`, `results/stats.csv`, `results/figures/*`. **Every number that reaches the manuscript carries its run-id**, satisfying system rule 2 and the checklist item "every number auto-generated from run outputs".
 
@@ -1573,13 +1596,19 @@ encodings and the RF are exactly reproducible; neural runs are reproducible to w
 fold-level noise."* Nothing in it is contradicted by what was measured, and no new clause is
 needed. Two amendments only, both of which make it weaker rather than stronger:
 
-- **Its second half was an assertion and remains unquantified.** "Reproducible to within
+- ~~**Its second half was an assertion and remains unquantified.** "Reproducible to within
   fold-level noise" was never measured and **cannot** be measured from anything on disk:
   **no two runs in this study share a configuration.** The two R6 invocations differ in
   stopping rule; the superseded `kiba/colddrug M1_deepdta` runs differ in hyperparameters
   (`n_filters` 128 → 96). So the magnitude of pure run-to-run variation is **unknown in this
   study**, and the Methods must say "unknown", not "within fold-level noise", wherever that
-  phrase would carry weight.
+  phrase would carry weight.~~ **STRUCK 2026-12-16 (revision 8b, L1).** The claim
+  "no two runs in this study share a configuration" is **false**: I checked the two cases I
+  knew of and inferred a universal from them, which is the same mistake in kind as revision
+  8a's prefix argument — a confident negative about the artefacts, asserted without
+  enumerating them. Four clean repeats were on disk, outside `runs/`, when I wrote it.
+  **The magnitude is measured and published** (§ 9.6; § 10.3), and the Methods says the
+  measured bound, never "unknown".
 - **The coordinator's framing needs one correction, in our own favour's opposite
   direction.** The 0.242675 vs 0.255850 pair is **not** a measured instance of
   nondeterminism: it confounds nondeterminism with the budget change. What *is* clean
@@ -1595,10 +1624,153 @@ needed. Two amendments only, both of which make it weaker rather than stronger:
   optional "3 extra seeds for M1 and M2 on fold 1 only" footnote, removed by § 9.3 trim 5
   — and reinstating it is the researcher's call, is **not** required by this ruling, and
   would answer a different question (initialisation variance on the main grid, not R6).
-  Until then the honest sentence is: *"neural runs are not bit-wise reproducible
+  ~~Until then the honest sentence is: *"neural runs are not bit-wise reproducible
   (`cudnn.benchmark = True`); the magnitude of run-to-run variation was not measured in this
   study, and the one available repeat of a cell confounds it with a change of stopping
-  rule."*
+  rule."*~~ **STRUCK 2026-12-16 (revision 8b, L1) — replaced by § 10.3's mandatory wording.**
+  What survives from this item, and only this: **the R6 pair still licenses no magnitude**,
+  because it still confounds the stopping rule with the trajectory. The magnitude now comes
+  from the four clean repeats of § 10.3, which hold the configuration fixed.
+
+### 10.3 Measured run-to-run variation — the four accidental repeats, and the only ways they may be used (new in revision 8b, L2–L5)
+
+**Status.** Four complete repeat runs of published `kiba/random` cells exist in
+`rerun-archive-kiba-colddrug-M1-deepdta/stray-duplicates-84f435f/`, produced on 2026-12-14
+when the G5 commit moved `HEAD`, `aggregate.cell_is_done` declared every deep run stale, and
+`--blocks kiba_deep` began retraining a finished cell; the operator stopped it and archived
+what it had produced so the grid kept one run per cell, and the resume defect was fixed in
+`4ce70b5`. Full record and provenance: `rerun-archive-kiba-colddrug-M1-deepdta/PROVENANCE.md`.
+Audit 6 (C3) verified key by key that each repeat's `config.json` differs from its published
+counterpart in exactly two keys (`git`, `run_id`), that `env.json` differs only in
+`timestamp`, and that `git diff e7f323a 84f435f` touches nothing in the training path.
+**The researcher decided on 2026-12-16 to publish them as the study's measured bound**
+(`profile.md` § Researcher decisions, item 3). This section is the protocol for doing that.
+
+| cell (fold) | published test MSE | repeat | difference | best epoch pub → repeat |
+|---|---|---|---|---|
+| `kiba/random` f0 `M1_deepdta` | 0.173375 | 0.180529 | **+0.007154** | 122 → 98 |
+| `kiba/random` f0 `M2_graphdta` | 0.168214 | 0.164533 | −0.003681 | 100 → 79 |
+| `kiba/random` f1 `M1_deepdta` | 0.173195 | 0.185711 | **+0.012517** | 138 → 85 |
+| `kiba/random` f1 `M2_graphdta` | 0.173873 | 0.178408 | +0.004536 | 106 → 89 |
+
+**1. What these four pairs license — and the word "bound" has to be pinned, because it is
+the one thing a reader will take too far.** They are an accidental, unplanned sample:
+**n = 4 pairs, one dataset, one regime, two architectures, two folds, zero design.** They
+license exactly one statement:
+
+> **Run-to-run movement under `cudnn.benchmark = True`, at a fixed configuration, fixed
+> seed and fixed code generation, *reaches* 0.0125 in test MSE on these cells — ≈ 7 % of the
+> cell mean and ≈ 4 × the fold-to-fold SD printed beside it.**
+
+**"Reaches", not "does not exceed".** Four observations can demonstrate that a magnitude is
+attained; they cannot cap it. The bound is therefore a **demonstrated lower bound on the
+magnitude** of run-to-run variation, and any sentence implying an upper bound — "variation
+is at most 0.0125", "within ±0.0125" — is **forbidden**. A reader must be able to see that
+the true worst case may be larger and that nothing here estimates it.
+
+**2. What they forbid, explicitly.** No mean of the four differences. No SD, no standard
+error, no confidence interval, no "±" anywhere. No `√n` reduction argument for the
+five-fold cell means (we have no distribution, and four accidental pairs do not license
+variance algebra). **No extrapolation** to Davis, to the cold regimes, to `M3_mlp`, or to
+the RF and analytic settings — the RF is exactly reproducible (§ 9.6) and the cold regimes
+have smaller evaluation sets and noisier validation curves, so if anything they are the
+*more* exposed, which is a reason for silence and not for a quiet assumption of similarity.
+
+**3. The fold-to-fold SD is not this quantity, and may never be offered as it.** The ± SD
+printed beside every cell mean is **split variance across five folds of one run each**;
+run-to-run variation is a *different* source, measured here at ≈ 4 × that SD. The two do not
+substitute for one another in either direction, and the Methods must say so in one sentence
+where the SD is defined. This discharges the analyst's own hostile-reviewer item 6, which
+previously had to be conceded.
+
+**4. Whether a difference of this order may be interpreted — ruling, and it binds the
+primary tests (this supersedes and strengthens § 10.2 item 6's R6-only reading limit).**
+The § 7.1 grouped bootstrap resamples **evaluation units**. It is blind to training-run
+variability by construction, so the published BCa intervals contain **one** source of
+uncertainty and not the other, and the two are independent. Therefore:
+
+- **A difference whose magnitude is of the order of the measured movement may not be
+  interpreted as a difference between settings, even when its bootstrap interval excludes
+  zero and Holm rejects.** An interval that excludes zero establishes that the *fitted
+  models we happen to have* differ on the evaluation units; it does not establish that a
+  re-run would reproduce the sign.
+- **Operationalised, with no new runs and no new instrument:** `results-analyst` must print,
+  for **every** one of the 36 primary tests, the effect magnitude **as a multiple of the
+  measured run-to-run movement**, and must flag every test whose multiple is **below 3**.
+  Flagged tests keep their numbers and lose their adjectives: they are reported as
+  "within the range of our measured run-to-run variation" and may not carry a
+  directional claim in the abstract, the conclusions, or any figure annotation. Candidates
+  visible in the current tables that must be checked first are `kiba/coldtarget`
+  `M2_graphdta` vs `C2_ligand_only` (+0.025309, BH-only), `M1_deepdta` vs `C1b` (−0.021796)
+  and `M2_graphdta` vs `C1b` (+0.022428) — the last two are already called *comparable*, so
+  for them this only adds a reason.
+- **Because the bound is in MSE units it may not be carried across datasets** (§ 7.2.1).
+  The transportable forms are the two scale-free ones: **≈ 7 % of the cell mean** and
+  **≈ 4 × the printed fold-to-fold SD**. Davis comparisons must use those, never 0.0125.
+- **Against the literature, the same limit applies and harder.** § 11.3 item 1 already
+  forbids treating § 11.1 as a leaderboard; § 10.2 item 6 already forbids reading R6 to a
+  third decimal. With the clean bound in hand the wording is now uniform across both:
+  **our figures support statements about the regime a model is in, and no statement about a
+  margin, a ranking, or a third decimal.**
+
+**5. The selection asymmetry — must be disclosed with the measurement, and it makes the
+bound one-sided in practice (L3).** In all four pairs the **kept** (published) run is the
+better one on validation; on test it is better in three of four. The paper must state, in
+this order and without softening:
+
+1. **Which run was kept and on what basis:** the published run is the original
+   2026-12-12/13 sweep; the repeats produced by the unintended retraining were archived.
+   **Provenance, not value, decided**, and that basis was fixed and stated before any of the
+   eight numbers was compared (`PROVENANCE.md`; audit 6 confirmed the sequence).
+2. **The asymmetry itself**: 4 of 4 on validation.
+3. **Its weight, quantified so the reader is neither alarmed nor reassured by rhetoric:**
+   under a no-difference null, four independent pairs falling the same way has probability
+   1/8 two-sided — *this is arithmetic, not evidence of integrity.* The asymmetry is
+   therefore consistent with chance and **equally consistent with a mild favourable
+   selection; the data cannot separate them**, and the paper says exactly that.
+4. **The consequence, which is not symmetric:** because the published grid may be the
+   favourable draw, the movement must be reported as *"the published figures may be
+   optimistic by up to the measured amount"* and **never as a symmetric ± error bar**. No
+   figure may draw this bound as a two-sided whisker.
+5. **The sensitivity analysis that converts the worry into a measurement, and it is
+   required, zero-GPU:** `results-analyst` recomputes the two affected cell means with
+   **all four** repeats substituted for their published counterparts (a complete, pre-specified
+   swap — never a per-run choice) from the archived `metrics.json` files, and reports how the
+   two cell means and any affected primary test move. Reported as a sensitivity only; the
+   published numbers remain the original sweep.
+
+**6. The aborted shells — named in the paper, but in the census, not in any results table
+(L4).** Two directories in the archive are aborted shells of one fold-2 `kiba/random`
+`M1_deepdta` attempt (one killed by a power cut, one by the operator stopping the unintended
+retraining) and hold **no `config.json` and no `metrics.json`**; three further shells in
+`runs/` (`kiba_a5-C2_f2_warm_M2_graphdta`, `kiba_coldtarget_f2_M1_deepdta`,
+`kiba_random_f1_M2_graphdta`, `stdout.log` only, each re-run successfully) are the same
+thing inside the live grid. **They measure nothing, so they enter no table of results.**
+They must nevertheless be **named in the paper** — in the run census / Data & Code
+Availability statement or the supplement, one line each — for a reason that has nothing to
+do with their content: the directory count in the release must reconcile. A reader who
+counts directories must be able to account for every one as *complete published run*,
+*archived superseded run*, *archived repeat*, or *aborted shell*. An unexplained folder in a
+release is a reviewer's free hypothesis.
+
+**7. Table 12's integrity line must be re-scoped (audit 6 C3 (d)).** *"duplicate (cell,
+fold) runs: 0"* is true of `runs/` and **only** of `runs/`, because the aggregator counts
+inside that directory and the repeats were moved out. As printed it is a check that cannot
+fail on the thing a reader will take it to cover — the same defect class as the vacuous
+trial census corrected in `checkpoint-1.md`. It must read as a statement about `runs/`, with
+explicit lines for the archived repeats and the aborted shells.
+
+**8. Does this discharge § 4.3's trimmed "3 extra seeds on fold 1" footnote? No — and I am
+not proposing it (L5).** The researcher has twice declined extra runs and none is proposed
+here. But the bound does **not** retire the footnote, for a reason that matters to the
+limitation's wording: the two quantities are different. What the four repeats measure is
+**same-seed non-determinism** — identical seed, identical configuration, divergent GPU
+reductions. What the seeds footnote would measure is **initialisation variance**, a
+*deliberately larger* perturbation. Same-seed non-determinism is therefore a **lower bound on
+seed-to-seed variation as well**, which makes the limitation stronger rather than weaker and
+is the honest way to put it: *"we measure the smaller of the two quantities a reader might
+have in mind, and it already reaches four times the SD we print."* The footnote stays
+trimmed and formally available (§ 9.3 trim 5); nothing in this design requires it.
 
 ---
 
@@ -1708,7 +1880,7 @@ Two reporting rules follow, and they are not optional:
 | 9b | `ml-engineer` | **A5 runs** (§ 8.2.5): 48 WARM GPU/CPU runs + **24** Davis matched-COLD runs ≈ **5.8 GPU h**; COLD-on-KIBA and FULL arms extracted from saved `predictions.parquet` | `identity_residual < 1e-9` on every (cell, fold, setting) row of `results/a5_decomposition.csv`; `ν` and `δ` reported with their bootstrap CIs; `ν_share` suppressed where `T_E` is not bounded away from 0 |
 | 10 | `ml-engineer` | **R6 calibration replication** on the published 6-fold split. ⚠️ **Re-specified in revision 8 (§ 10.2 item 4): fixed `max_epochs = 150` with early stopping disabled for the `r6` block only, publishers' untuned centres kept, `--use-hpo` forbidden for any published figure, all four runs re-run (≈ 1.3 GPU h), the existing four runs retained on disk.** Optional and recommended (§ 10.2 item 7, **researcher's approval required**): 5 validation-fold rotations per cell instead of 1 → 20 runs, ≈ 6.7 GPU h, reported as mean ± SD | result printed next to § 11.1 **with `best_epoch` and `epochs_run` in the same table**, both the patience-stopped and the fixed-budget figures shown **under the § 10.2 item 9 caption (provenance, not an ablation)**, and the § 10.2 item 8 statements attached. **Executed 2026-12-15; outcome in § 10.2 item 6** |
 | 11 | `ml-engineer` | `src/aggregate.py` → `results/all_runs.parquet`, `main_table.csv`; `src/stats.py` → grouped bootstrap, Holm/BH, effect sizes, Friedman/Nemenyi, RQ5 τ table; A6/A7 re-analyses from saved predictions | every manuscript cell traceable to a run-id |
-| 12 | `experiment-auditor` | audit report: leakage, split integrity, metric correctness, budget parity, statistics | **no results chapter is written before this clears** (system rule 3) |
+| 12 | `experiment-auditor` | audit report: leakage, split integrity, metric correctness, budget parity, statistics. **Plus, added in revision 8b (L7): a standing cross-clause pass over this document** — every clause the current revision presupposes, read against it, and **every negative claim about the artefacts checked against an enumeration of the artefacts** (not against the cases the author happened to cite). Five such disagreements have been found so far, each by running something rather than by reading | **no results chapter is written before this clears** (system rule 3). The cross-clause pass is part of clearing it |
 | 13 | `results-analyst` → `academic-writer` | tables + the 3 locked figures (performance collapse; convergence curves; similarity distributions) and the Results/Discussion text | — |
 
 **Three operating rules, binding (1–2 from the failed first launch, revision 7; 3 added in revision 8a):**
@@ -1717,6 +1889,12 @@ Two reporting rules follow, and they are not optional:
 2. **The runner does not commit, by design.** An automatic commit would manufacture a code revision that no human reviewed, and §  9.6's audit trail depends on the commit hash denoting reviewed code. The operator commits between blocks; that is the intended friction, not an omission.
 
 3. **Cross-clause read-back before any revision of this document is called final (added in revision 8a, binding on `experiment-designer`).** Three defects of one class have now been found — § 8.4.1 criterion 1 vs § 8.2.3's deliberate WARM mismatch (A3-C3); § 8.4.2 condition 2 vs G5's vocabulary (J2/J4); § 10.2's dominance argument vs § 9.6's non-determinism disclaimer (K1) — and in every case **both clauses were already in this document, written in different revisions, and never read against each other.** None was caught by re-reading the clause being written; each was caught by *running* something. Therefore: whenever a revision adds or rewrites a clause, its author must name the clauses elsewhere in this document that the new one **presupposes** — a distribution, a determinism property, a vocabulary term, a granularity, a budget — and read each of them, citing the section numbers in the changelog entry. **A revision whose changelog cites no cross-clause read-back has not had one.**
+
+   > **Amended in revision 8b, after the rule failed on its first outing.** I wrote this rule on 2026-12-15 and the very next audit found **two more** instances (the fourth: J4 vs § 8.4.2's "ν and δ remain meaningful", ruled in L6; the fifth: § 9.6/§ 10.2 item 10's "no two runs share a configuration" vs four repeat runs sitting on disk, struck in L1). So the rule as written is necessary and **not sufficient**, and two things are added:
+   > 1. **The read-back is performed by a different agent than the author.** Four of the five instances were invisible to me *while I was writing the clause that contradicted the other one*, because the presupposition was mine and I could not see it by re-reading my own text. `experiment-auditor` now owns a standing cross-clause pass, and it is listed as such in § 12 step 12.
+   > 2. **A clause that asserts a negative about the artefacts must name the enumeration that establishes it.** "No two runs share a configuration", "no paper reports this control", "the endpoint contains no cohort" — each of the three turned out to be a universal inferred from the handful of cases I had checked (L1, § 11.4/J6). Such a clause must now cite the command or the script that enumerated the whole set, or it must be written as "I did not find", not "there is none".
+   >
+   > **The deeper cause, named so a reader of this document knows what to distrust:** this design states most rules twice — once as a normative clause and once as a worked example or a measurement — and **the examples age faster than the clauses**. Every one of the five disagreements was between a current rule and a stale companion. When in doubt, the normative clause and the latest revision govern.
 
 **Figures (locked at 3 by `profile.md`, with the panel content specified here):**
 1. *Performance collapse* — MSE and CI per setting across the three regimes, both datasets, individual fold points overlaid on the mean, with the constant-predictor floor as a reference line.
