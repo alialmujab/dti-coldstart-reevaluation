@@ -6,12 +6,27 @@
 - **Inputs read:** `researcher-profile.md`, `profile.md`, `literature.md` (94 refs), `reports/contested-refs.md`, `templates/cs-experiment-checklist.md`
 - **Status:** protocol approved by the researcher 2026-12-05 (`profile.md` § Protocol approval). **Revision 4 (2026-12-08) raises the HPO trial budget, adds an early-stopping floor, and re-estimates the total from measured per-epoch times: the budget decision in § 13 item 14 blocks the HPO block and the main grid.** The § 9.0.3 timing gate must run first; it costs ≈ 15 min.
 - **Revision 8 (2026-12-14) — the grid is complete and five audits deep.** Four rulings taken *after* reading the results, each with its admissibility stated: the R6 comparability block is re-specified and must be re-run (§ 10.2), § 8.4.2 condition 2 is reworded to G5's vocabulary and `src/a5_control.py` must change to match (§ 8.4.2 cond. 2, J2), the `ν_share` gate gains a sixth condition (§ 8.4.2 cond. 6, J3), and § 11.4's Lacuna claim is corrected (J6). **Open items requiring the researcher: the 4 → 20-run strengthening of § 10.2 item 7 (the researcher has since fixed R6 at four runs; recorded as declined unless he reopens it).**
+- **Revision 8c (2026-12-16).** The two "scale-free transports" of the run-to-run bound that revision 8b named for Davis are **not** two views of one quantity: the SD-multiple form is **invalid** (it carries split-identity variance, which § 4.3 defines as a different source and § 7.1's bootstrap already prices in) and the fraction-of-mean form is an unsupported three-way extrapolation. **No numerical run-to-run limit applies outside `kiba/random`;** every other cell carries a qualitative limitation with per-fold sign consistency and its own measured constraints (**§ 10.3a**). This **restores directional adjectives to 12 of Davis's 18 primary tests** — the permissive direction, disclosed as such.
 - **Revision 8b (2026-12-16).** Audit 6 (C3) found four complete **repeat runs of published cells at an identical configuration, seed and training-code generation** in `rerun-archive-kiba-colddrug-M1-deepdta/stray-duplicates-84f435f/` — the instrument § 9.6 and § 10.2 item 10 both asserted this study does not possess. Both assertions are **struck as false** (L1). The researcher decided on 2026-12-16 to **publish the four pairs as the study's measured bound on run-to-run variation** (`profile.md` item 3); the protocol for doing so, including what it forbids, is **§ 10.3**. Audit 6's M3 is ruled in favour of J4 (**§ 8.4.2, L6: three A5 components withdrawn**).
 - **Revision 8a (2026-12-15).** The R6 re-run of § 10.2 item 4 **has been executed**. One leg of revision 8's own admissibility argument for it ("weakly dominant in convergence") was measured **false** and is struck: `cudnn.benchmark = True` means two invocations of one cell are not one trajectory (§ 9.6). The ruling stands on its remaining three legs plus a parameter-free replacement (§ 10.2 item 5); the direction of the change is now **measured, not predicted** (§ 10.2 item 6: three better, one worse); the superseded rows are provenance and not an ablation (§ 10.2 item 9); run-to-run variance is **unmeasured and unmeasurable from what is on disk** (§ 10.2 item 10, § 9.6).
 
 ---
 
 ## Changelog
+
+### Revision 8c — 2026-12-16 (`experiment-designer`) — the Davis transport of the run-to-run bound: one of my two "scale-free forms" was invalid, and neither may be used on Davis
+
+> **Cross-clause read-back, as operating rule 3 now requires (§ 12 rule 3).** Clauses this ruling presupposes, each read against it before deciding: **§ 7.2.1** (MSE may not cross the two label scales — the reason a transport was wanted at all); **§ 10.3 items 3, 4, 5** (the SD is not the run-to-run quantity; the 3 × flag; the one-sided bound); **§ 9.6** (the mechanism: `cudnn.benchmark`, non-bit-wise reductions); **§ 4.3** (what the printed ± SD *is*); **§ 7.1** (what the grouped bootstrap already prices in); **§ 6.5 + revision 7's measurement and audit 6's convergence census** (where optima sit on Davis cold cells); **§ 11.0** (the Davis censored mass); **§ 10 R5** (the Davis cold-drug fold-reporting requirement); **§ 10.3 item 2** (no extrapolation to Davis or the cold regimes). **Two of them refute a clause I wrote one revision earlier**, which is the first time the read-back has caught something before an auditor did.
+
+| # | Change | Decision and basis |
+|---|---|---|
+| **N1** | **The "≈ 4 × the fold-to-fold SD" transport is withdrawn outright** (§ 10.3 item 4 struck, item 3 scoped). Not as the stricter of two defensible options — **as invalid.** It is retained only as what it always was: a *descriptive* comparison on the one cell where both quantities were measured | Four independent reasons, in § 10.3a item 1. **§ 4.3 defines the printed SD as split-identity variance** and states *before any run* that Davis cold-drug's variance "is dominated by which 14 drugs happened to land in test"; **§ 10.3 item 3** forbids substituting the two "in either direction", which this transport does one item later in my own section; **§ 7.1's grouped bootstrap already resamples the grouping entities**, so split-identity variance is inside the published intervals and an SD-based limit would charge it twice while leaving training-run variability uncharged; and **the arithmetic refutes it** — on `davis/colddrug M3_mlp` (0.753119 ± 0.153676) the SD form yields a "noise limit" of **0.614704** against a floor of 0.806604 and in-cell effects of +0.081…+0.121, i.e. it declares the paper's own subject unmeasurable. **The coordinator's reading was offered to be tested; it survives, and this document had said so twice before I contradicted it** |
+| **N2** | **The fraction-of-mean form does not inherit the role: no numerical transport to Davis — or to any cell outside `kiba/random` — is admissible.** The numerical limit is confined to the dataset **and** regime where it was measured | It is right for a change of label *units* (MSE and its movement both scale with *c²*) and unsupported for the three other things that differ at once: Davis's 69.64 % censored mass (§ 11.0), the regime (§ 10.3 item 2 already forbids the cold regimes), and — decisively — **the mechanism, against which there is positive evidence**: the movement came from checkpoint-selection instability deep in long trajectories (best epochs 122→98, 100→79, 138→85, 106→89), while § 6.5/revision 7 measured **all five `davis/coldtarget M3_mlp` folds stopping at the 30-epoch floor with best epochs 5–14** and audit 6 counts 25 such runs grid-wide. Three simultaneous extrapolations, one against measurement, is the extrapolation § 10.3 item 2 forbids in different units |
+| **N3** | **New § 10.3a item 4: the qualitative limitation is given teeth** so that "no number" does not become "no constraint" — (1) the "measured only on `kiba/random`; unmeasured here and may be larger or smaller" sentence in the **same paragraph** as any directional claim; (2) **per-fold sign consistency printed beside every such effect** (measured on the cell itself, zero GPU, already in `per_fold.csv`, and it discharges § 10 R5 on Davis cold-drug); (3) the cell's **own** measured limitations, which on Davis are stronger than any transported bound — 68 resampling units, and audit 6 M4's finding that **all six** settings' pooled BCa upper ends cross the floor | An unmeasured quantity is not a small one (§ 10.3 item 8: we measured the *smaller* of the two perturbations a reader might mean). **The strictness on Davis must be carried by facts measured on Davis.** Explicitly **not** adopted: any "effect < 1 SD ⇒ no adjective" rule, for N1's double-counting reason |
+| **N4** | **Direction stated as the self-serving one it is.** This ruling **restores directional adjectives to 12 of Davis's 18 primary tests** (14 flagged → 2), including `davis/colddrug M3_mlp` vs `C1b` +0.121329 and `davis/coldtarget M1_deepdta` vs `C1b` −0.111219, and it was decided by the agent whose revision-8b wording created the problem | Recorded in § 10.3a item 5 rather than left for a reader to notice. What keeps it honest: the withdrawn transport is refuted by arithmetic, not preference; the restored claims move onto Davis-measured constraints rather than out of constraint; both multiples stay in `stats.csv` so a reader can apply the SD form and disagree |
+| **N5** | **§ 10.3a item 6: the choice is published in the Methods, with its counterfactuals** — which transport was chosen (none, outside the measured cell), that the alternatives existed, and that they would have flagged **14 of 18** (SD) vs **2 of 18** (fraction-of-mean) on Davis and **19 of 36** overall under the superseded implementation | A threshold that decides which rows carry adjectives is a researcher degree of freedom. The only defence is visibility and re-derivability |
+
+**What revision 8c does not change.** No estimate, no interval, no Holm or BH decision, no split, no metric, no A5 number, no R6 figure. It changes **which rows may carry a directional adjective**, and it changes it in the permissive direction on Davis — see N4.
 
 ### Revision 8b — 2026-12-16 (`experiment-designer`) — the study *does* possess the instrument I said it lacked; the measurement is published, and its use is constrained
 
@@ -1677,11 +1692,22 @@ have smaller evaluation sets and noisier validation curves, so if anything they 
 *more* exposed, which is a reason for silence and not for a quiet assumption of similarity.
 
 **3. The fold-to-fold SD is not this quantity, and may never be offered as it.** The ± SD
-printed beside every cell mean is **split variance across five folds of one run each**;
-run-to-run variation is a *different* source, measured here at ≈ 4 × that SD. The two do not
-substitute for one another in either direction, and the Methods must say so in one sentence
-where the SD is defined. This discharges the analyst's own hostile-reviewer item 6, which
-previously had to be conceded.
+printed beside every cell mean is **split variance across five folds of one run each** —
+§ 4.3 defines it in exactly those words ("the reported SD is fold-to-fold = split-identity
+variance … not initialisation noise") and says of Davis cold-drug specifically that it "is
+dominated by *which* 14 drugs happened to land in test". Run-to-run variation is a
+*different* source, measured here at ≈ 4 × that SD **on the one cell where both were
+measured**. The two do not substitute for one another in either direction, and the Methods
+must say so in one sentence where the SD is defined. This discharges the analyst's own
+hostile-reviewer item 6, which previously had to be conceded.
+
+> **The "≈ 4 ×" is a descriptive comparison, not a conversion factor (revision 8c, N1).**
+> It exists to tell a reader that run-to-run movement is *larger than the SD we print*. It
+> is **not** a measured relationship between the two quantities and may not be used to carry
+> the bound to any other cell — see item 4. Printing "4 × SD" and "7 % of the mean" side by
+> side was my wording in revision 8b and it was wrong: they are not two views of one
+> transport, they are two different unproven assumptions that happened to coincide on the
+> cell the bound was measured from, because the 4 × was *derived from that cell's own SD*.
 
 **4. Whether a difference of this order may be interpreted — ruling, and it binds the
 primary tests (this supersedes and strengthens § 10.2 item 6's R6-only reading limit).**
@@ -1705,8 +1731,10 @@ uncertainty and not the other, and the two are independent. Therefore:
   and `M2_graphdta` vs `C1b` (+0.022428) — the last two are already called *comparable*, so
   for them this only adds a reason.
 - **Because the bound is in MSE units it may not be carried across datasets** (§ 7.2.1).
-  The transportable forms are the two scale-free ones: **≈ 7 % of the cell mean** and
-  **≈ 4 × the printed fold-to-fold SD**. Davis comparisons must use those, never 0.0125.
+  ~~The transportable forms are the two scale-free ones: **≈ 7 % of the cell mean** and
+  **≈ 4 × the printed fold-to-fold SD**. Davis comparisons must use those, never 0.0125.~~
+  **STRUCK 2026-12-16 (revision 8c, N1–N2): there is no admissible numerical transport to
+  Davis, and the SD-multiple form is withdrawn outright. See § 10.3a.**
 - **Against the literature, the same limit applies and harder.** § 11.3 item 1 already
   forbids treating § 11.1 as a leaderboard; § 10.2 item 6 already forbids reading R6 to a
   third decimal. With the clean bound in hand the wording is now uniform across both:
@@ -1771,6 +1799,139 @@ seed-to-seed variation as well**, which makes the limitation stronger rather tha
 is the honest way to put it: *"we measure the smaller of the two quantities a reader might
 have in mind, and it already reaches four times the SD we print."* The footnote stays
 trimmed and formally available (§ 9.3 trim 5); nothing in this design requires it.
+**Revision 8c adds one consequence of that asymmetry:** because same-seed non-determinism is
+the *smaller* perturbation, a cell in which it is unmeasured is not a cell in which it is
+small — which is the whole of § 10.3a.
+
+### 10.3a Which cells the bound applies to — ruling on the Davis transport (new in revision 8c, N1–N4)
+
+**The question.** § 10.3 item 4 named two scale-free forms for carrying the bound off the
+cell it was measured on and did not rank them. On `kiba/random` they agree **by
+construction** — the "≈ 4 ×" was computed *from that cell's own SD* — and on the Davis cold
+cells they diverge by roughly an order of magnitude. `results-analyst` implemented the
+conservative reading (print both, let the smaller decide) and referred the choice up rather
+than letting it stand. Measured consequence: **14 of Davis's 18 primary tests flagged under
+the SD form, 2 under the fraction-of-mean form.** No estimate, interval, Holm or BH decision
+changes either way — only which Davis rows may carry a directional adjective.
+
+**1. The SD-multiple transport is withdrawn outright, and it is not merely the stricter of
+two defensible options — it is invalid (N1).** The coordinator's reading was offered to be
+tested rather than adopted; **it survives testing, and this document had already said so
+twice before I contradicted it:**
+
+- **§ 4.3 defines the printed SD as split-identity variance**, in those words, and says of
+  Davis cold-drug *in advance of any run* that its variance "is dominated by **which** 14
+  drugs happened to land in test". So on exactly the cells where the two transports diverge,
+  the SD is known — pre-registered as known — to be measuring something that is **not a
+  run-to-run quantity at all**.
+- **§ 10.3 item 3 forbids substituting the two "in either direction".** Using a multiple of
+  the SD as the carrier of the run-to-run bound is that substitution, in the forbidden
+  direction, one item later in the same section. That is my error, not the analyst's.
+- **It double-counts.** § 7.1's grouped bootstrap resamples the **grouping entities**
+  (drugs for cold-drug, targets for cold-target), so split-identity variance is **already
+  inside** the published BCa intervals. A limit built from the SD would charge that source
+  twice, while the source the limit exists for — training-run variability — would still be
+  uncharged.
+- **And it is refuted by arithmetic.** On `davis/colddrug M3_mlp` (0.753119 ± 0.153676) the
+  SD form gives a "noise limit" of **4 × 0.153676 = 0.614704 MSE** against **7 % of the mean
+  = 0.052718**, an 11.7-fold disagreement. A limit of 0.6147 on a cell whose mean is 0.7531
+  and whose constant-predictor floor is 0.806604 declares that **nothing on Davis cold-drug
+  is measurable at all — including the cold-start collapse that is the subject of the
+  paper**, whose own effects in that cell run +0.081 to +0.121. A criterion that erases its
+  own object is not conservative; it is broken.
+
+**So the coordinator's warning is upheld in full: a limit that silences 14 of 18 tests on a
+mistaken transport is not caution, it is error in the costly direction.** It is retained in
+the document only as the descriptive sentence of item 3, scoped to the cell it was measured
+on.
+
+**2. But the fraction-of-mean form does not inherit the role by default — no numerical
+transport to Davis is admissible (N2).** Testing the second form on its own merits: it
+assumes the movement scales with the MSE level. That is exactly right for a **change of
+label units** (rescale labels by *c* and both MSE and its movement scale by *c²*), and
+Davis pKd (5.0–10.8) versus KIBA score (0.0–17.2) is partly such a change. It is
+**unsupported for everything else that differs**, and three things differ at once:
+
+- **Dataset** — Davis carries 69.64 % of its mass censored at pKd 5 (§ 11.0), a label
+  distribution with no KIBA analogue.
+- **Regime** — the bound was measured on `random` only; § 10.3 item 2 already forbids
+  extrapolating it to the cold regimes.
+- **Mechanism, and this is the decisive one — there is positive evidence against transport,
+  not merely an absence of evidence.** The movement was produced by *checkpoint-selection
+  instability in long training*: the four repeats selected best epochs 122→98, 100→79,
+  138→85, 106→89, i.e. optima deep in a 150-epoch budget. Davis cold cells are in a
+  different regime entirely: § 6.5 (revision 7) measured **all five `davis/coldtarget
+  M3_mlp` folds stopping at exactly the 30-epoch floor with best epochs 5–14**, and audit 6's
+  convergence census counts **25 runs grid-wide stopped at the floor and 6 selecting a
+  checkpoint inside the first five epochs**. A cell whose optimum is at epoch 5–14 of 30 has
+  neither the trajectory length nor the flat late-stage validation surface that generated the
+  measured movement. The mechanism does not obviously carry, and nothing on disk says
+  whether what replaces it is larger or smaller.
+
+Three simultaneous extrapolations, one of them against measured evidence, is the same
+extrapolation § 10.3 item 2 forbids — wearing different units, exactly as the coordinator
+suspected.
+
+**3. Ruling.**
+
+| cells | run-to-run limit |
+|---|---|
+| **`kiba/random`** (the measured dataset **and** regime) | the **numerical** limit of § 10.3 item 4 applies: effect magnitude printed as a multiple of 0.012517, tests below 3 × flagged |
+| **every other cell** — both Davis regimes, both KIBA cold regimes, all A5 rows, R6 | **no numerical limit, in any transported form.** A **stated qualitative limitation** applies instead, with the three requirements of item 4 below |
+
+The `kiba/colddrug` rows the paper leans on are unaffected in substance: they stand at
+**9.7 ×, 6.7 × and 5.3 ×** the measured movement and would clear any threshold in this
+family; they now carry the qualitative limitation rather than a multiple, which is weaker
+language for the same conclusion. **`kiba/random` keeps the numerical form because it is the
+only place the quantity was measured — and the honest observation is that the flag has
+almost no work to do there, which is itself informative: the cells where we can police this
+are not the cells where it would bite.**
+
+**4. What the qualitative limitation requires, so that "no number" does not become "no
+constraint" (N3).** On every cell outside `kiba/random`, each primary test that carries a
+directional claim must carry all three of these:
+
+1. **The sentence, in the same paragraph as the claim, not in a limitations section:**
+   *"Run-to-run variation was measured only on `kiba/random`, where it reaches 7 % of the
+   cell mean; on this cell it is unmeasured and may be larger or smaller."* An unmeasured
+   quantity is not a small one (§ 10.3 item 8).
+2. **Per-fold sign consistency printed beside the effect** — how many of the five folds agree
+   in sign with the pooled estimate. This is **measured on the cell in question**, costs no
+   GPU (it is already in `per_fold.csv`), and is the honest replacement for a transported
+   threshold: it answers "is this effect a property of the cell or of one or two folds?"
+   without pretending to bound a quantity we did not measure. For Davis cold-drug it also
+   discharges § 10 R5's standing requirement to show all five fold values.
+3. **The cell's own measured limitations**, where they exist and are stronger than anything a
+   transported bound would have supplied — and on Davis they are: `davis/colddrug` has
+   **68 resampling units**, and audit 6 M4 found that **all six** published settings' pooled
+   BCa upper ends cross the constant-predictor floor 0.806604. **The strictness on Davis is
+   carried by facts measured on Davis**, not by a number imported from KIBA.
+
+**No criterion of the form "effect < 1 SD ⇒ no adjective" is adopted**, for the
+double-counting reason in item 1: the grouped bootstrap already prices split-identity
+variance into the interval, so a second SD-based gate would charge one source twice and the
+intended source not at all.
+
+**5. Direction of this ruling, stated plainly because it is the self-serving one (N4).**
+This ruling **restores directional adjectives to 12 of Davis's 18 primary tests** that the
+analyst's implementation had silenced (14 flagged → 2), including claims the paper leans on
+(`davis/colddrug M3_mlp` vs `C1b` +0.121329; `davis/coldtarget M1_deepdta` vs `C1b`
+−0.111219). **It moves the paper in the direction of claiming more, and it was decided by
+the agent whose earlier wording created the problem.** Three things keep that honest: the
+withdrawn transport is refuted by arithmetic rather than by preference (item 1); the Davis
+claims it restores are *not* released from constraint but moved onto Davis-measured ones
+(item 4); and the choice itself is published (item 6). Readers who disagree with my
+reasoning can apply the SD form themselves, because both multiples remain in `stats.csv`.
+
+**6. The choice must be visible — it is a researcher degree of freedom (N5).** The Methods
+(not the supplement) must state: **which transport was chosen** (none — the numerical limit
+is confined to the dataset and regime where it was measured); **that the alternatives were
+available and what each would have done** (*"a multiple of the fold-to-fold SD would have
+flagged 14 of 18 Davis primary tests and a fraction of the cell mean 2 of 18; neither is a
+measured relationship, and the SD form is invalid because the SD measures split-identity
+variance, which the grouped bootstrap already prices in"*); and **that 19 of 36 tests were
+flagged under the implementation this ruling replaces**. A reader must be able to see that
+the threshold was a choice, see what the other choices would have cost, and re-derive either.
 
 ---
 
