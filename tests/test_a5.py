@@ -635,6 +635,11 @@ def test_a_minority_flagged_parent_cell_SATISFIES_condition_2_clause_a(tmp_path,
     assert (r["parent_cold_cell_flag_sentence"]
             == "2 of 5 folds did not beat the training mean on validation (folds 1, 3)")
     assert r["parent_cold_cell_flag_sentence"] in r["nu_share_mandatory_note"]
+    # design 8.4.2 L6: and the components stay too -- the withholding path binds at
+    # MAJORITY-quarantine, exactly where this clause does (an `.any()` reading there
+    # would withhold the decomposition of a gap the main table publishes)
+    assert r["components_withheld"] is False
+    assert r["nu"] is not None and r["delta"] is not None and r["T_E"] is not None
 
 
 def test_a_majority_quarantined_parent_cell_FAILS_condition_2_clause_a(tmp_path, a5cfg):
@@ -695,6 +700,13 @@ def test_a_minority_flagged_a5_cold_arm_cell_satisfies_clause_b_and_carries_its_
     assert r["nu_share_suppressed_reason"] is None
     assert ("1 of 3 folds did not beat the training mean on validation (folds 2)"
             in r["nu_share_mandatory_note"])
+    # design 8.4.2 L6: the withholding of the COMPONENTS binds at the SAME boundary as
+    # the clause itself. A minority-flagged arm cell publishes a mean, so there is a
+    # published collapse to decompose and nu, delta and T_E stay in print -- an
+    # `.any()` reading in the withholding path would delete them here.
+    assert r["components_withheld"] is False
+    assert r["components_withheld_reason"] is None
+    assert r["nu"] is not None and r["delta"] is not None and r["T_E"] is not None
 
 
 def test_condition_2_clause_c_still_bites_per_arm(tmp_path, a5cfg):
@@ -818,6 +830,192 @@ def test_a_fold_blocked_by_another_condition_also_blocks_the_pooled_share(tmp_pa
     assert r["nu_share_suppressed_codes"] == "2c"
     assert r["nu_share_pooled"] is None
     assert "2c" in r["nu_share_pooled_suppressed_reason"]
+
+
+# ----------------------------- design 8.4.2 L6 (revision 8b, audit 6 M3): WHICH failures
+# ----------------------------- withhold the COMPONENTS and not only the share
+def _cold_arm_at_the_floor(bad_fold_index):
+    """A `preds_fn` whose COLD arm fails design 8.4.2 condition 1 on ONE fold only.
+
+    `_all_folds` calls `preds_fn` once per manifest fold in order, so the call counter
+    selects the fold. On that fold the COLD arm predicts a far-off constant, i.e. it is
+    worse than the constant predictor on E(k) and cannot clear the 1 % margin.
+    """
+    state = {"i": -1}
+
+    def preds(y, E, rng):
+        state["i"] += 1
+        cold = (np.full(E.size, float(np.mean(y)) + 5.0) if state["i"] == bad_fold_index
+                else y + rng.normal(0, 0.50, E.size))
+        return [cold, y + rng.normal(0, 0.25, E.size), y + rng.normal(0, 0.05, E.size)]
+
+    return preds
+
+
+def test_clause_a_majority_quarantine_withholds_nu_delta_AND_T_E(tmp_path, a5cfg):
+    """design 8.4.2 L6, clause (a). FAILS ON THE PRE-8b BEHAVIOUR, which printed the
+    components with a flag and suppressed only the share.
+
+    `nu = mse_cold_E - mse_warm_E` has `mse_cold_E` in its numerator, and 8.4.1 G5
+    withholds that mean from the main table for a majority-quarantined cell. Printing a
+    difference built on a mean we refuse to publish lets the withheld quantity back in
+    through the A5 table.
+    """
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5,
+               parent_flagged_folds=(0, 1, 3), parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "wa.csv")
+    for r in tab.iter_rows(named=True):
+        assert r["parent_cold_cell_quarantined"] is True
+        assert r["a5_cold_arm_cell_quarantined"] is False
+        assert r["components_withheld"] is True
+        assert r["components_withheld_codes"] == "2a"
+        assert r["components_withheld_reason"] == (
+            "not computable (parent main-grid colddrug cell majority-quarantined, "
+            "3 of 5 folds)")
+        # the components themselves are gone, not only the share
+        assert r["nu"] is None and r["delta"] is None and r["T_E"] is None
+        assert r["nu_share"] is None and r["nu_over_T_E_raw"] is None
+        # and so are the pooled components Table 6 prints, plus their intervals
+        for c in ("T_E_pooled_point", "nu_pooled_point", "delta_pooled_point",
+                  "nu_over_T_E_pooled_raw", "T_E_ci_low", "T_E_ci_high",
+                  "nu_ci_low", "nu_ci_high", "delta_ci_low", "delta_ci_high"):
+            assert r[c] is None, c
+
+
+def test_clause_b_majority_quarantine_withholds_nu_delta_AND_T_E(tmp_path, a5cfg):
+    """design 8.4.2 L6, clause (b) -- the measured case: `davis/C1/M3_mlp`'s A5 COLD arm
+    cell is majority-quarantined 2 of 3, and the ruling removes its nu (+0.359474),
+    delta (+0.063263) and T_E (+0.422737) from Table 6. The declared sentence is the
+    design's own wording."""
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5,
+               cold_arm_flagged_folds=(0, 2), parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "wb.csv")
+    for r in tab.iter_rows(named=True):
+        assert r["a5_cold_arm_cell_quarantined"] is True
+        assert r["parent_cold_cell_quarantined"] is False      # clause (a) is satisfied
+        assert r["components_withheld"] is True
+        assert r["components_withheld_codes"] == "2b"
+        assert r["components_withheld_reason"] == (
+            "not computable (A5 COLD arm majority-quarantined, 2 of 3 folds)")
+        assert r["nu"] is None and r["delta"] is None and r["T_E"] is None
+        # the withholding is applied LAST, so the pooled verdict is still decided on the
+        # real numbers and keeps the condition that actually bit, instead of degrading
+        # to "pooled_inference_unavailable"
+        assert r["nu_share_suppressed_codes"] == "2b"
+        assert "per-fold condition(s) 2b" in r["nu_share_pooled_suppressed_reason"]
+        assert "pooled_inference_unavailable" not in \
+            r["nu_share_pooled_suppressed_reason"]
+
+
+def test_clause_c_suppresses_the_share_only_and_keeps_the_components(tmp_path, a5cfg):
+    """Clause (c) is a FOLD-level validity flag on an arm of this row, not a
+    majority-quarantine of a cell, so design 8.4.2 L6's second bullet does not reach it:
+    the share goes, the components stay."""
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5,
+               crit2_arms=("warm",), parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "wc.csv")
+    r = tab.row(0, named=True)
+    assert r["condition2_passes"] is False and r["arms_flagged_criterion2"] == "warm"
+    assert r["components_withheld"] is False
+    assert r["components_withheld_reason"] is None
+    assert r["nu"] is not None and r["delta"] is not None and r["T_E"] is not None
+
+
+def test_a_condition_1_failure_alone_still_prints_the_components(tmp_path, a5cfg):
+    """design 8.4.2 L6, first bullet -- THE REGRESSION TEST FOR `davis/C1/M1_deepdta`.
+
+    It fails condition 1 in 1 of 3 folds, so its share stays suppressed while nu, delta
+    and T_E keep printing with the flag. A condition-1 failure is about the quality of a
+    quantity in a cell that is itself publishable; it must not be swept into L6's
+    withholding path.
+    """
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    _all_folds(root, a5cfg["settings_map"]["M3"], None, a5cfg, seed=5,
+               parent_extra_folds=(3, 4), preds_fn=_cold_arm_at_the_floor(2))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "w1.csv")
+    bad = [r for r in tab.iter_rows(named=True)
+           if r["all_arms_beat_constant_on_E"] is False]
+    assert len(bad) == 1                      # condition 1 fails in 1 of 3 folds
+    r = bad[0]
+    assert r["arm_beats_constant_on_E_cold"] is False
+    assert "(1)" in r["nu_share_suppressed_reason"]
+    assert r["nu_share"] is None                              # the share is suppressed
+    # ... and the components are NOT
+    assert r["components_withheld"] is False
+    assert r["components_withheld_codes"] is None
+    assert r["nu"] is not None and r["delta"] is not None and r["T_E"] is not None
+    assert r["nu"] + r["delta"] == pytest.approx(r["T_E"], abs=1e-12)
+    # no cell is majority-quarantined here, so L6's second bullet cannot apply
+    assert r["parent_cold_cell_quarantined"] is False
+    assert r["a5_cold_arm_cell_quarantined"] is False
+    # every row of the cell keeps its components, including the two clean folds
+    assert all(x["components_withheld"] is False for x in tab.iter_rows(named=True))
+
+
+def test_a_condition_6_failure_alone_still_prints_the_components(tmp_path, a5cfg):
+    """design 8.4.2 L6, first bullet, for condition 6: a negative delta makes the RATIO
+    undefined as a share, which says nothing about whether the cell is publishable."""
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.05, 0.25), a5cfg, seed=5,
+               parent_extra_folds=(3, 4))
+    tab = A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=tmp_path / "w6.csv")
+    for r in tab.iter_rows(named=True):
+        assert r["delta_negative"] is True and r["nu_share"] is None
+        assert "delta_negative_share_not_defined" in r["nu_share_suppressed_reason"]
+        assert r["components_withheld"] is False
+        assert r["nu"] is not None and r["delta"] is not None and r["T_E"] is not None
+        # condition 6 explicitly keeps the raw ratio in print
+        assert r["nu_over_T_E_raw"] == pytest.approx(r["nu"] / r["T_E"])
+
+
+def test_the_per_fold_diagnostics_survive_in_the_csv_for_a_withheld_row(tmp_path,
+                                                                        a5cfg):
+    """design 8.4.2 L6: "the row prints `not computable (...)` with the per-fold
+    diagnostics remaining in `results/a5_decomposition.csv`". Withholding the published
+    components may not take the audit trail with it -- the three arm MSEs on E(k), the
+    per-arm floors and ratios, the identity residual, the cell statuses, the
+    flagged-fold lists and the run ids must all still be there, read back FROM THE FILE.
+    """
+    import polars as pl
+
+    import a5_control as A5mod
+
+    root = tmp_path / "runs"
+    out = tmp_path / "wd.csv"
+    _all_folds(root, a5cfg["settings_map"]["M3"], (0.50, 0.25, 0.05), a5cfg, seed=5,
+               cold_arm_flagged_folds=(0, 2), parent_extra_folds=(3, 4))
+    A5mod.decompose(a5cfg, ["davis"], run_root=root, out_csv=out)
+    r = pl.read_csv(out).sort("fold").row(0, named=True)
+    assert r["components_withheld"] is True
+    assert r["T_E"] is None and r["nu"] is None and r["delta"] is None
+    for c in ("mse_cold_E", "mse_warm_E", "mse_full_E", "const_floor_E_cold",
+              "const_floor_E_warm", "const_floor_E_full", "floor_ratio_E_cold",
+              "floor_ratio_E_warm", "floor_ratio_E_full", "identity_residual",
+              "n_eval", "matched_train_pairs", "const_floor_mse_E",
+              "mse_cold_full_test"):
+        assert r[c] is not None, c
+    assert r["identity_residual"] < 1e-9
+    assert r["a5_cold_arm_cell_status"] == "quarantined_majority"
+    assert r["a5_cold_arm_cell_flagged_folds"] == "0,2"
+    assert r["a5_cold_arm_cell_flag_sentence"]
+    assert r["run_id_cold"] and r["run_id_warm"] and r["run_id_full"]
+    # the withheld components are exactly recoverable from the diagnostics, which is
+    # why withholding the published number costs the audit trail nothing
+    assert (r["mse_cold_E"] - r["mse_warm_E"]) + (r["mse_warm_E"] - r["mse_full_E"]) \
+        == pytest.approx(r["mse_cold_E"] - r["mse_full_E"], abs=1e-12)
 
 
 def test_the_gate_enumerates_six_conditions(a5cfg):

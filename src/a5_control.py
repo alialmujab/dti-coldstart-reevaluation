@@ -1082,6 +1082,95 @@ NU_SHARE_GATE_CONDITIONS = (
 )
 
 
+# ------------------- design 8.4.2 L6 (revision 8b): the scope of "nu and delta remain
+# ------------------- meaningful", i.e. WHICH failures still print the components
+#
+# design 8.4.2's closing sentence ("nu and delta themselves remain meaningful and are
+# still reported when condition 1 fails, but with an explicit flag") was read without a
+# scope and collided with 8.4.1 required-response item 3 as harmonised by J4 ("a
+# majority-quarantined cell is excluded from EVERY A5 decomposition"). Revision 8b (L6,
+# audit 6 M3) rules for J4 and scopes the two clauses so their domains no longer overlap:
+#
+#   conditions 1, 3, 4, 5, 6 -> the quality or definedness of a QUANTITY in a cell that
+#                               is itself publishable. The components are still printed,
+#                               with the flag. UNCHANGED.
+#   condition 2 by MAJORITY-QUARANTINE, i.e. clause (a) (the parent main-grid cold cell)
+#                            or clause (b) (the A5 COLD arm's own cell)
+#                            -> whether the cell EXISTS as a published result at all.
+#                               `nu`, `delta` and `T_E` are withheld TOO, not only the
+#                               share, and the row reports
+#                               "not computable (... majority-quarantined, k of n folds)".
+#
+# Why, in the design's own words: `nu = mse_cold_E - mse_warm_E` has `mse_cold_E` in its
+# numerator, and for a majority-quarantined cold cell that mean is withheld from the main
+# table by 8.4.1 G5. Printing a difference built on a mean we refuse to publish lets the
+# withheld quantity re-enter through the A5 table -- the side door clause (a) exists to
+# close. Clause (c) (8.4.1 criterion 2 on an arm of THIS row) is NOT a majority-quarantine
+# of a cell: it is a fold-level validity flag, so it suppresses the share only.
+#
+# The per-fold DIAGNOSTICS stay in results/a5_decomposition.csv (design 8.4.2 L6): the
+# three arm MSEs on E(k), the three per-arm floors and floor ratios, the identity
+# residual, the cell statuses, the flagged-fold lists and the run ids are all still
+# written, and the withheld components are exactly recoverable from the three MSEs by any
+# reader who wants them -- what is withheld is the PUBLISHED quantity, not the audit
+# trail.
+WITHHELD_COMPONENT_COLUMNS = (
+    # the per-fold components themselves, and the ratio that is a function of them
+    "T_E", "nu", "delta", "nu_over_T_E_raw",
+    # the pooled components -- Table 6 prints the POOLED decomposition, and the three
+    # numbers this ruling removes (davis/C1/M3_mlp nu +0.359474, delta +0.063263, T_E
+    # +0.422737) are pooled ones
+    "T_E_pooled_point", "nu_pooled_point", "delta_pooled_point",
+    "nu_over_T_E_pooled_raw",
+    # and their intervals: an interval printed for a withheld quantity IS that quantity
+    "T_E_ci_low", "T_E_ci_high",
+    "T_E_percentile_ci_low", "T_E_percentile_ci_high",
+    "nu_ci_low", "nu_ci_high", "delta_ci_low", "delta_ci_high",
+)
+
+
+def _components_withheld_verdict(p_cell: dict, c_cell: dict,
+                                 cold_regime: str) -> tuple[list[str], str | None]:
+    """design 8.4.2 L6: the condition-2 majority-quarantine verdict for ONE row.
+
+    Returns the failing clause codes and the declared not-computable sentence. The
+    phrasing is the design's (`not computable (A5 COLD arm majority-quarantined, k of n
+    folds)`); clause (a) names the parent cell instead, because the design states the
+    sentence only for the COLD-arm case and naming the wrong cell would be a false
+    statement about which cell was quarantined.
+    """
+    codes, parts = [], []
+    if p_cell["majority_quarantined"]:
+        codes.append("2a")
+        parts.append(f"not computable (parent main-grid {cold_regime} cell "
+                     f"majority-quarantined, {p_cell['n_folds_flagged']} of "
+                     f"{p_cell['n_folds']} folds)")
+    if c_cell["majority_quarantined"]:
+        codes.append("2b")
+        parts.append("not computable (A5 COLD arm majority-quarantined, "
+                     f"{c_cell['n_folds_flagged']} of {c_cell['n_folds']} folds)")
+    return codes, ("; ".join(parts) if parts else None)
+
+
+def _withhold_components(rows: list[dict], log) -> None:
+    """design 8.4.2 L6: null the component columns of every row whose condition 2 fails
+    by majority-quarantine.
+
+    Run AFTER `_apply_pooled_gate_verdict`, so that the pooled verdict is still decided
+    on the real numbers and its suppression reason stays the informative one rather than
+    degrading to "pooled_inference_unavailable".
+    """
+    for r in rows:
+        if not r["components_withheld"]:
+            continue
+        for col in WITHHELD_COMPONENT_COLUMNS:
+            if col in r:
+                r[col] = None
+        log.info("components WITHHELD for %s/%s/f%s/%s: %s",
+                 r["dataset"], r["control"], r["fold"], r["setting"],
+                 r["components_withheld_reason"])
+
+
 def _apply_pooled_gate_verdict(rows: list[dict], log) -> None:
     """design 8.4.2 condition 6 on the POOLED row, not only on the per-fold ones.
 
@@ -1383,6 +1472,12 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                         "companion reporting flag of condition 6)")
                     nu_share = None if unmet else nu / T_E
                     suppressed = None if not unmet else " ; ".join(unmet)
+                    # design 8.4.2 L6: condition 2 failing by MAJORITY-QUARANTINE
+                    # (clause (a) or (b)) withholds the components too, not only the
+                    # share. Decided here; applied to the columns by
+                    # `_withhold_components` after the pooled verdict.
+                    withheld_codes, withheld_reason = _components_withheld_verdict(
+                        p_cell, c_cell, cold_regime)
                     # the flag sentences a published nu_share must carry (design 8.4.2
                     # condition 2 (a) / 8.4.1 required-response item 3, J4)
                     flag_sentences = [s for s in (
@@ -1406,6 +1501,14 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                         "T_E": T_E, "nu": nu, "delta": delta,
                         "nu_share": nu_share,
                         "nu_share_suppressed_reason": suppressed,
+                        # design 8.4.2 L6 (revision 8b, audit 6 M3): the two readings of
+                        # "nu and delta remain meaningful" are scoped so they no longer
+                        # overlap. Condition 2 by majority-quarantine withholds the
+                        # COMPONENTS as well; conditions 1/3/4/5/6 do not.
+                        "components_withheld": bool(withheld_codes),
+                        "components_withheld_codes": (";".join(withheld_codes)
+                                                      if withheld_codes else None),
+                        "components_withheld_reason": withheld_reason,
                         # the machine-readable form of the same verdict: the condition
                         # numbers that failed, in design 8.4.2's own numbering
                         "nu_share_suppressed_codes": ";".join(codes) if codes else None,
@@ -1520,6 +1623,10 @@ def decompose(a5cfg: dict, datasets: list[str], run_root: Path | None = None,
                         "run_id_full": full["run_id"],
                     })
     _apply_pooled_gate_verdict(rows, log)
+    # design 8.4.2 L6: LAST, so the pooled verdict above is still decided on the real
+    # numbers (nulling them first would degrade its reason to
+    # "pooled_inference_unavailable" and lose the condition that actually bit)
+    _withhold_components(rows, log)
     tab = pl.DataFrame(rows)
     out = out_csv or (repo_path("results") / "a5_decomposition.csv")
     out.parent.mkdir(parents=True, exist_ok=True)

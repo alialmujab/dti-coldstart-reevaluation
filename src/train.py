@@ -86,10 +86,18 @@ def resolve_epoch_budget(tcfg: dict, max_epochs: int | None, patience: int | Non
 
     design 10.2 item 4 makes `early_stopping_patience` INOPERATIVE for the r6 block
     (it is set beyond the last epoch, so the counter can never reach it) and the
-    design 6.5 floor moot, while the best-validation checkpoint rule is untouched --
-    which is why the change is weakly dominant in convergence: the patience-stopped
-    trajectory is a prefix of the fixed-budget one under the same seed and the same
-    selection rule.
+    design 6.5 floor moot, while the best-validation checkpoint rule is untouched.
+
+    What that rule now rests on is design 10.2 item 5's parameter-free argument: the
+    fixed budget has NO free parameter (`max_epochs = 150` is the value design 6.4 fixed
+    for every setting on 2026-12-08, and the checkpoint rule is unchanged), so there is
+    no quantity a reader could suspect of having been chosen to suit a number. The
+    earlier "weakly dominant in convergence / the patience-stopped trajectory is a
+    prefix of the fixed-budget one" justification was WITHDRAWN as measured-false in
+    design revision 8a (K1) and must not be restated here: with
+    `training.cudnn_benchmark = True` (design 9.6, measured in design 10.3) two
+    invocations of one cell are not one trajectory, and the two R6 invocations are
+    measured to diverge at epoch 1. See design 10.2 item 5, 9.6 and 10.3.
     """
     max_ep = int(max_epochs if max_epochs is not None else tcfg["max_epochs"])
     pat = int(patience if patience is not None else tcfg["early_stopping_patience"])

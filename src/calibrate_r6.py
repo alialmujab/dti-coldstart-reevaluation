@@ -35,9 +35,16 @@ THE EPOCH BUDGET (design 10.2 item 4, revision 8, J1)
     selected epoch 23 with its training loss still falling, against 94-121 epochs (best
     79-106) for the same architecture on our own KIBA random folds -- so it could not
     discriminate "our re-implementation is weak" from "this run stopped early", the only
-    question risk R6 asks. The change is weakly dominant in convergence (a strictly
-    longer trajectory under the same best-on-validation rule), is applied to ALL FOUR
-    runs including the three that converged, and touches nothing pre-registered.
+    question risk R6 asks. The change carries NO FREE PARAMETER (design 10.2 item 5,
+    as replaced in revision 8a, K1): `r6.max_epochs = 150` is the budget design 6.4
+    fixed for every setting on 2026-12-08 and the checkpoint rule is unchanged, so
+    there is no quantity that could have been chosen to suit a number -- a property of
+    the rule rather than of the hardware. It is applied to ALL FOUR runs including the
+    three that converged, and touches nothing pre-registered. The earlier "weakly
+    dominant in convergence / strictly longer trajectory" leg is WITHDRAWN as
+    measured-false (revision 8a, K1; see design 10.2 item 5, 9.6 and 10.3) and may not
+    be restated: `cudnn.benchmark = True` means two invocations of one cell are not one
+    trajectory.
     The four patience-stopped runs STAY on disk and are printed beside the new ones
     (item 5); `aggregate.training_budget_mode` keeps them from evicting each other.
     The override is refused by `train.run_one` for every regime but `published6`.
