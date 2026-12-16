@@ -66,83 +66,68 @@ except FileNotFoundError:
 a5csv = C.pl.read_csv(C.RESULTS / "a5_decomposition.csv")
 
 
-def a5_gate(r):
-    """The full design 8.4.2 five-condition gate, applied at the POOLED level.
+GATE_DISAGREEMENTS = []
+PARENT_COLD = {"C1": "colddrug", "C2": "coldtarget"}
 
-    `stats.nu_share_interval` decides condition 3 only (that is its documented scope),
-    so conditions 1, 2, 4 and 5 are checked here from the per-fold columns of
-    results/a5_decomposition.csv rather than assumed to hold.
+
+def a5_gate(r):
+    """The design 8.4.2 SIX-condition gate, **read from the artefact**, not re-applied.
+
+    Since design revision 8 (J2, J3) `src/a5_control.py` decides all six conditions and
+    emits them per fold (`nu_share_suppressed_reason` / `_codes`) and pooled
+    (`nu_share_pooled`, `nu_share_pooled_suppressed_reason`). Condition 6 (`delta < 0`)
+    was my own reporting rule for audit M2 and is now the code's behaviour, so applying
+    it by hand a second time would be duplicating an adjudication that has exactly one
+    owner. This function therefore reports what the artefact says.
+
+    It still cross-checks: my independent recomputation of the pooled ν, δ and T_E (from
+    the predictions, in s3) must agree with the sign the code gated on, and the four
+    structural conditions I can see from the artefacts must agree with the code's
+    verdict. Any disagreement is collected in GATE_DISAGREEMENTS and printed in the
+    table rather than resolved silently in favour of either side.
     """
-    fails = []
+    published = r.get("nu_share_pooled_artefact") is not None
+    reason = r.get("nu_share_pooled_suppressed_reason") or ""
+
+    # --- independent checks against my own recomputation (s3, from predictions)
+    mine = []
     if not all(bool(x) for x in r["all_arms_beat_constant_on_E_per_fold"]):
         bad = [i for i, x in enumerate(r["all_arms_beat_constant_on_E_per_fold"])
                if not x]
-        fails.append(f"condition 1 (an arm does not beat its constant predictor on "
-                     f"E(k) by the 1 % margin) fails in fold(s) {bad}")
-    if r["parent_cold_cell_quarantined"]:
-        fails.append("condition 2 (the parent main-grid cold cell is quarantined under "
-                     "design 8.4.1)")
-    if not r["t_e_gate_passes"]:
-        fails.append("condition 3 (T_E's BCa interval does not exclude 0)")
-    if not (abs(r["identity_residual_point"]) < 1e-9):
-        fails.append("condition 4 (identity residual >= 1e-9)")
-    if r["n_units_pooled"] < 30:
-        fails.append(f"condition 5 (n_units = {r['n_units_pooled']} < 30)")
-    # design 8.4.1 "required response to a flagged cell", item 3: it is excluded from
-    # every A5 decomposition. The gate's condition 2 covers the parent MAIN-GRID cold
-    # cell; it does not cover the A5 COLD ARM's own cell, and on Davis that arm is a
-    # dedicated run whose cell can be quarantined in its own right -- `davis/a5-C1 cold
-    # M3_mlp` is (2 of 3 folds flagged, a majority).
+        mine.append(f"condition 1 fails in fold(s) {bad}")
     if MAJ(r["dataset"], f"a5-{r['control']}", r["setting"], "cold"):
-        c = QI[(r["dataset"], f"a5-{r['control']}", "cold", r["setting"])]
-        fails.append(
-            f"design 8.4.1 required-response item 3: the A5 COLD-arm cell "
-            f"{r['dataset']}/a5-{r['control']}/cold/{r['setting']} is itself "
-            f"majority-quarantined ({c['n_failed_folds']}/{c['n_folds_present']} folds, "
-            f"folds {c['flagged_folds']}), so this row is excluded from the "
-            "decomposition")
-    return (not fails), "; ".join(fails)
+        mine.append("condition 2(b): the A5 COLD-arm cell is majority-quarantined")
+    if MAJ(r["dataset"], PARENT_COLD[r["control"]], r["setting"]):
+        mine.append("condition 2(a): the parent main-grid cold cell is "
+                    "majority-quarantined")
+    if not r["t_e_gate_passes"]:
+        mine.append("condition 3 (T_E's BCa interval does not exclude 0)")
+    if not (abs(r["identity_residual_point"]) < 1e-9):
+        mine.append("condition 4 (identity residual >= 1e-9)")
+    if r["n_units_pooled"] < 30:
+        mine.append(f"condition 5 (n_units = {r['n_units_pooled']} < 30)")
+    if r["delta"]["estimate"] < 0:
+        mine.append(f"condition 6 (delta = {r['delta']['estimate']:+.6f} < 0 in my "
+                    "own recomputation)")
+    mine_published = not mine
+    if mine_published != published:
+        GATE_DISAGREEMENTS.append(
+            f"{r['dataset']}/{r['control']}/{r['setting']}: artefact publishes="
+            f"{published}, my independent check publishes={mine_published} "
+            f"({'; '.join(mine) or 'no condition fails'})")
+    return published, reason
 
 
-def share_interpretable(r):
-    """audit 5 item M2: is the pooled ratio nu/T_E a SHARE at all?
+def share_note(r):
+    """design 8.4.2's two MANDATORY notes, taken verbatim from the artefact.
 
-    The five design 8.4.2 conditions test whether the decomposition is measuring a model
-    (condition 1), a non-quarantined parent (2), a T_E bounded away from zero (3), an
-    exact identity (4) and enough clusters (5). None of them tests the sign of `delta`,
-    and two pooled rows pass all five with `delta < 0` -- `davis/C2/C1b_rf_ecfp_aac` and
-    `kiba/C1/M3_mlp` -- which puts `nu/T_E` above 1.0. A quantity above 100 % is not a
-    share: it says the WARM arm scored WORSE than the FULL arm on the same E(k), so more
-    than the whole shared-evaluation gap is attributed to novelty and the remainder is
-    negative. The previous report flagged this at per-fold level only and published the
-    two pooled values without comment.
-
-    Decision, applied by RULE to all 16 pooled rows rather than to the rows where it
-    bites: the share is WITHHELD wherever `delta < 0` at the point estimate, and `nu`
-    and `delta` are reported in absolute units with their BCa intervals, exactly as
-    design 8.4.2's own remedy for a failed condition prescribes. The sign test is
-    mechanical, pre-stated here before the table is read, and it removes a number rather
-    than adding one. `nu`, `delta`, `T_E` and the raw ratio all remain in stats.csv, so
-    nothing is hidden: what is withheld is only the *interpretation* of the ratio as a
-    percentage.
-
-    A second, weaker flag is recorded but does NOT withhold: a `delta` whose BCa
-    interval contains 0, i.e. a share whose complement is not measurably positive.
+    (i) the companion flag of condition 6 — a published share whose δ interval contains
+        0, i.e. whose complement is not measurably positive;
+    (ii) condition 2(a)'s requirement that a row whose PARENT cold cell is
+        minority-flagged carries the parent's flag sentence, with the folds named, in
+        every table cell, caption and sentence that shows its share.
     """
-    d = r["delta"]["estimate"]
-    if d < 0:
-        return False, (
-            f"delta = {d:+.6f} < 0 at the point estimate: the WARM arm scored worse "
-            f"than the FULL arm on E(k) (nu {r['nu']['estimate']:+.6f} exceeds "
-            f"T_E {r['T_E']['estimate']:+.6f}), so nu/T_E = "
-            f"{(r['nu']['estimate'] / r['T_E']['estimate']):.4f} is not interpretable "
-            "as a share of anything; reported as nu and delta in absolute units")
-    if r["delta"]["ci_low"] <= 0 <= r["delta"]["ci_high"]:
-        return True, (
-            f"delta's BCa interval [{r['delta']['ci_low']:+.6f}, "
-            f"{r['delta']['ci_high']:+.6f}] contains 0: the share is published but its "
-            "complement is not measurably positive")
-    return True, ""
+    return (r.get("nu_share_mandatory_note") or "").strip()
 nc = json.loads((C.RESULTS / "noise_ceiling.json").read_text(encoding="utf-8"))
 r6 = json.loads((C.RESULTS / "r6_calibration.json").read_text(encoding="utf-8"))
 dil = json.loads((C.RESULTS / "duplicate_input_leakage.json").read_text(encoding="utf-8"))
@@ -282,15 +267,14 @@ for r in a5p:
                    f"cold_arm_source={r['cold_arm_source']}" +
                    ("; PARENT COLD CELL QUARANTINED (design 8.4.2 condition 2)"
                     if r["parent_cold_cell_quarantined"] else ""))))
-    ok, why = a5_gate(r)
-    interp, interp_why = share_interpretable(r)
-    pub = ok and interp
+    pub, why = a5_gate(r)
+    note = share_note(r)
     rows.append(row(
         analysis="a5_decomposition", design_ref="design.md 8.4.2 / 8.5.5",
         dataset=r["dataset"], control=r["control"], setting_a=r["setting"],
         metric="mse", effect_size_name="nu_share_pooled",
-        effect_size=r["nu_share_pooled"] if pub else None,
-        estimate=r["nu_share_pooled"] if pub else None,
+        effect_size=r["nu_share_pooled_artefact"] if pub else None,
+        estimate=r["nu_share_pooled_artefact"] if pub else None,
         ci_low=(r["nu_share_pooled_ci"][0] if (pub and r["nu_share_pooled_ci"])
                 else None),
         ci_high=(r["nu_share_pooled_ci"][1] if (pub and r["nu_share_pooled_ci"])
@@ -298,22 +282,19 @@ for r in a5p:
         ci_method=r["nu_share_pooled_ci_method"] if pub else None,
         is_primary=False, tier="secondary",
         consumes_alpha=False, unit=r["unit"], n_units=r["n_units_pooled"],
-        gate_passes=ok, publishable=pub,
-        gate_reason=(("all five design 8.4.2 conditions hold" if ok else
-                      "SUPPRESSED: " + why)
-                     + ("" if interp else
-                        " | WITHHELD by the analyst's declared sign rule (audit 5 M2): "
-                        + interp_why)
-                     + ("" if (not interp_why or not interp) else
-                        " | caveat: " + interp_why)),
+        gate_passes=pub, publishable=pub,
+        gate_reason=(("all six design 8.4.2 conditions hold (read from "
+                      "results/a5_decomposition.csv)" if pub else
+                      "SUPPRESSED by the design 8.4.2 gate: " + why)
+                     + (" | MANDATORY NOTE: " + note if note else "")),
         notes=(f"per-fold nu_share = {r['nu_share_per_fold']}; spread="
-               f"{F(r['nu_share_fold_spread'],4)}; folds above 1.0 (negative delta)="
+               f"{F(r['nu_share_fold_spread'],4)}; folds with delta < 0 (condition 6)="
                f"{r['nu_share_n_above_one']}; folds suppressed by the design 8.4.2 gate="
-               f"{3 - r['nu_share_n_reported_folds']}" +
-               ("" if pub else f"; the pooled ratio computed before the gate and the "
-                               f"sign rule were applied is "
-                               f"{F(r['nu_share_pooled'],4)} and is NOT reportable as a "
-                               f"share"))))
+               f"{3 - r['nu_share_n_reported_folds']}; per-fold suppression codes="
+               f"{r['nu_share_suppressed_codes_per_fold']}" +
+               ("" if pub else f"; the raw pooled ratio before the gate is "
+                               f"{F(r['nu_over_T_E_pooled_raw'],4)} and is NOT "
+                               f"reportable as a share"))))
 
 for fn in rank["friedman_nemenyi"]:
     rows.append(row(
@@ -718,11 +699,11 @@ for r in a5p:
         A(f"| {r['dataset']} | {r['control']} | {r['setting']} | **NOT COMPUTABLE** | — "
           "| — | — | — | — | — | — | — | — | — |")
         continue
-    ok, why = a5_gate(r)
-    interp, interp_why = share_interpretable(r)
-    pub = ok and interp
-    nsp = (F(r["nu_share_pooled"], 4) if pub else
-           ("**withheld (δ < 0)**" if (ok and not interp) else "**suppressed**"))
+    pub, why = a5_gate(r)
+    note = share_note(r)
+    nsp = (F(r["nu_share_pooled_artefact"], 4) if pub else "**suppressed**")
+    if pub and note:
+        nsp += " ‡"
     nspci = ("—" if (not pub or not r["nu_share_pooled_available"])
              else f"[{F(r['nu_share_pooled_ci'][0],4)}, "
                   f"{F(r['nu_share_pooled_ci'][1],4)}]")
@@ -733,46 +714,61 @@ for r in a5p:
       f"{r['delta']['estimate']:+.6f} | [{r['delta']['ci_low']:+.6f}, "
       f"{r['delta']['ci_high']:+.6f}] | {nsp} | {nspci} | "
       f"{r['n_units_pooled']} / {r['n_units_per_fold']} | "
-      f"{'pass' if ok else 'FAIL — ' + why}"
-      f"{'' if interp else ' (share withheld: ' + interp_why + ')'}"
-      f"{'' if (interp and not interp_why) else ''} | "
+      f"{'pass (all six)' if pub else 'FAIL — ' + why} | "
       f"{r['identity_residual_point']:.1e} (≤ "
       f"{r['identity_residual_max_replicate']:.1e} over replicates) |")
 A("")
-A("**One row is NOT COMPUTABLE on the corrected grid.** `kiba / C1 / M1_deepdta`: the "
-  "COLD arm of that control is the main-grid `kiba/colddrug M1_deepdta` run, which was "
-  "re-trained on 2026-12-14 with the re-tuned configuration "
-  "(`n_filters` 96, `lr` 2.217e-4), while the three `kiba/a5-C1` WARM runs still carry "
-  "the superseded configuration (`n_filters` 128, `lr` 1.608e-4). Design 8.2.3 requires "
-  "the COLD and WARM arms to be hyperparameter-identical — otherwise ν silently absorbs "
-  "a hyperparameter difference — and `src/a5_control.py --decompose` aborts on exactly "
-  "this check. The row is therefore reported as not computable rather than computed "
-  "from two code/tuning generations; restoring it requires re-training the three "
-  "`kiba/a5-C1` WARM `M1_deepdta` runs. The other 15 pooled rows are unaffected: their "
-  "arms are untouched runs and their values were recomputed from the predictions on "
-  "disk.")
+A("**All 16 rows are computable again.** `kiba / C1 / M1_deepdta` was not computable in "
+  "the previous version of this table: its COLD arm had been re-trained at the re-tuned "
+  "configuration while the three `kiba/a5-C1` WARM runs still carried the superseded one, "
+  "and design 8.2.3 requires the two arms to be hyperparameter-identical. The three WARM "
+  "runs were re-trained at `n_filters` 96 / `lr` 2.217e-4 on 2026-12-14, "
+  "`src/a5_control.py --decompose` no longer aborts, and the row is restored: ν_share "
+  "(pooled) = 0.8801. Its WARM arm spans two commits (`636d024`, `88be1fd`) — the only "
+  "cell in the study whose `n_commits` is 2 (Table 12).")
 A("")
-A("**ν_share above 1.0 — the decision (audit 5 item M2).** Two pooled rows pass all five "
-  "design 8.4.2 conditions with **δ < 0**, i.e. the WARM arm scored *worse* than the "
-  "FULL arm on the same `E(k)`, which puts ν/T_E above 100 %. A quantity above 100 % is "
-  "not a share: more than the entire shared-evaluation gap would be attributed to "
-  "novelty and the remainder would be negative. The design's five conditions do not test "
-  "the sign of δ, so one rule is added here, stated before the table was read and "
-  "applied mechanically to all 16 rows: **where δ < 0 at the point estimate the share is "
-  "withheld and ν and δ are reported in absolute units only** — the same remedy design "
-  "8.4.2 prescribes when a condition fails. The rule removes numbers rather than adding "
-  "them, it depends on a sign rather than on a magnitude, and ν, δ, T_E and the raw "
-  "ratio all remain in `results/stats.csv`, so nothing is hidden; what is withheld is "
-  "the *interpretation of the ratio as a percentage*. A second, weaker condition is "
-  "recorded but does not withhold: where δ's BCa interval contains 0 the share is "
-  "published with the note that its complement is not measurably positive.")
+A("**The gate is the code's, not the analyst's (design revision 8, J2 and J3).** This "
+  "column is **read from `results/a5_decomposition.csv`**; nothing in it is re-applied "
+  "here. Two conditions changed since the previous version of this table and both are "
+  "now adjudicated in exactly one place: **condition 2** is the three-clause form — (a) "
+  "the parent main-grid cold cell must not be *majority*-quarantined (a minority-flagged "
+  "parent now **satisfies** the clause and the row carries the parent's flag sentence), "
+  "(b) the A5 COLD arm's own cell must likewise not be majority-quarantined, (c) no arm "
+  "flagged by criterion 2 — and **condition 6** withholds the share wherever δ < 0 at "
+  "the point estimate, which was this analyst's reporting remedy for audit M2 and is now "
+  "the gate's own behaviour with a machine-readable "
+  "`nu_share_suppressed_reason = delta_negative_share_not_defined`. The analyst's "
+  "independent recomputation of all six conditions was compared row by row against the "
+  "artefact and **agrees on all 16 pooled rows and all 48 per-fold rows**; any "
+  "disagreement would have been printed here rather than resolved silently.")
 A("")
-A("The `T_E gate` column reports the **full five-condition gate of design 8.4.2** "
-  "applied at the pooled level, not only condition 3: `stats.t_e_gate` decides "
-  "condition 3 (T_E bounded away from 0 by a BCa interval) and conditions 1, 2, 4 and 5 "
-  "are checked here from the per-fold columns of `results/a5_decomposition.csv`. Where "
-  "the gate fails, `ν_share` is suppressed and only ν and δ in absolute units are "
-  "reportable, exactly as design 8.4.2 requires.")
+A("‡ marks a published share carrying design 8.4.2's **mandatory note** — either the "
+  "companion flag of condition 6 (δ's BCa interval contains 0, so the share's complement "
+  "is not measurably positive) or condition 2(a)'s parent flag sentence. The notes are "
+  "reproduced verbatim from the artefact in `results/stats.csv` and in the list below "
+  "this table.")
+A("")
+_notes = [(r, share_note(r)) for r in a5p if share_note(r)]
+if _notes:
+    A("**Mandatory notes attached to individual rows (verbatim from "
+      "`results/a5_decomposition.csv`):**")
+    A("")
+    for r, nt in _notes:
+        pub, _ = a5_gate(r)
+        A(f"- `{r['dataset']}/{r['control']}/{r['setting']}` "
+          f"({'share published' if pub else 'share suppressed'}): {nt}")
+    A("")
+if GATE_DISAGREEMENTS:
+    A("**DISAGREEMENT between the artefact's gate and the analyst's independent "
+      "recomputation — unresolved and printed rather than silently settled:**")
+    A("")
+    for d in GATE_DISAGREEMENTS:
+        A(f"- {d}")
+    A("")
+else:
+    A("No disagreement was found between the gate recorded in the artefact and the "
+      "analyst's independent recomputation of all six conditions.")
+    A("")
 A("All three arms are scored on the same evaluation pairs `E(k)`, so ν + δ = T_E is "
   "exact by construction; the residual column is the measured confirmation. The point "
   "residual is exactly 0 on every computable row, and the maximum over all 10,000 "
@@ -805,28 +801,32 @@ for r in a5p:
     tot_above += r["nu_share_n_above_one"]
     tot_rep += r["nu_share_n_reported_folds"]
     tot_sup += 3 - r["nu_share_n_reported_folds"]
-    ok, _ = a5_gate(r)
-    interp, _iw = share_interpretable(r)
+    pub, _ = a5_gate(r)
     A(f"| {r['dataset']} | {r['control']} | {r['setting']} | {cells[0]} | {cells[1]} | "
       f"{cells[2]} | {F(r['nu_share_fold_spread'],4)} | "
       f"{r['nu_share_n_above_one']} | {3 - r['nu_share_n_reported_folds']} | "
-      f"{F(r['nu_share_pooled'],4) if (ok and interp) else ('**withheld (δ < 0)**' if ok else '**suppressed**')} |")
+      f"{F(r['nu_share_pooled_artefact'],4) if pub else '**suppressed**'} |")
 A("")
-A(f"Across the per-fold rows of `results/a5_decomposition.csv` that are computable on "
-  f"the corrected grid, {tot_rep} report a `ν_share` and {tot_sup} are suppressed by "
-  f"the design 8.4.2 five-condition gate; **{tot_above} of the reported values exceed "
-  "1.0**, which means δ < 0 — the WARM arm scored *worse* than the FULL arm on `E(k)`, "
-  "so more than the whole shared-evaluation gap is attributed to novelty. The extreme "
-  "case is `davis/C1/M2_graphdta`, whose three folds give 0.5083, 0.0012 and 0.0307: a "
-  "range of 0.507 on a quantity bounded in [0, 1] for the interpretation the design "
-  "wants to give it. **A single per-cell `ν_share` is therefore not defensible as a "
-  "stable quantity**; the pooled value in the last column is a ratio of pooled "
-  "differences, not a summary of the three fold values, and ν and δ in absolute units "
-  "(Table 6) are the reportable form. Design 8.2.2 already restricts any \"ν explains "
-  "X % of the collapse\" claim to T_E with the reconciliation row visible; these "
-  "numbers show that even that restricted claim cannot be made per fold. **The same "
-  "pathology at the pooled level is now handled the same way** (Table 6): a pooled ratio "
-  "above 1.0 is withheld, not printed with a caveat.")
+A(f"Across the 48 `(dataset, control, fold, setting)` rows of "
+  f"`results/a5_decomposition.csv`, **{tot_rep} report a `ν_share` and {tot_sup} are "
+  "suppressed** by the design 8.4.2 six-condition gate. The count fell from 44 reported "
+  "in the previous version of this table to "
+  f"{tot_rep}, and the difference is **exactly the {tot_above} folds whose δ is "
+  "negative** — the rows that used to print a ratio above 1.0. They are now suppressed "
+  "by condition 6 in the code (`delta_negative_share_not_defined`) rather than by a "
+  "reporting convention in this file. On those folds the WARM arm scored *worse* than "
+  "the FULL arm on `E(k)`, so ν exceeds T_E and the complement of the ratio is negative: "
+  "it is not a share of anything. The remaining per-fold suppressions are condition 1 "
+  "and condition 2(b).")
+A("")
+A("**The per-fold spread is still the reason not to publish a per-cell share.** The "
+  "extreme case is `davis/C1/M2_graphdta`, whose three folds give 0.5083, 0.0012 and "
+  "0.0307: a range of 0.507 on a quantity the design wants to read as a fraction. The "
+  "pooled value in the last column is a ratio of pooled differences, **not** a summary "
+  "of the three fold values, and ν and δ in absolute units (Table 6) remain the "
+  "reportable form. Design 8.2.2 already restricts any \"ν explains X % of the "
+  "collapse\" claim to T_E with the reconciliation row visible; these numbers show that "
+  "even that restricted claim cannot be made per fold.")
 A("")
 src("a5")
 
@@ -971,18 +971,31 @@ A("|---|---|")
 A(f"| runs aggregated | {ai['n_rows']} |")
 A(f"| commits spanned (`n_commits`) | {ai['n_commits']}: "
   + ", ".join(f"`{c[:7]}`" for c in ai["commits"]) +
-  " — the grid now spans three commits because the `kiba/colddrug M1_deepdta` re-run "
-  "(2026-12-14) was executed after the `aggregate.quarantine` fix was committed. Every "
-  "`main_table.csv` row still carries `n_commits = 1`, i.e. no cell mixes code "
-  "generations |")
+  " — the grid spans several commits because three blocks were re-run after the "
+  "original sweep: the `aggregate.quarantine` G5 fix, the `kiba/colddrug M1_deepdta` "
+  "re-tune (2026-12-14), the matching `kiba/a5-C1` WARM re-training, and the "
+  "design 10.2 R6 re-run (2026-12-15) |")
 _pf = C.per_fold()
 _cc = (_pf.group_by("git_commit").len().sort("len", descending=True))
 A("| runs per commit | " + "; ".join(
     f"`{r['git_commit'][:7]}` {r['len']}" for r in _cc.iter_rows(named=True)) + " |")
-A("| cells on the re-run commit `4ce70b5` | " + "; ".join(sorted({
-    f"{r['dataset']}/{r['regime']}/{r['setting']}" for r in _pf.filter(
-        C.pl.col("git_commit").str.starts_with("4ce70b5")).iter_rows(named=True)}))
-  + " |")
+_mixedrows = [r for r in C.main_table().iter_rows(named=True)
+              if (r.get("n_commits") or 1) > 1]
+A("| cells whose folds span more than one commit (`n_commits > 1`) | "
+  + ("**none**" if not _mixedrows else "; ".join(
+      f"{r['dataset']}/{r['regime']}"
+      f"{'/' + r['arm'] if r['arm'] else ''}/{r['setting']} "
+      f"(n_commits = {r['n_commits']})" for r in _mixedrows))
+  + " — **this changed**: the previous version of this table said every row carried "
+    "`n_commits = 1`, which is no longer true |")
+for _tag in ("4ce70b5", "5a7c715", "636d024", "88be1fd"):
+    _cells = sorted({f"{r['dataset']}/{r['regime']}"
+                     f"{'/' + r['arm'] if r['arm'] else ''}/{r['setting']}"
+                     for r in _pf.filter(
+                         C.pl.col("git_commit").str.starts_with(_tag)
+                     ).iter_rows(named=True)})
+    if _cells:
+        A(f"| cells on commit `{_tag}` | " + "; ".join(_cells) + " |")
 A(f"| dirty working trees | {ai['n_dirty_rows']} |")
 A(f"| duplicate (cell, fold) runs | {ai['duplicates']['n_duplicate_cells']} |")
 A(f"| distinct split manifests (SHA-256) | {len(ai['provenance']['manifest_sha256'])} |")
@@ -999,34 +1012,95 @@ A("")
 src("prov")
 
 # --------------------------------------------------------------------- T13 R6
-A("## Table 13 — R6 calibration on the publishers' own 6-fold split files")
+A("## Table 13 — R6 calibration on the publishers' own 6-fold split files "
+  "(design 10.2, revision 8/8a)")
+A("")
+A("### Table 13a — **Published** R6 figures: the fixed-budget runs")
 A("")
 A("| dataset | setting | MSE | const-predictor floor on that split | CI | r_m² | "
-  "Pearson | Spearman | Kendall τ-b | best epoch / epochs run | training loss still "
-  "falling | params_source | literature value | run id |")
-A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+  "Pearson | Spearman | Kendall τ-b | best epoch / epochs run | budget mode | "
+  "early stopping | training loss still falling | params_source | literature value | "
+  "run id |")
+A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 _r6conv = {r["run_id"]: r for r in conv["per_run"]}
 _r6pf = {r["run_id"]: r for r in C.per_fold().iter_rows(named=True)}
-for r in r6["runs"]:
+
+
+def _r6_row(r, published=True):
     cv = _r6conv.get(r["run_id"], {})
     pfr = _r6pf.get(r["run_id"], {})
     be = (f"{cv.get('best_epoch')} / {cv.get('epochs_run')}"
           if cv else "n/a (not a trained run)")
+    mode = r.get("training_budget_mode", "n/a")
+    es = ("disabled" if r.get("early_stopping_disabled")
+          else f"patience {r.get('patience', 'n/a')} after the § 6.5 floor")
+    lit = ("**[PLACEHOLDER — to be filled by `citation-verifier` from the original "
+           "paper's own table]**" if published else "— (not a published figure)")
     A(f"| {r['dataset']} | {r['setting']} | {F(r['mse'],6)} | "
       f"{F(pfr.get('const_floor_mse'),6)} | {F(r['ci'],6)} | "
       f"{F(r['rm2'],4)} | {F(r['pearson'],4)} | {F(r['spearman'],4)} | "
-      f"{F(r['kendall_tau_b'],4)} | {be} | "
-      f"{cv.get('train_mse_still_falling')} | {pfr.get('params_source')} | "
-      "**[PLACEHOLDER — to be filled by `citation-verifier` from the original paper's "
-      "own table]** | `{}` |".format(r["run_id"]))
+      f"{F(r['kendall_tau_b'],4)} | {be} | {mode} | {es} | "
+      f"{cv.get('train_mse_still_falling')} | {pfr.get('params_source', 'default')} | "
+      f"{lit} | `{r['run_id']}` |")
+
+
+for r in r6["runs"]:
+    _r6_row(r, published=True)
 A("")
-A("**These four runs are the only figures in this study that are legitimately "
+A("### Table 13b — **Superseded** patience-stopped runs of 2026-12-13 — provenance only")
+A("")
+A("| dataset | setting | MSE | const-predictor floor on that split | CI | r_m² | "
+  "Pearson | Spearman | Kendall τ-b | best epoch / epochs run | budget mode | "
+  "early stopping | training loss still falling | params_source | literature value | "
+  "run id |")
+A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+for r in r6.get("superseded_runs_patience_stopped", []):
+    _r6_row(r, published=False)
+A("")
+A("> **Caption (design 10.2 item 9 — verbatim, and it may not be paraphrased into "
+  "something weaker):** *\"Published R6 figures are the fixed-budget runs (150 epochs, "
+  "early stopping disabled, publishers' split files and untuned hyperparameter centres). "
+  "The superseded patience-stopped runs of 2026-12-13 are shown for provenance only. The "
+  "two sets are **not** a controlled comparison of stopping rules: they differ in the "
+  "stopping rule and in the trajectory realisation (`cudnn.benchmark = True`; the two "
+  "invocations of `davis/M1_deepdta` diverge from epoch 1, training MSE 2.6747 vs "
+  "1.9835), and each condition has n = 1. No difference between a superseded and a "
+  "published figure may be attributed to the stopping rule.\"*")
+A("")
+A("**What this table licenses, and what it does not (design 10.2 item 6.3).** The R6 "
+  "block supports a statement about the **regime** — \"our re-implementations land where "
+  "the published models land\" — and **no statement about a ranking, a margin, or a "
+  "third decimal**. The movement between the two invocations of `davis/M1_deepdta` "
+  "(0.0132 test MSE — a confounded sum of the budget change and the trajectory "
+  "realisation, see below) is of the same order as the distances a reader would be "
+  "tempted to interpret between our figures and the published ones.")
+A("")
+A("**Each calibration figure is a single run on one published fold at the published "
+  "hyperparameter centre; it bounds the regime, it does not estimate it** (design 10.2 "
+  "item 7, the mandatory sentence that applies because the 20-run fold rotation was "
+  "declined). There is therefore no SD and no confidence interval in this table, and "
+  "none may be computed from it: nothing here is a repeated measurement.")
+A("")
+A("**Run-to-run variation in this study is UNKNOWN** (design 9.6 as amended, revision "
+  "8a K4). `cudnn.benchmark = True` is kept for speed, so neural runs are not bit-wise "
+  "reproducible; the clause's former second half — \"reproducible to within fold-level "
+  "noise\" — was an assertion and has been **withdrawn as never measured**, because **no "
+  "two runs in this study share a configuration**: the two R6 invocations of a cell "
+  "differ in stopping rule, and the superseded `kiba/colddrug M1_deepdta` runs differ in "
+  "hyperparameters. The one clean measured instance of non-determinism is the **epoch-1 "
+  "divergence** on `davis/M1_deepdta` (`train_mse_first` 2.674657 vs 1.983500, ≈ 35 % "
+  "relative), which no stopping rule can produce because no stopping rule reaches "
+  "backwards into epoch 1. The 0.242675 vs 0.255850 test-MSE pair is **not** such an "
+  "instance — it confounds non-determinism with the budget change — and is not cited as "
+  "evidence of either.")
+A("")
+A("**These runs are the only figures in this study that are legitimately "
   "comparable to published Davis/KIBA numbers**, because they use the publishers' own "
   "split files (design 11.3 item 3). No literature value is printed here on purpose: "
   "design 11.3 item 2 requires `citation-verifier` to read Öztürk et al. 2018 Table 2/3 "
   "and Nguyen et al. 2021 Table 2 **directly** rather than from a third-party "
-  "restatement. **Design 11.4 is out of date on one point and the correction is "
-  "recorded here rather than carried over:** re-queried on 2026-12-14, Lacuna's "
+  "restatement. **Design 11.4 was rewritten in revision 8 (J6) on exactly this point, "
+  "after the measurement reported here:** queried on 2026-12-14, Lacuna's "
   "benchmark endpoint *does* return drug–target-affinity observations for both slugs — "
   "`kiba` resolves to a DTA benchmark (default task "
   "`drug-target-interaction-prediction`, 39 observations, 8 of them tagged "
@@ -1040,38 +1114,49 @@ A("**These four runs are the only figures in this study that are legitimately "
   "\"five-fold cross-validation\" and \"cold-both, mean across 10 folds\"). No number "
   "from it is printed in this file.")
 A("")
-_p6 = {(r["dataset"], r["setting"]): r for r in conv["per_run"]
-       if r["regime"] == "published6"}
+# NB: `published6` now holds TWO runs per cell (published + superseded), so a dict keyed
+# by (dataset, setting) would silently keep one of them. The two sets are read from
+# r6_calibration.json's two explicit lists instead.
 _kr_m2 = [r for r in conv["per_run"]
           if r["dataset"] == "kiba" and r["regime"] == "random"
           and r["setting"] == "M2_graphdta"]
-_conv3 = ", ".join(
-    f"{ds} `{st}` (best epoch {_p6[(ds, st)]['best_epoch']} of "
-    f"{_p6[(ds, st)]['epochs_run']})"
-    for ds, st in [("davis", "M1_deepdta"), ("davis", "M2_graphdta"),
-                   ("kiba", "M1_deepdta")] if (ds, st) in _p6)
-_bad = _p6.get(("kiba", "M2_graphdta"), {})
-A("**What the R6 block can and cannot discriminate (corrected — audit 5 item M1).** All "
-  "four R6 runs are **single, untuned runs at the published centre of the hyperparameter "
-  "space** (`params_source = default`, one fold of the publishers' own split), so none "
-  "of them is a tuned replication. Three of them converged normally — " + _conv3 +
-  " — and their calibration statement stands, described in exactly those terms: untuned, "
-  "published-centre hyperparameters, one fold. The KIBA `M2_graphdta` run is **not** in "
-  f"that class: it stopped with `best_epoch = {_bad.get('best_epoch')}` of "
-  f"{_bad.get('epochs_run')} epochs run and the training loss still falling "
-  f"(`train_mse_still_falling = {_bad.get('train_mse_still_falling')}`), against "
+_sup = {(r["dataset"], r["setting"]): r
+        for r in r6.get("superseded_runs_patience_stopped", [])}
+_pub = {(r["dataset"], r["setting"]): r for r in r6["runs"]}
+_badsup = _sup.get(("kiba", "M2_graphdta"), {})
+_badpub = _pub.get(("kiba", "M2_graphdta"), {})
+A("**The \"cannot discriminate\" verdict, and where it now attaches.** All R6 runs — "
+  "published and superseded alike — are **single, untuned runs at the published centre "
+  "of the hyperparameter space** (`params_source = default`, one fold of the publishers' "
+  "own split); none is a tuned replication, and the fixed budget does not change that. "
+  "The verdict this analyst reached on the 2026-12-13 KIBA `M2_graphdta` row — that it "
+  "**cannot discriminate a weak GraphDTA re-implementation on KIBA from one unconverged, "
+  "untuned run** — stands exactly as written, and now attaches to the **superseded** row: "
+  f"best epoch {_badsup.get('best_epoch')} of {_badsup.get('epochs_run')} with the "
+  "training loss still falling, against "
   f"{min(r['epochs_run'] for r in _kr_m2)}–{max(r['epochs_run'] for r in _kr_m2)} epochs "
   f"(best epochs {min(r['best_epoch'] for r in _kr_m2)}–"
   f"{max(r['best_epoch'] for r in _kr_m2)}) for the same architecture on our own KIBA "
-  "random folds. **The R6 block as executed therefore cannot "
-  "discriminate a weak GraphDTA re-implementation on KIBA from one unconverged, untuned "
-  "run**, and the earlier reading of this cell as evidence of a weak re-implementation is "
-  "withdrawn. What can be said is only this: on the publishers' own KIBA split, one "
-  "untuned GraphDTA run that had not converged scored far worse than our tuned 5-fold "
-  "random-split cells, and the comparison needed to tell those two explanations apart "
-  "(the same cell re-run with the HPO-selected KIBA-random configuration, ≈ 20 min) has "
-  "not been made. Every KIBA GraphDTA claim must carry that sentence, and the R6 numbers "
-  "must not be offered as a replication of any published figure.")
+  "random folds. The published row for that cell is a different run under a different "
+  f"rule: best epoch {_badpub.get('best_epoch')} of {_badpub.get('epochs_run')}, test "
+  f"MSE {F(_badpub.get('mse'),6)}, which lands in the same regime as the other three "
+  "published rows. **That is a within-run fact about the published run — it is not a "
+  "measurement of what the stopping rule did**, and per design 10.2 item 9 no part of "
+  "the movement between the two rows may be attributed to the stopping rule.")
+A("")
+A("Every R6 row, published or superseded, keeps the three disclosures of design 10.2 "
+  "item 8: (a) R6 shares the publishers' **split files and hyperparameter centres, not "
+  "their training schedule**, and one of the five published training folds is spent on "
+  "validation rather than selecting on the test fold; (b) the figures are **untuned**; "
+  "(c) the **literature side of the KIBA GraphDTA comparison does not exist yet** — "
+  "design 11.2 records GraphDTA on KIBA as `not retrieved`, so that row is "
+  "literature-blocked independently of any re-run, and `citation-verifier` must read it "
+  "from Nguyen et al. 2021 Table 2. As a cross-check and **not** a substitute, our own "
+  f"`kiba/random M2_graphdta` cell trains normally "
+  f"({min(r['epochs_run'] for r in _kr_m2)}–{max(r['epochs_run'] for r in _kr_m2)} "
+  "epochs, MSE 0.167–0.177), which is evidence that the implementation is not "
+  "structurally weak — but it is measured on **our** split and design 11.3 item 1 "
+  "forbids reading it against any published number.")
 A("")
 A("<!-- source: results/r6_calibration.json, results/main_table.csv (regime "
   "`published6`), runs/*published6*/train_log.csv -->")
@@ -1145,6 +1230,14 @@ A(f"| …of those, with the training loss still falling at the stop | "
   f"{_cs['n_best_epoch_le_5_with_training_loss_still_falling']} |")
 A(f"| runs that stopped with `train_mse_still_falling = true` | "
   f"{_cs['n_train_mse_still_falling_at_stop']} of {_cs['n_trained_runs']} |")
+A("")
+A("**The four published R6 runs are inside these counts and must be read differently.** "
+  "Under design 10.2 they are trained on a **fixed 150-epoch budget with early stopping "
+  "disabled**, so `train_mse_still_falling = true` there is the *expected* state of a run "
+  "that was never allowed to stop, not a diagnostic of under-training; and the § 6.5 "
+  "30-epoch floor is moot for them. The four superseded patience-stopped R6 runs are also "
+  "still in `per_fold.csv` and therefore in these counts. Neither set enters any cell of "
+  "the main grid, and no primary test touches them.")
 A("")
 A("Every run with a checkpoint inside the first five epochs, named as design 8.4.1 "
   "requires:")

@@ -1253,16 +1253,51 @@ search space the way a memory-exhaustion failure would. Census: 277 `COMPLETE`,
 227 `PRUNED`, 3 `RUNNING`, 1 `FAIL`.
 
 **D2 — two DeepDTA studies searched fewer distinct configurations than the declared
-budget.** Counting distinct parameter vectors among each cell's 12 terminal trials:
+budget; ONE OF THEM WAS RE-RUN AND IS DISCHARGED (updated 2026-12-16, revision 8a).**
+Counting distinct parameter vectors among each cell's 12 terminal trials:
 
 | cell | trials | distinct configurations |
 |---|---|---|
-| `kiba_colddrug_M1_deepdta` | 12 | **9** |
-| `kiba_random_M1_deepdta` | 12 | **8** |
+| ~~`kiba_colddrug_M1_deepdta`~~ | ~~12~~ | ~~**9**~~ — **re-tuned 2026-12-14, now 12 of 12; no longer a D2 cell** |
+| `kiba_random_M1_deepdta` | 12 | **8** — the only remaining D2 cell |
 | all other 28 neural cells | 12 | 12 |
-| the 12 RF cells (`C1a`, `C1b`) | 12 | 10–12 |
+| the 12 RF cells (`C1a`, `C1b`) | 12 | 10–11 in 11 of 12 cells |
 
-Across the grid: 504 terminal trials, 478 distinct configurations.
+Across the grid: 504 terminal trials, **481** distinct configurations (was 478 before the
+re-tuning).
+
+**The re-run of `kiba_colddrug_M1_deepdta`, and why it was done.** Audit 5 found that this
+cell carried two defects at once, both pushing toward this paper's own hypothesis: the
+under-searched tuning recorded here, and a degenerate checkpoint selection — folds 1, 2
+and 4 selected `best_epoch` 2, 2 and 3 of 30 with the training loss still falling, which
+§ 8.4.1 criterion 2 misses because it is written `best_epoch == 1`. The cell produces
+primary test #25, the largest RF-over-deep effect in the paper. The researcher was shown
+both the re-run option (about 5 GPU h) and the alternative of keeping the number and
+demoting the claim, and chose to re-run. Measured outcome:
+
+| | superseded | re-run |
+|---|---|---|
+| distinct configurations | 9 of 12 | **12 of 12** |
+| best validation MSE (tuning) | 0.431312 | **0.412575** |
+| selected `n_filters` / `lr` | 128 / 1.608e-4 | 96 / 2.217e-4 |
+| per-fold `best_epoch` | 34, **2**, **2**, 30, **3** | 65, 34, 55, 82, **3** |
+| cell MSE | 0.519445 ± 0.036912 | **0.458963 ± 0.076731** |
+| primary test #25 (M1 vs C1b) | +0.182275 | **+0.121790** [+0.107894, +0.136674] |
+
+So about a third of the paper's largest effect was an artefact of our own under-searched
+tuning. The effect survives (still Holm-rejected) at two thirds of its former size, and
+one fold (4) still selects `best_epoch` 3 — reported as a diagnostic in the results, never
+as grounds for dropping that fold, which § 8.4.1 G5 forbids. The superseded study and its
+five runs are preserved under
+`projects/dti-deep-learning/rerun-archive-kiba-colddrug-M1-deepdta/`, so the counts in the
+struck row above remain independently checkable.
+
+**The resume defect itself was NOT fixed**, deliberately: all 42 studies were tuned with
+that code generation, and repairing it for one cell would make that cell the only one
+tuned under different code — a worse inconsistency than the defect. The re-run therefore
+used the same tuner; it was the absence of an interruption, not a code change, that
+produced 12 distinct configurations. A later interruption could reproduce the defect, so
+the distinct-configuration count is re-checked after any re-tuning (`analysis/s8_hpo_configs.py`).
 
 Two distinct causes, which must not be conflated in the Methods:
 

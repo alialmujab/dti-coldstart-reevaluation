@@ -165,6 +165,33 @@ for ds in C.DATASETS:
                 "mse_warm_E_per_fold": sub["mse_warm_E"].to_list(),
                 "mse_full_E_per_fold": sub["mse_full_E"].to_list(),
                 "const_floor_mse_E_per_fold": sub["const_floor_mse_E"].to_list(),
+                # ---- design 8.4.2 as of revision 8: the SIX-condition gate is decided
+                # by src/a5_control.py and emitted per fold and pooled. It is read from
+                # the artefact here, never re-applied by hand: condition 6 (delta < 0)
+                # used to be my own reporting rule and is now the code's behaviour (J3),
+                # and condition 2 is now the three-clause form (J2). s6 cross-checks my
+                # independent recomputation against these columns and reports any
+                # disagreement rather than silently preferring one of them.
+                "nu_share_pooled_artefact": sub["nu_share_pooled"].to_list()[0],
+                "nu_share_pooled_suppressed_reason":
+                    sub["nu_share_pooled_suppressed_reason"].to_list()[0],
+                "nu_over_T_E_pooled_raw": sub["nu_over_T_E_pooled_raw"].to_list()[0],
+                "pooled_delta_negative": bool(sub["pooled_delta_negative"].to_list()[0]),
+                "delta_ci_contains_zero": bool(
+                    sub["delta_ci_contains_zero"].to_list()[0]),
+                "nu_share_mandatory_note": sub["nu_share_mandatory_note"].to_list()[0],
+                "nu_share_suppressed_codes_per_fold":
+                    sub["nu_share_suppressed_codes"].to_list(),
+                "nu_share_gate_n_conditions":
+                    sub["nu_share_gate_n_conditions"].to_list()[0],
+                "condition2_passes_per_fold": sub["condition2_passes"].to_list(),
+                "parent_cold_cell_status": sub["parent_cold_cell_status"].to_list()[0],
+                "parent_cold_cell_flag_sentence":
+                    sub["parent_cold_cell_flag_sentence"].to_list()[0],
+                "a5_cold_arm_cell_status":
+                    sub["a5_cold_arm_cell_status"].to_list()[0],
+                "a5_cold_arm_cell_flag_sentence":
+                    sub["a5_cold_arm_cell_flag_sentence"].to_list()[0],
                 "parent_cold_cell_quarantined": bool(
                     sub["parent_cold_cell_quarantined"].to_list()[0]),
                 "all_arms_beat_constant_on_E_per_fold":
