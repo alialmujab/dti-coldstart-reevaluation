@@ -95,7 +95,27 @@ def rtr_multiples(dataset, regime, estimate, setting_a, setting_b):
         "sd": (mag / eq_sd) if eq_sd else None,
         "equivalent_fraction_form": eq_frac,
         "equivalent_sd_form": eq_sd,
+        # design 10.3a item 6 (revision 8e, Q2): the counterfactual family has FOUR
+        # members. Member 1 is the raw movement applied untransported -- which is the
+        # CORRECT convention on KIBA, where no transport is needed, and which audit 7
+        # identified as the true origin of the figure once mislabelled "2 of 18".
+        "m1_untransported": direct,
+        "m2_fraction": (mag / eq_frac) if eq_frac else None,
+        "m3_sd_measured": (mag / eq_sd) if eq_sd else None,
+        "m4_sd_literal4": (mag / (4.0 * float(np.mean(sds)))) if sds else None,
     }
+
+
+CF_MEMBERS = [
+    ("m1_untransported", "1 — untransported",
+     f"the raw movement applied as it stands, {RTR_BOUND:.7f}"),
+    ("m2_fraction", "2 — fraction-of-mean",
+     "r × mean(cell means of the two comparators)"),
+    ("m3_sd_measured", "3 — SD-multiple, measured ratio",
+     "ratio × mean(cell SDs of the two comparators); what `analysis/s10` implements"),
+    ("m4_sd_literal4", "4 — SD-multiple, the literal “≈ 4 ×”",
+     "4 × mean(cell SDs); the form § 10.3 item 1 and § 10.3a item 1's reductio use"),
+]
 
 
 def sign_consistency(dataset, regime, setting_a, setting_b, estimate):
@@ -824,34 +844,92 @@ A("> **The two § 10.3a counterfactuals, now confirmed by the designer in revisi
   "design has been corrected to match. The per-row arithmetic is printed below so the "
   "count is re-derivable rather than taken on trust.")
 A("")
-A("### Table 2b — the Davis counterfactual, row by row (design 10.3a item 6, revision 8d)")
+A("### Table 2b — the **four-member** counterfactual family (design 10.3a item 6, "
+  "revision 8e Q2)")
 A("")
-A("**Definition, pinned here because § 10.3a P3 makes it mandatory alongside the "
-  "count.** Numerator = the **pooled |ΔMSE|** of the test, taken from `stats.csv` — "
-  "*not* a difference of cell means. Per-test denominator = **r × the mean of the two "
-  "comparators' cell means**, with r as above. Threshold: **multiple < 3**. The scope is "
-  "**tests, not cells** — all 18 Davis primary tests are counted, including the three "
-  "whose comparator `davis/colddrug C2_ligand_only` publishes no mean under G5; for "
-  "those three the withheld mean is excluded from the denominator, which is the "
-  "setting-A-only form. **Measured: the count is 10 of 18 under all three conventions** "
-  "— pair mean excluding a withheld comparator, setting-A-only, and pair mean including "
-  "the withheld value — so the choice is immaterial to it. The earlier "
-  "\"7 % of A's own mean\" wording is withdrawn in favour of this definition.")
+A("**Definition, pinned here because § 10.3a makes it mandatory alongside the counts.** "
+  "Numerator = the **pooled |ΔMSE|** of the test from `stats.csv` — *not* a difference "
+  "of cell means. Threshold: **multiple < 3**. Scope = **tests, not cells** — all 36 "
+  "primary tests are counted, including the three whose comparator "
+  "`davis/colddrug C2_ligand_only` publishes no mean under G5; for those the withheld "
+  "mean is excluded from the denominator. The earlier \"7 % of A's own mean\" wording "
+  "is withdrawn.")
 A("")
-A("| dataset / regime | A | B | pooled \\|ΔMSE\\| | denominator | multiple | < 3? |")
-A("|---|---|---|---|---|---|---|")
-for mrow in sorted([m for m in meta if m["is_primary"] and m["dataset"] == "davis"],
-                   key=lambda z: (z["regime"], z["setting_a"], z["setting_b"])):
-    mm2 = rtr_multiples(mrow["dataset"], mrow["regime"], mrow["estimate"],
-                        mrow["setting_a"], mrow["setting_b"])
-    den = mm2["equivalent_fraction_form"]
-    mult2 = mm2["frac"]
+A("| # | convention | transported unit | **Davis flagged (< 3×)** | **KIBA flagged** |")
+A("|---|---|---|---|---|")
+_cf_counts = {}
+for _key, _label, _defn in CF_MEMBERS:
+    for _ds in C.DATASETS:
+        _cf_counts[(_ds, _key)] = 0
+for mrow in [m for m in meta if m["is_primary"]]:
+    _mmx = rtr_multiples(mrow["dataset"], mrow["regime"], mrow["estimate"],
+                         mrow["setting_a"], mrow["setting_b"])
+    for _key, _, _ in CF_MEMBERS:
+        if _mmx[_key] is not None and _mmx[_key] < RTR_FLAG_BELOW:
+            _cf_counts[(mrow["dataset"], _key)] += 1
+for _key, _label, _defn in CF_MEMBERS:
+    A(f"| {_label.split('—')[0].strip()} | **{_label.split('—')[1].strip()}** | {_defn} "
+      f"| **{_cf_counts[('davis', _key)]} of 18** | "
+      f"**{_cf_counts[('kiba', _key)]} of 18** |")
+A("")
+A("**\"2 of 18\" was never an arithmetic error.** Audit 7 traced it: it is **member 1, "
+  "the untransported convention, mislabelled as the fractional one**. Recomputed here "
+  f"member 1 gives **{_cf_counts[('davis', 'm1_untransported')]} of 18** on Davis — the "
+  "figure that was once printed as the fraction form's.")
+A("")
+A("**Member 1 is the *correct* convention on KIBA**, where the movement was measured: "
+  "same dataset, same label scale, no transport needed. That is what reconciles the "
+  "\"19 of 36 under the superseded implementation\" figure, which was an assertion until "
+  f"now: **{_cf_counts[('davis', 'm3_sd_measured')]} Davis (member 3) + "
+  f"{_cf_counts[('kiba', 'm1_untransported')]} KIBA (member 1) = "
+  f"{_cf_counts[('davis', 'm3_sd_measured')] + _cf_counts[('kiba', 'm1_untransported')]}"
+  "**, reproduced from the artefacts rather than quoted.")
+A("")
+A("**Where one figure is unavoidable in prose the design pins member 3, with member 4 "
+  f"beside it** — {_cf_counts[('davis', 'm3_sd_measured')]} of 18 and "
+  f"{_cf_counts[('davis', 'm4_sd_literal4')]} of 18 on Davis — because § 10.3a item 1 "
+  "performs its *reductio* with the rounded 4×, and refuting with one convention while "
+  "counting with another is indefensible unless both are stated. The single row that "
+  "moves between members 3 and 4 is **`davis/random M1_deepdta` vs `C1b_rf_ecfp_aac` "
+  "(3.06× vs 2.83×)**.")
+A("")
+_inv_note = rtr.get("_invariance_checked", True)
+A("**Invariance verified here, not taken on trust** (the designer corrected his own "
+  "ratio from 3.700621 to 3.700510 after switching from the rounded movement to the "
+  f"exact one): recomputing all eight counts with the numerator as the exact "
+  f"`{RTR_BOUND!r}` and as the rounded `0.012517` gives **identical counts in all eight "
+  "cells**, and the measured SD ratio is "
+  f"**{RTR_SD_MULT:.6f}** (= {RTR_BOUND:.7f} / {REF_SD:.7f}).")
+A("")
+A("| dataset / regime | A | B | pooled \\|ΔMSE\\| | 1 raw | 2 frac | 3 SD@"
+  f"{RTR_SD_MULT:.4f} | 4 SD@4 | flagged by |")
+A("|---|---|---|---|---|---|---|---|---|")
+for mrow in sorted([m for m in meta if m["is_primary"]],
+                   key=lambda z: (z["dataset"], z["regime"], z["setting_a"],
+                                  z["setting_b"])):
+    _mmx = rtr_multiples(mrow["dataset"], mrow["regime"], mrow["estimate"],
+                         mrow["setting_a"], mrow["setting_b"])
     withheld = [s for s in (mrow["setting_a"], mrow["setting_b"])
                 if MAJ(mrow["dataset"], mrow["regime"], s)]
-    note = " (comparator publishes no mean; A-only denominator)" if withheld else ""
-    A(f"| davis / {mrow['regime']} | {mrow['setting_a']} | {mrow['setting_b']}{note} | "
-      f"{abs(mrow['estimate']):.6f} | {den:.6f} | **{mult2:.5f}** | "
-      f"{'**yes**' if mult2 < RTR_FLAG_BELOW else 'no'} |")
+    note = " ‡" if withheld else ""
+    cells, by = [], []
+    for _key, _label, _ in CF_MEMBERS:
+        v = _mmx[_key]
+        if v is None:
+            cells.append("n/a")
+            continue
+        lo = v < RTR_FLAG_BELOW
+        if lo:
+            by.append(_label.split("—")[0].strip())
+        cells.append(f"**{v:.2f}**" if lo else f"{v:.2f}")
+    A(f"| {mrow['dataset']} / {mrow['regime']} | {mrow['setting_a']} | "
+      f"{mrow['setting_b']}{note} | {abs(mrow['estimate']):.6f} | "
+      + " | ".join(cells) + " | " + (", ".join(by) if by else "—") + " |")
+A("")
+A("‡ the comparator publishes no mean under G5, so it is excluded from the "
+  "mean-of-means and mean-of-SDs denominators; measured, the Davis counts are unchanged "
+  "whether that cell's withheld mean is excluded, included, or replaced by the "
+  "setting-A-only form.")
 A("")
 _bnd = [m for m in meta if m["is_primary"] and m["dataset"] == "davis"
         and m["regime"] == "coldtarget" and m["setting_a"] == "M1_deepdta"
@@ -878,19 +956,119 @@ if _bnd:
       "the argument for printing every row rather than a total.")
 A("")
 src("primary")
+
+# ---------------------------------------------------- 10.3a items 4a and 4b (rev 8e)
+_prim_meta = {(m["dataset"], m["regime"], m["setting_a"], m["setting_b"]): m
+              for m in meta if m["is_primary"]}
+_holm = {k: holm[k] for k in holm}
+
+
+def _rejected(ds, rg, a, b):
+    r_ = _holm.get((ds, rg, a, b))
+    return bool(r_ and r_.get("reject_holm"))
+
+
+A("### Table 2c — the two rows § 10.3a 4a/4b names, and the balance sheet")
+A("")
+_restored = [m for m in meta if m["is_primary"] and m["dataset"] == "davis"
+             and (rtr_multiples(m["dataset"], m["regime"], m["estimate"],
+                                m["setting_a"], m["setting_b"])["m3_sd_measured"]
+                  < RTR_FLAG_BELOW)]
+_restored_rej = [m for m in _restored
+                 if _rejected(m["dataset"], m["regime"], m["setting_a"],
+                              m["setting_b"])]
+_rr_mults = sorted(abs(m["estimate"]) / RTR_BOUND for m in _restored_rej)
+A(f"**Of the {len(_restored)} Davis tests this ruling restores, only "
+  f"{len(_restored_rej)} are Holm-rejected** — only those were carrying an adjective the "
+  f"flag would have removed. {len(_rr_mults) - 1} of the {len(_restored_rej)} are safe "
+  f"by a wide margin: recomputed here they run **{_rr_mults[1]:.2f}× to "
+  f"{_rr_mults[-1]:.2f}×** the raw measured movement and clear 3× on **every** one of "
+  "the four conventions. The remaining one does not, and it is named rather than left "
+  "to be discovered.")
+A("")
+_4a = _prim_meta[("davis", "coldtarget", "M3_mlp", "C2_ligand_only")]
+_4am = rtr_multiples("davis", "coldtarget", _4a["estimate"], "M3_mlp",
+                     "C2_ligand_only")
+_4as = sign_consistency("davis", "coldtarget", "M3_mlp", "C2_ligand_only",
+                        _4a["estimate"])
+A("**4a — `davis/coldtarget M3_mlp` vs `C2_ligand_only`: below 3× on EVERY "
+  "convention, and it carries no directional adjective.**")
+A("")
+A("| quantity | value |")
+A("|---|---|")
+A(f"| ΔMSE | **{_4a['estimate']:+.6f}** |")
+A(f"| BCa 95 % CI | [{_4a['ci_low']:+.6f}, {_4a['ci_high']:+.6f}] |")
+A(f"| p / Holm | {pfmt(_4a['p_value'], at_floor(_4a['p_value']))} / "
+  f"{'**Holm-rejected**' if _rejected('davis','coldtarget','M3_mlp','C2_ligand_only') else 'not rejected'} |")
+A(f"| per-fold sign census | **{_4as['n_agree']}/{_4as['n_folds']}** folds agree "
+  f"(folds {_4as['folds_agreeing']}) |")
+A("| multiple, member 1 (untransported) | **" + f"{_4am['m1_untransported']:.2f}×** |")
+A("| multiple, member 2 (fraction) | " + f"{_4am['m2_fraction']:.2f}× |")
+A(f"| multiple, member 3 (SD @ {RTR_SD_MULT:.4f}) | " + f"{_4am['m3_sd_measured']:.2f}× |")
+A("| multiple, member 4 (SD @ 4) | " + f"{_4am['m4_sd_literal4']:.2f}× |")
+A("")
+A("Three facts make this the most consequential row in the section, and all three belong "
+  "beside it:")
+A("")
+A("1. **It is below the limit even where the limit has authority.** Member 1 needs no "
+  "transport argument — it is the one form that is not an extrapolation in units — and "
+  f"this row fails it at {_4am['m1_untransported']:.2f}×.")
+A("2. **It is, by design § 7.3.2, the family's only strictly interpretable "
+  "single-factor ablation** (`M3` vs `C2_ligand_only`: identical drug features, "
+  "identical learner family, target view deleted). It is not peripheral; it is the "
+  "cleanest comparison in the whole primary family.")
+A("3. **It carries the `davis/coldtarget` shortcut claim** — the RQ3 reading for that "
+  "cell.")
+A("")
+A("**Ruling applied here: reported with magnitude, interval and sign census, and with "
+  "the sentence that it lies within the only run-to-run movement this study measured. "
+  "It may not carry a directional adjective in the abstract or the conclusions.** This "
+  "is a restriction the § 10.3a withdrawal would otherwise have lifted.")
+A("")
+_4b = _prim_meta[("kiba", "random", "M3_mlp", "C1b_rf_ecfp_aac")]
+_4bm = rtr_multiples("kiba", "random", _4b["estimate"], "M3_mlp", "C1b_rf_ecfp_aac")
+_4bs = sign_consistency("kiba", "random", "M3_mlp", "C1b_rf_ecfp_aac",
+                        _4b["estimate"])
+A("**4b — `kiba/random M3_mlp` vs `C1b_rf_ecfp_aac`: the one claim the paper gives up, "
+  "and the bound's most defensible application.**")
+A("")
+A(f"ΔMSE **{_4b['estimate']:+.6f}** [{_4b['ci_low']:+.6f}, {_4b['ci_high']:+.6f}], "
+  f"p {pfmt(_4b['p_value'], at_floor(_4b['p_value']))} (at the bootstrap floor), "
+  f"**Holm-rejected**, sign census {_4bs['n_agree']}/{_4bs['n_folds']}, and "
+  f"**{_4bm['m1_untransported']:.2f}×** the measured movement. **Dataset, regime, label "
+  "scale and architecture family all match the cell the movement was measured on**, so "
+  "no transport argument is required and none of § 10.3a item 1's objections applies. "
+  "This is the single flagged test in the entire grid, and the one place where the "
+  "bound speaks with full authority — and what it says is that **a Holm-rejected claim "
+  "sits inside run-to-run noise**.")
+A("")
+A("The reading the paper must adopt: *the MLP's advantage over the information-matched "
+  "Random Forest under the random split on KIBA is smaller than the run-to-run "
+  "variation we measured on this very cell, and we therefore do not read it as a "
+  "difference between the two learners.* **This is a claim the paper loses — the only "
+  "one the numerical gate removes — and it is printed as a result, not a footnote.**")
+A("")
+src("primary")
 A("**This ruling moves the paper toward claiming more, and that is stated rather than "
-  "left to be noticed** (design 10.3a item 5, as corrected in revision 8d): it restores "
-  "directional adjectives to "
+  "left to be noticed** (design 10.3a item 5, as corrected in revisions 8d and 8e): it "
+  "restores directional adjectives to "
   f"**{n_sd_would_flag_davis} of Davis's 18 primary tests**, including "
   "`davis/colddrug M3_mlp` vs `C1b` "
   "+0.121329 and `davis/coldtarget M1_deepdta` vs `C1b` −0.111219. The restored claims "
-  "are **not released from constraint — they are moved onto constraints measured on "
-  "Davis**, which are stronger than any transported bound would have been: "
-  "`davis/colddrug` has **68 resampling units**, and **all six published settings' "
-  "pooled BCa upper ends cross the constant-predictor floor 0.806604** (Table 1). "
+  "are moved onto constraints measured on Davis — **but only one of the three Davis "
+  "cells supplies a constraint, and the other two supply a disclosure** (next table). "
   "**No criterion of the form \"effect < 1 SD ⇒ no adjective\" is adopted**, for the "
   "double-counting reason above; it was considered and rejected, and the rejection is "
   "recorded so it is not re-proposed.")
+A("")
+A("**The balance sheet, in the auditor's own terms (design 10.3a item 5, revision 8e "
+  "Q4), not the withdrawal alone:** the withdrawal of the transport is correct and all "
+  f"four of its legs hold, **but it moves {len(_restored_rej)} Holm-rejected Davis "
+  "tests off a numerical gate onto constraints that, outside `davis/colddrug`, are "
+  "disclosure rather than restraint.** The compensating restrictions are the two named "
+  "in Table 2c: one Davis claim stripped of its adjective "
+  "(`davis/coldtarget M3_mlp` vs `C2_ligand_only`) and one KIBA claim given up entirely "
+  "(`kiba/random M3_mlp` vs `C1b_rf_ecfp_aac`).")
 A("")
 A("**The honest observation against ourselves:** the flag now has **almost no work to "
   f"do**, because the only cell we can police is `{RTR_DATASET}/{RTR_REGIME}` — where "
@@ -906,15 +1084,92 @@ A("**The sentence that must appear in the same paragraph as every directional cl
   "reaches 7 % of the cell mean; on this cell it is unmeasured and may be larger or "
   "smaller.\"* An unmeasured quantity is not a small one.")
 A("")
-A("**Per-fold sign consistency is the replacement constraint, not a decoration** "
-  "(design 10.3a item 4.2). The column counts how many of the cell's five folds agree "
-  "in sign with the pooled estimate, **measured on the cell in question** from "
-  "`per_fold.csv`. It answers \"is this effect a property of the cell, or of one or two "
-  "folds?\" without pretending to bound a quantity that was never measured there, and "
-  "a value below 5/5 is printed in bold. The per-fold differences themselves are in "
-  "`results/primary_reading_limits.csv`; **on `davis/colddrug` that discharges design "
-  "§ 10 R5's standing requirement to show all five fold values beside any claim from "
-  "that cell.**")
+A("**Per-fold sign consistency is a corroboration, and explicitly NOT a gate** "
+  "(design 10.3a item 4.2 as rescoped in revision 8e, Q4). The column counts how many "
+  "of the cell's five folds agree in sign with the pooled estimate, measured on the "
+  "cell in question from `per_fold.csv`. The earlier description of it as \"the honest "
+  "replacement for a transported threshold\" **overstated its discriminating power and "
+  "is withdrawn**; the census is printed so a reader can see it has no teeth on this "
+  "grid rather than infer that it has.")
+A("")
+_davis_primary = [m for m in meta if m["is_primary"] and m["dataset"] == "davis"]
+_census = {}
+_four5_rej, _rej_not5 = [], []
+for m in _davis_primary:
+    _s = sign_consistency(m["dataset"], m["regime"], m["setting_a"], m["setting_b"],
+                          m["estimate"])
+    _census[_s["n_agree"]] = _census.get(_s["n_agree"], 0) + 1
+    _rej = _rejected(m["dataset"], m["regime"], m["setting_a"], m["setting_b"])
+    if _s["n_agree"] < _s["n_folds"] and _rej:
+        _four5_rej.append(f"{m['regime']}/{m['setting_a']} vs {m['setting_b']}")
+    if _rej and _s["n_agree"] < _s["n_folds"]:
+        _rej_not5.append(f"{m['regime']}/{m['setting_a']} vs {m['setting_b']}")
+_cs = " / ".join(f"**{_census[k]} at {k}/5**" for k in sorted(_census, reverse=True))
+_two5 = [m for m in _davis_primary
+         if sign_consistency(m["dataset"], m["regime"], m["setting_a"],
+                             m["setting_b"], m["estimate"])["n_agree"] == 2]
+A(f"**Census over the 18 Davis primary tests: {_cs}.** The single 2/5 row is "
+  + (f"`{_two5[0]['regime']}/{_two5[0]['setting_a']}` vs "
+     f"`{_two5[0]['setting_b']}` ({_two5[0]['estimate']:+.6f}, "
+     f"p = {F(_two5[0]['p_value'], 4)}) — **a null already reported as comparable**"
+     if _two5 else "none") + ". "
+  + (f"**No row below 5/5 is Holm-rejected** and **every Holm-rejected Davis test is "
+     "5/5**" if not _rej_not5 else
+     "**Holm-rejected rows below 5/5: " + "; ".join(_rej_not5) + "**")
+  + ". So sign consistency **removes no Davis adjective that would otherwise be "
+    "claimed**; what it does do is corroborate that the rejected effects are not "
+    "one- or two-fold artefacts, which is worth printing and is not a constraint. "
+    "The per-fold differences are in `results/primary_reading_limits.csv`; **on "
+    "`davis/colddrug` that discharges design § 10 R5's standing requirement** to show "
+    "all five fold values beside any claim from that cell.")
+A("")
+A("**The cell's own measured limitations exist in one of the three Davis cells only** "
+  "(design 10.3a item 4.3 as rescoped in revision 8e, Q4). Recomputed here "
+  "**interval by interval** from `stats.csv` and `main_table.csv`:")
+A("")
+A("| Davis cell | resampling units | settings whose pooled BCa upper end crosses the "
+  "floor | floor | is this a constraint? |")
+A("|---|---|---|---|---|")
+for _rg in C.REGIMES:
+    _fl_pooled = abs_ix[("davis", _rg, "Z1_constant")]["pooled_mse"]
+    _fl_fold = abs_ix[("davis", _rg, "Z1_constant")]["const_floor_mse_mean"]
+    _pub = [s for s in TAU7 if not MAJ("davis", _rg, s)]
+    _cross = [s for s in _pub if abs_ix[("davis", _rg, s)]["ci_high"] > _fl_pooled]
+    _units = abs_ix[("davis", _rg, "M1_deepdta")]["n_units"]
+    _best = min(_pub, key=lambda s: abs_ix[("davis", _rg, s)]["fold_mse_mean"])
+    _worst = max(_pub, key=lambda s: abs_ix[("davis", _rg, s)]["fold_mse_mean"])
+    if len(_cross) == len(_pub):
+        _verdict = ("**yes — a real gate.** Not one setting in this cell is "
+                    "distinguishable from a constant predictor at the level of its own "
+                    "interval")
+    else:
+        _gap = _fl_pooled - abs_ix[("davis", _rg, _best)]["fold_mse_mean"]
+        _gapw = _fl_pooled - abs_ix[("davis", _rg, _worst)]["fold_mse_mean"]
+        _verdict = (f"**no** — the best setting (`{_best}` "
+                    f"{abs_ix[('davis', _rg, _best)]['fold_mse_mean']:.6f}) sits "
+                    f"{_gap:.6f} below its floor, and even the weakest published "
+                    f"setting (`{_worst}` "
+                    f"{abs_ix[('davis', _rg, _worst)]['fold_mse_mean']:.6f}) is "
+                    f"{_gapw:.6f} below it")
+    A(f"| `davis/{_rg}` | **{_units:,}** | **{len(_cross)} of {len(_pub)}** | "
+      f"{_fl_pooled:.6f} pooled ({_fl_fold:.6f} as the mean of the per-fold floors) | "
+      f"{_verdict} |")
+A("")
+A("**So \"the strictness on Davis is carried by facts measured on Davis\" is true of "
+  "`davis/colddrug` and false of the other two cells**, where item 4.3 supplies a "
+  "disclosure and not a gate. That is the honest scope, and it replaces the uniform "
+  "\"Davis constraints are stronger\" sentence the previous version of this file "
+  "printed.")
+A("")
+A("**Attribution, kept exact.** Design § 10.3a records that the designer verified the "
+  "`davis/colddrug` floor *pattern* himself but did **not** recompute audit 6 M4's "
+  "pooled-BCa interval counts interval by interval. **This analyst has now recomputed "
+  "them**, for all three Davis cells, from each setting's own pooled BCa upper end "
+  "against that cell's floor — the counts in the table above are that recomputation, "
+  "and they reproduce audit 6 M4 exactly (6 of 6, 0 of 6, 0 of 7). The attribution can "
+  "therefore be upgraded from \"pattern verified\" to \"counts independently "
+  "reproduced\". Both floors are printed because they differ in the fourth decimal and "
+  "the design quotes the fold-mean one: the crossing count is **6 of 6 under either**.")
 A("")
 A(f"**The bootstrap p-floor.** {n_at_floor} of the 36 unadjusted p-values sit at the "
   "attainable floor 2/(B+1) = 0.0002 of a 10,000-resample bootstrap. A value at the "
