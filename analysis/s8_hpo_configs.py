@@ -39,9 +39,19 @@ def read_study(db: Path) -> dict:
         for tid, val in con.execute(
                 "SELECT trial_id, value FROM trial_values"):
             values[tid] = val
+        # design 6.4 item 4 makes the per-cell EPOCHS CONSUMED mandatory (audit 6 M5).
+        # `hpo_selected.json`'s `epochs_consumed_this_invocation` cannot supply it: it
+        # counts one invocation only and is 0 for 41 of the 42 cells, because the
+        # studies were created in earlier invocations. The study's own
+        # `trial_intermediate_values` table holds one row per (trial, epoch) reported to
+        # the ASHA pruner, so the epochs actually consumed are counted there instead.
+        steps = {}
+        for tid, step in con.execute(
+                "SELECT trial_id, step FROM trial_intermediate_values"):
+            steps.setdefault(tid, []).append(step)
     finally:
         con.close()
-    return {"trials": trials, "params": params, "values": values}
+    return {"trials": trials, "params": params, "values": values, "steps": steps}
 
 
 def vector(p: dict) -> tuple:
@@ -69,7 +79,18 @@ for d in sorted(HPO.iterdir()):
     dups = {str(k): v for k, v in dup_groups.items() if len(v) > 1}
     parts = d.name.split("_")
     ds, rg, setting = parts[0], parts[1], "_".join(parts[2:])
+    ep = st["steps"]
+    epochs_total = sum(len(v) for v in ep.values())
+    epochs_per_trial = {t: len(ep.get(t, [])) for t in term_ids}
     rows.append({
+        "epochs_consumed_total": epochs_total,
+        "epochs_consumed_terminal_trials": sum(epochs_per_trial.values()),
+        "epochs_per_trial_min": (min(epochs_per_trial.values())
+                                 if epochs_per_trial else None),
+        "epochs_per_trial_max": (max(epochs_per_trial.values())
+                                 if epochs_per_trial else None),
+        "epochs_source": ("study.db trial_intermediate_values (one row per epoch "
+                          "reported to the ASHA pruner)"),
         "cell": d.name, "dataset": ds, "regime": rg, "setting": setting,
         "computable": True,
         "n_trials_total": len(st["trials"]),

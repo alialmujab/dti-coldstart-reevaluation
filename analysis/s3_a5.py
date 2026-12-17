@@ -105,6 +105,42 @@ for ds in C.DATASETS:
                 for p in probs:
                     print("     -", p)
                 continue
+            # ---- design 8.4.2 L6 (revision 8b): where condition 2 fails by MAJORITY
+            # quarantine, the components T_E, nu and delta are withheld too, not only
+            # the share, because nu's numerator contains `mse_cold_E` and G5 withholds
+            # that cell's mean from the main table. `src/a5_control.py` adjudicates this
+            # and nulls the components in the CSV; the verdict is CONSUMED here, never
+            # re-derived, so this stage must not publish a recomputation of a quantity
+            # the owner of the rule has withdrawn.
+            csv_rows = a5.filter((C.pl.col("dataset") == ds)
+                                 & (C.pl.col("control") == control)
+                                 & (C.pl.col("setting") == st)).sort("fold")
+            withheld_flags = [bool(x) for x in
+                              csv_rows["components_withheld"].to_list()]
+            if any(withheld_flags):
+                reasons = sorted({r for r in
+                                  csv_rows["components_withheld_reason"].to_list() if r})
+                codes = sorted({c for c in
+                                csv_rows["components_withheld_codes"].to_list() if c})
+                out.append({
+                    "dataset": ds, "control": control, "setting": st,
+                    "unit": ucol, "computable": True,
+                    "components_withheld": True,
+                    "components_withheld_codes": ";".join(codes),
+                    "components_withheld_reason": " | ".join(reasons),
+                    "n_folds_withheld": sum(withheld_flags),
+                    "n_folds": len(withheld_flags),
+                    "parent_cold_cell_flag_sentence":
+                        csv_rows["parent_cold_cell_flag_sentence"].to_list()[0],
+                    "a5_cold_arm_cell_flag_sentence":
+                        csv_rows["a5_cold_arm_cell_flag_sentence"].to_list()[0],
+                    "nu_share_pooled_artefact": None,
+                    "nu_share_pooled_suppressed_reason":
+                        csv_rows["nu_share_pooled_suppressed_reason"].to_list()[0],
+                })
+                print(f"!! {ds}/{control}/{st}: COMPONENTS WITHHELD "
+                      f"({';'.join(codes)}) -- {' | '.join(reasons)}")
+                continue
             ys, fc, fw, ff, uu, perfold_units = [], [], [], [], [], []
             for fold in sorted(ad):
                 ev = eval_by_fold[fold]
@@ -151,7 +187,21 @@ for ds in C.DATASETS:
                 "nu_share_fold_spread": (max(ns_fin) - min(ns_fin)) if len(ns_fin) > 1
                                         else None,
                 "nu_share_n_reported_folds": len(ns_fin),
-                "nu_share_n_above_one": int(sum(1 for x in ns_fin if x > 1.0)),
+                # audit 6 M1 -- a dead counter. This used to be
+                # `sum(1 for x in ns_fin if x > 1.0)` over the REPORTED shares, which
+                # design 8.4.2 condition 6 now empties of every delta < 0 row *before*
+                # this line runs: the count was 0 by construction and could never be
+                # anything else, while Table 7's column claimed to show how often the
+                # ratio exceeds 1. The quantity is counted over ALL folds of the cell,
+                # from the artefact's own `delta_negative` flag, so suppressed folds
+                # are included -- which is the entire point of the column.
+                "nu_share_n_delta_negative_all_folds": int(
+                    sum(1 for x in sub["delta_negative"].to_list() if x)),
+                "nu_share_n_raw_ratio_above_one_all_folds": int(
+                    sum(1 for x in sub["nu_over_T_E_raw"].to_list()
+                        if x is not None and np.isfinite(x) and x > 1.0)),
+                "nu_share_n_above_one_reported_only_DEAD_COUNTER": int(
+                    sum(1 for x in ns_fin if x > 1.0)),
                 "nu_share_pooled_available": share["available"],
                 "nu_share_pooled": (share["result"].estimate if share["available"]
                                     else None),

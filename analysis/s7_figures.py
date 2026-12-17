@@ -182,6 +182,7 @@ conv = json.loads((CACHE / "convergence.json").read_text(encoding="utf-8"))
 curves = {(r["dataset"], r["regime"], r["setting"], r["fold"]): r
           for r in conv["per_run"] if r["arm"] is None and r["regime"] in C.REGIMES}
 MODELS = ["M1_deepdta", "M2_graphdta", "M3_mlp"]
+MISSING_CURVES = []
 fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.8), sharex=True)
 for i, ds in enumerate(C.DATASETS):
     for j, rg in enumerate(C.REGIMES):
@@ -190,6 +191,11 @@ for i, ds in enumerate(C.DATASETS):
             for fold in range(5):
                 r = curves.get((ds, rg, st, fold))
                 if r is None:
+                    # audit 6 robustness note: this used to `continue` silently, so a
+                    # missing curve would have shrunk the figure with no trace. The
+                    # grid is complete today (3 models x 5 folds x 6 cells = 90), and
+                    # if it ever is not, the run is named rather than dropped.
+                    MISSING_CURVES.append(f"{ds}/{rg}/{st}/fold {fold}")
                     continue
                 tl = C.pl.read_csv(r["train_log"])
                 ax.plot(tl["epoch"].to_list(), tl["val_mse"].to_list(),
@@ -222,6 +228,12 @@ fig.legend(handles=[Line2D([], [], color=CB[s], lw=1.2, label=SHORT[s])
     bbox_to_anchor=(0.5, -0.06))
 fig.tight_layout(rect=(0, 0.06, 1, 1))
 save(fig, "fig_convergence")
+if MISSING_CURVES:
+    print(f"!! {len(MISSING_CURVES)} convergence curves MISSING and not drawn: "
+          + "; ".join(MISSING_CURVES))
+else:
+    print(f"convergence figure: all {len(MODELS) * 5 * len(C.DATASETS) * len(C.REGIMES)}"
+          " curves present")
 
 # ============================================================ FIG S1 CD diagram (7.2.2)
 rank = json.loads((CACHE / "rank.json").read_text(encoding="utf-8"))
@@ -294,6 +306,15 @@ for ax, (ds, ctrl) in zip(axes, panels):
                     style="italic", color="#B00020",
                     transform=ax.get_yaxis_transform())
             continue
+        if r.get("components_withheld"):
+            # design 8.4.2 L6: the components themselves are withheld, so nothing may
+            # be drawn for this row -- the figure must not reinstate what the table
+            # withholds (the audit-5 § 1.5 defect, in the other direction)
+            ax.text(0.02, y, "components withheld\n(design 8.4.2 condition "
+                             f"{r.get('components_withheld_codes', '2')})",
+                    fontsize=5.8, va="center", style="italic", color="#B00020",
+                    transform=ax.get_yaxis_transform())
+            continue
         ax.barh(y - 0.17, r["nu"]["estimate"], height=0.3, color="#0072B2",
                 label="ν (entity novelty)" if y == 0 else None)
         ax.barh(y + 0.17, r["delta"]["estimate"], height=0.3, color="#E69F00",
@@ -313,7 +334,8 @@ for ax, (ds, ctrl) in zip(axes, panels):
     ax.set_yticklabels([SHORT[r["setting"]] for r in rs])
     ax.set_ylim(len(rs) - 0.5, -1.15)
     ax.set_xlabel("ΔMSE on E(k)")
-    nu = next((r["n_units_pooled"] for r in rs if r.get("computable", True)), None)
+    nu = next((r["n_units_pooled"] for r in rs
+               if r.get("computable", True) and not r.get("components_withheld")), None)
     ax.text(0.02, 0.98, f"{ds} / {ctrl}\nn_units = {nu}", transform=ax.transAxes,
             ha="left", va="top", fontsize=6.8, style="italic")
     ax.grid(axis="x", alpha=0.25, lw=0.5)

@@ -75,3 +75,4 @@ __pycache__/
 .pytest_cache/
 .ipynb_checkpoints/
 tmp/
+results/primary_reading_limits.csv

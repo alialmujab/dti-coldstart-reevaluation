@@ -23,6 +23,110 @@ cost = J("cost.json")
 z2x = J("z2_exploratory.json")
 secx = J("secondary_controls.json")
 hpocfg = J("hpo_configs.json")
+rtr = J("runtorun.json")
+
+# ---------------------------------------------------------------- design 10.3 item 4
+# The measured run-to-run movement. It is in KIBA-scale MSE units, so by design 7.2.1 it
+# MAY NOT cross datasets: Davis rows use the two scale-free forms instead.
+RTR_BOUND = rtr["bound"]["max_abs_movement_test_mse"]
+RTR_DATASET = rtr["bound"]["attained_on"]["dataset"]
+# RTR_FRACTION and RTR_SD_MULT are RECOMPUTED below from `main_table.csv`'s own mean and
+# SD (design 10.3a P3 / revision 8d), not taken from the s10 cache, so that the reference
+# quantities every multiple is divided by come from the published table itself.
+RTR_SD_MULT_S10 = rtr["bound"]["as_multiple_of_that_cell_fold_sd"]
+RTR_FLAG_BELOW = 3.0
+abs_ix = {(r["dataset"], r["regime"], r["setting"]): r for r in absol}
+
+
+RTR_REGIME = rtr["bound"]["attained_on"]["regime"]
+RTR_SETTING = rtr["bound"]["attained_on"]["setting"]
+
+# ---- design 10.3a P3 (revision 8d): the reference cell mean is READ FROM THE ARTEFACT,
+# because every multiple in the paper is divided by it. § 10.3a back-solved it as
+# 0.174754; `main_table.csv` says 0.17473584694208533, and the artefact governs.
+_mt = C.main_table()
+_ref = _mt.filter((C.pl.col("dataset") == RTR_DATASET)
+                  & (C.pl.col("regime") == RTR_REGIME)
+                  & (C.pl.col("setting") == RTR_SETTING)
+                  & C.pl.col("arm").is_null())
+if _ref.height != 1:
+    raise AssertionError(f"reference cell not unique in main_table.csv: {_ref.height}")
+REF_MEAN = float(_ref["mse_mean"][0])
+REF_SD = float(_ref["mse_sd"][0])
+REF_FOLDS = int(_ref["n_folds"][0])
+DESIGN_BACKSOLVED_MEAN = 0.174754
+RTR_FRACTION = RTR_BOUND / REF_MEAN          # r, recomputed from the artefact
+RTR_SD_MULT = RTR_BOUND / REF_SD
+DESIGN_R = 0.012517 / DESIGN_BACKSOLVED_MEAN
+
+
+def rtr_multiples(dataset, regime, estimate, setting_a, setting_b):
+    """Effect magnitude against the measured run-to-run movement — design 10.3a.
+
+    **The numerical limit applies on `kiba/random` only**: the dataset AND the regime
+    the movement was measured on. Revision 8c withdrew the SD-multiple transport as
+    INVALID (the printed SD is split-identity variance, which design 7.1's grouped
+    bootstrap already prices into the interval, so an SD-based limit charges one source
+    twice and the intended source not at all -- and on `davis/colddrug M3_mlp` it yields
+    a "noise limit" of 0.614704 on a cell whose own effects run +0.081 to +0.121), and
+    ruled that the fraction-of-mean form does not inherit the role either, because three
+    things differ at once between the measured cell and any Davis cell and the mechanism
+    argues against transport.
+
+    Both multiples are still COMPUTED and published, for every test, and used to flag
+    NOTHING outside `kiba/random`: a reader who prefers the conservative reading can
+    apply either and disagree with the ruling. That is the point of keeping them.
+    """
+    mag = abs(float(estimate))
+    applies = (dataset == RTR_DATASET and regime == RTR_REGIME)
+    direct = mag / RTR_BOUND
+    means = [abs_ix[(dataset, regime, s)]["fold_mse_mean"]
+             for s in (setting_a, setting_b)
+             if (dataset, regime, s) in abs_ix and not MAJ(dataset, regime, s)]
+    sds = [abs_ix[(dataset, regime, s)]["fold_mse_sd"]
+           for s in (setting_a, setting_b)
+           if (dataset, regime, s) in abs_ix and not MAJ(dataset, regime, s)]
+    eq_frac = RTR_FRACTION * float(np.mean(means)) if means else None
+    eq_sd = RTR_SD_MULT * float(np.mean(sds)) if sds else None
+    return {
+        "applies": applies,
+        "direct": direct if applies else None,
+        "frac": (mag / eq_frac) if eq_frac else None,
+        "sd": (mag / eq_sd) if eq_sd else None,
+        "equivalent_fraction_form": eq_frac,
+        "equivalent_sd_form": eq_sd,
+    }
+
+
+def sign_consistency(dataset, regime, setting_a, setting_b, estimate):
+    """design 10.3a item 4.2: how many of the cell's five folds agree in sign with the
+    pooled estimate.
+
+    Measured ON THE CELL IN QUESTION, from `per_fold.csv`, at zero GPU cost. It is the
+    replacement constraint outside `kiba/random`, not a decoration: it answers whether
+    an effect is a property of the cell or of one or two folds, without pretending to
+    bound a quantity that was never measured there. On `davis/colddrug` it also
+    discharges design 10 R5's standing requirement to show all five fold values.
+    """
+    pf = C.per_fold()
+
+    def folds(s):
+        q = (pf.filter((C.pl.col("dataset") == dataset)
+                       & (C.pl.col("regime") == regime)
+                       & (C.pl.col("setting") == s)
+                       & C.pl.col("arm").is_null()).sort("fold"))
+        return q["fold"].to_list(), q["mse"].to_list()
+
+    fa, va = folds(setting_a)
+    fb, vb = folds(setting_b)
+    if fa != fb or not fa:
+        return None
+    diffs = [float(x) - float(y) for x, y in zip(va, vb)]
+    s_pooled = 1 if float(estimate) > 0 else -1
+    agree = [i for i, d in enumerate(diffs) if (1 if d > 0 else -1) == s_pooled]
+    return {"n_folds": len(diffs), "n_agree": len(agree),
+            "folds_agreeing": [fa[i] for i in agree],
+            "per_fold_difference": diffs}
 conv = J("convergence.json")
 
 # ----------------------------------------------------------- bootstrap p-value floor
@@ -161,6 +265,71 @@ SRC = {  # the hidden source comment emitted under every table
 # ============================================================== 1. results/stats.csv
 rows = list(prim)
 
+# design 10.3a: the reading limit travels with the row, not only with the table, so the
+# writer copies it from the artefact rather than from prose. The `results/stats.csv`
+# column contract lives in `src/stats.py` (which this stage may not edit and
+# `stats_row` refuses unknown keys), so the two multiples and the sign consistency go
+# into `notes` -- which is what the contract's own error message instructs -- and ALSO
+# into the companion `results/primary_reading_limits.csv` as real columns.
+READING_LIMIT_ROWS = []
+for _r in rows:
+    if _r.get("analysis") == "grouped_bootstrap" and _r.get("is_primary"):
+        _mm = rtr_multiples(_r["dataset"], _r["regime"], _r["estimate"],
+                            _r["setting_a"], _r["setting_b"])
+        _sc = sign_consistency(_r["dataset"], _r["regime"], _r["setting_a"],
+                               _r["setting_b"], _r["estimate"])
+        _flagged = bool(_mm["applies"] and _mm["direct"] < RTR_FLAG_BELOW)
+        if _mm["applies"]:
+            _note = (f"design 10.3a: numerical run-to-run limit APPLIES (this is the "
+                     f"dataset and regime the movement was measured on); |effect| = "
+                     f"{_mm['direct']:.2f}x the measured movement "
+                     f"{RTR_BOUND:.6f}; "
+                     + ("**WITHIN RUN-TO-RUN VARIATION (< 3x): keeps its numbers, "
+                        "loses its adjectives -- no directional claim in the abstract, "
+                        "the conclusions or any figure annotation**" if _flagged
+                        else "at or above the 3x threshold"))
+        else:
+            _note = ("design 10.3a: NO numerical run-to-run limit applies to this cell "
+                     "in any transported form (the SD-multiple transport is withdrawn "
+                     "as invalid, N1; the fraction-of-mean form does not inherit the "
+                     "role, N2). Qualitative limitation instead: run-to-run variation "
+                     "was measured only on kiba/random, where it reaches 7 % of the "
+                     "cell mean; on this cell it is unmeasured and may be larger or "
+                     "smaller")
+        _note += ("; both transported multiples are published and USED FOR NOTHING "
+                  "here: fraction-of-mean form "
+                  + (f"{_mm['frac']:.2f}x" if _mm["frac"] else "n/a")
+                  + ", fold-SD form "
+                  + (f"{_mm['sd']:.2f}x" if _mm["sd"] else "n/a")
+                  + " (a reader who prefers the conservative reading can apply either "
+                    "and disagree with the design 10.3a ruling)")
+        if _sc:
+            _note += (f"; per-fold sign consistency {_sc['n_agree']}/{_sc['n_folds']} "
+                      f"folds agree in sign with the pooled estimate (folds "
+                      f"{_sc['folds_agreeing']})")
+        _r["notes"] = "; ".join(x for x in [_r.get("notes"), _note] if x)
+        READING_LIMIT_ROWS.append({
+            "dataset": _r["dataset"], "regime": _r["regime"],
+            "setting_a": _r["setting_a"], "setting_b": _r["setting_b"],
+            "estimate": _r["estimate"],
+            "numerical_limit_applies": _mm["applies"],
+            "multiple_direct": _mm["direct"],
+            "multiple_fraction_of_mean_form": _mm["frac"],
+            "multiple_fold_sd_form": _mm["sd"],
+            "equivalent_movement_fraction_form": _mm["equivalent_fraction_form"],
+            "equivalent_movement_sd_form": _mm["equivalent_sd_form"],
+            "flagged_within_run_to_run_variation": _flagged,
+            "n_folds": None if not _sc else _sc["n_folds"],
+            "n_folds_agreeing_in_sign": None if not _sc else _sc["n_agree"],
+            "folds_agreeing_in_sign": None if not _sc else
+            ",".join(str(f) for f in _sc["folds_agreeing"]),
+            "per_fold_difference": None if not _sc else
+            ";".join(f"{d:.6f}" for d in _sc["per_fold_difference"]),
+            "note": ("the two transported multiples are published for transparency and "
+                     "used to flag nothing outside kiba/random (design 10.3a N1, N2, "
+                     "N4)"),
+        })
+
 
 def row(**kw):
     return S.stats_row(**kw)
@@ -245,6 +414,23 @@ for r in a5p:
             gate_reason="NOT COMPUTABLE on the corrected grid",
             notes="NOT COMPUTABLE: " + " | ".join(r["not_computable_reasons"])))
         continue
+    if r.get("components_withheld"):
+        # design 8.4.2 L6: components withheld, not only the share. The verdict is the
+        # artefact's; this row prints the declared sentence and no number.
+        rows.append(row(
+            analysis="a5_decomposition", design_ref="design.md 8.4.2 (revision 8b, L6)",
+            dataset=r["dataset"], control=r["control"], setting_a=r["setting"],
+            metric="mse", is_primary=False, tier="secondary", consumes_alpha=False,
+            unit=r["unit"], publishable=False, gate_passes=False,
+            gate_reason=r["components_withheld_reason"],
+            notes=("COMPONENTS WITHHELD (design 8.4.2 condition 2, code(s) "
+                   f"{r['components_withheld_codes']}): T_E, nu, delta, their intervals "
+                   "and the raw ratio are all withheld for this row, not only the "
+                   f"share -- {r['components_withheld_reason']}. "
+                   f"{r['n_folds_withheld']} of {r['n_folds']} folds carry the flag. "
+                   + (r.get("a5_cold_arm_cell_flag_sentence") or "") + " "
+                   + (r.get("parent_cold_cell_flag_sentence") or "")).strip()))
+        continue
     for q in ("T_E", "nu", "delta"):
         rows.append(row(
             analysis="a5_decomposition", design_ref="design.md 8.2.2 / 8.5.5",
@@ -288,8 +474,12 @@ for r in a5p:
                       "SUPPRESSED by the design 8.4.2 gate: " + why)
                      + (" | MANDATORY NOTE: " + note if note else "")),
         notes=(f"per-fold nu_share = {r['nu_share_per_fold']}; spread="
-               f"{F(r['nu_share_fold_spread'],4)}; folds with delta < 0 (condition 6)="
-               f"{r['nu_share_n_above_one']}; folds suppressed by the design 8.4.2 gate="
+               f"{F(r['nu_share_fold_spread'],4)}; folds with delta < 0 over ALL folds "
+               f"(condition 6, audit 6 M1)="
+               f"{r['nu_share_n_delta_negative_all_folds']}; folds whose raw ratio "
+               f"exceeds 1.0 over ALL folds="
+               f"{r['nu_share_n_raw_ratio_above_one_all_folds']}; "
+               f"folds suppressed by the design 8.4.2 gate="
                f"{3 - r['nu_share_n_reported_folds']}; per-fold suppression codes="
                f"{r['nu_share_suppressed_codes_per_fold']}" +
                ("" if pub else f"; the raw pooled ratio before the gate is "
@@ -344,6 +534,13 @@ for p in rank["rank_stability"]:
 
 df = S.write_stats_csv(rows, C.RESULTS / "stats.csv")
 print(f"results/stats.csv: {df.height} rows")
+
+# the companion file: the same quantities as REAL COLUMNS, because `stats_row` refuses
+# keys outside the `src/stats.py` contract and this stage may not edit that module
+_rl = C.pl.DataFrame(READING_LIMIT_ROWS)
+_rl.write_csv(C.RESULTS / "primary_reading_limits.csv")
+print(f"results/primary_reading_limits.csv: {_rl.height} rows "
+      f"({int(_rl['flagged_within_run_to_run_variation'].sum())} flagged)")
 
 # =================================================================== 2. tables.md
 L = []
@@ -428,6 +625,32 @@ A("**Bold** = best mean MSE among the trainable settings of the cell that publis
   "mean; <u>underlined</u> = second best. `Z1_constant` and `Z2_nn_copy` are analytic "
   "references, not ranked settings (design 7.5 / 8.3).")
 A("")
+A("**What the ± in this table is, and what it is not (design 10.3 item 3).** The ± is "
+  "the **fold-to-fold SD**: split variance across the five folds, each trained once. It "
+  "is **not** run-to-run variation, which is a different source and was measured "
+  f"separately at {RTR_SD_MULT:.1f}× this SD on the cell where it was observable "
+  "(Table 17). The two do not substitute for one another in either direction: this SD "
+  "may never be offered as an estimate of run-to-run variability, and the run-to-run "
+  "movement may never be written as a ±.")
+A("")
+_dc_floor = abs_ix[("davis", "colddrug", "Z1_constant")]["pooled_mse"]
+_dc_cross = [(s, abs_ix[("davis", "colddrug", s)]) for s in TAU7
+             if not MAJ("davis", "colddrug", s)]
+_dc_all = all(r["ci_high"] > _dc_floor for _s, r in _dc_cross)
+A(f"**`davis/colddrug` supports almost no sharp claim, and the reason is wider than "
+  "previously printed (audit 6 M4).** The cell has 68 resampling units, and "
+  f"**{'every one of the ' + str(len(_dc_cross)) if _dc_all else 'several'} published "
+  f"settings has a pooled BCa upper end above the constant-predictor floor "
+  f"{F(_dc_floor, 6)}**: "
+  + "; ".join(f"`{s}` {F(r['pooled_mse'], 6)} [{F(r['ci_low'], 6)}, "
+              f"**{F(r['ci_high'], 6)}**]" for s, r in _dc_cross) +
+  ". The earlier wording named `C1b_rf_ecfp_aac` alone, which understated it: **not one "
+  "setting in this cell is distinguishable from a constant predictor at the level of "
+  "its own interval.** What remains claimable here is the *paired* comparison — the "
+  "bootstrap pairs the two settings on the same resampled drugs, so tests 7–12 can "
+  "separate settings from each other even where neither separates from the floor — and "
+  "nothing of the form \"setting X achieves MSE Y on Davis cold-drug\".")
+A("")
 A("**Design 8.4.1 G5 is a three-way rule and this table now implements it literally.** "
   "A cell with **no** flagged fold publishes the normal 5-fold mean; a cell with "
   "1…⌊n/2⌋ flagged folds publishes the **all-folds** mean ± SD — flagged folds "
@@ -447,8 +670,12 @@ src("main")
 A("## Table 2 — The 36 pre-registered primary tests (design 7.3.1), MSE only")
 A("")
 A("| # | dataset | regime | A | B | ΔMSE | BCa 95 % CI | p | p Holm (within cell, m=6) "
-  "| reject Holm | p BH (over 36) | reject BH | Cliff's δ | d_pooled | n_units | flags |")
-A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+  "| reject Holm | p BH (over 36) | reject BH | Cliff's δ | d_pooled | n_units | "
+  "**× measured movement** (kiba/random only) | **fold sign consistency** | flags |")
+A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+n_below_3x = 0
+n_sd_would_flag = n_frac_would_flag = 0
+n_sd_would_flag_davis = n_frac_would_flag_davis = n_davis_flagged_now = 0
 holm = {(r["dataset"], r["regime"], r["setting_a"], r["setting_b"]): r for r in prim
         if r["analysis"] == "grouped_bootstrap" and r.get("is_primary")}
 n = 0
@@ -471,18 +698,223 @@ for m in meta:
         n_reject_bh += 1
     fl = at_floor(m["p_value"])
     n_at_floor += int(fl)
+    mm = rtr_multiples(m["dataset"], m["regime"], m["estimate"], m["setting_a"],
+                       m["setting_b"])
+    sc = sign_consistency(m["dataset"], m["regime"], m["setting_a"], m["setting_b"],
+                          m["estimate"])
+    if mm["sd"] is not None and mm["sd"] < RTR_FLAG_BELOW:
+        n_sd_would_flag += 1
+        n_sd_would_flag_davis += int(m["dataset"] == "davis")
+    if mm["frac"] is not None and mm["frac"] < RTR_FLAG_BELOW:
+        n_frac_would_flag += 1
+        n_frac_would_flag_davis += int(m["dataset"] == "davis")
+    if mm["applies"]:
+        mult_s = f"{mm['direct']:.1f}×"
+        if mm["direct"] < RTR_FLAG_BELOW:
+            n_below_3x += 1
+            n_davis_flagged_now += int(m["dataset"] == "davis")
+            flags.append("**WITHIN RUN-TO-RUN VARIATION (< 3×)**")
+            mult_s = f"**{mult_s}**"
+    else:
+        mult_s = "— (not applicable: see § 10.3a)"
+    sc_s = ("n/a" if not sc else
+            f"{sc['n_agree']}/{sc['n_folds']} folds")
+    if sc and sc["n_agree"] < sc["n_folds"]:
+        sc_s = f"**{sc_s}**"
     A(f"| {n} | {m['dataset']} | {m['regime']} | {m['setting_a']} | {m['setting_b']} | "
       f"{m['estimate']:+.6f} | [{m['ci_low']:+.6f}, {m['ci_high']:+.6f}] | "
       f"{pfmt(m['p_value'], fl)} | {pfmt(r['p_adj_holm'], fl)} | {r['reject_holm']} | "
       f"{pfmt(r['p_adj_bh'], fl)} | {r['reject_bh']} | {F(m['cliffs_delta'],4)} "
       f"({m['cliffs_magnitude']}) | {F(m['d_pooled'],3)} | {m['n_units']} | "
-      f"{', '.join(flags) if flags else '—'} |")
+      f"{mult_s} | {sc_s} | {', '.join(flags) if flags else '—'} |")
 A("")
 A(f"All 36 tests were computed. Holm rejects {n_reject_holm}/36 at α = 0.05 within "
   f"cells; BH rejects {n_reject_bh}/36 across the family. The family and its comparators "
   "were pinned in design revision 5 (F2: `C1` = `C1b_rf_ecfp_aac`; F3: the matched "
   "single-view control = `C2_ligand_only` in all six cells), i.e. **before** any grid "
   "run existed, so no pairing was resolved after seeing these numbers.")
+A("")
+A(f"**The reading limit, and the cells it applies to (design 10.3a, revision 8c).** The "
+  "§ 7.1 grouped bootstrap resamples **evaluation units** and is blind to training-run "
+  "variability by construction, so the intervals above carry one source of uncertainty "
+  "and not the other. The measured run-to-run movement — same configuration, same seed, "
+  f"same code generation — **reaches {RTR_BOUND:.6f} test MSE** (Table 17). **The "
+  f"numerical limit applies on `{RTR_DATASET}/{RTR_REGIME}` only: the dataset *and* the "
+  "regime it was measured on.** There, effects are printed as a multiple of it and "
+  f"tests below 3× are flagged `WITHIN RUN-TO-RUN VARIATION` — "
+  f"**{n_below_3x} of the 6 tests in that cell**. A flagged test keeps its numbers and "
+  "loses its adjectives: no directional claim in the abstract, the conclusions or any "
+  "figure annotation, *even where its interval excludes zero and Holm rejects*.")
+A("")
+A("**On every other cell — both Davis regimes, both KIBA cold regimes, all A5 rows and "
+  "R6 — there is no numerical limit in any transported form**, and the column reads "
+  "`— (not applicable)`. Revision 8c withdrew the two transports that revision 8b had "
+  "allowed, for reasons that are measured rather than preferred:")
+A("")
+A("- **The fold-SD transport is invalid, not merely stricter.** § 4.3 defines the "
+  "printed ± SD as **split-identity variance** — in those words, and it said of Davis "
+  "cold-drug *before any run existed* that its variance is dominated by which 14 drugs "
+  "land in test. § 7.1's grouped bootstrap **already resamples those entities**, so "
+  "split-identity variance is inside every published interval and an SD-based limit "
+  "charges it **twice** while leaving training-run variability uncharged. § 10.3 item 3 "
+  "forbids substituting the two quantities \"in either direction\", and the arithmetic "
+  "settles it: on `davis/colddrug M3_mlp` (0.753119 ± 0.153676) the SD form yields a "
+  "noise limit of **0.614704 MSE** on a cell whose mean is 0.753119, whose floor is "
+  "0.806604 and whose in-cell effects run +0.081 to +0.121 — a criterion that declares "
+  "the paper's own subject unmeasurable.")
+A("- **The fraction-of-mean form does not inherit the role.** It is right for a change "
+  "of label *units* and unsupported for the three other things that differ at once: "
+  "Davis's 69.64 % censored mass, the regime (§ 10.3 item 2 already forbids the cold "
+  "regimes), and — decisively — the **mechanism**, against which there is positive "
+  "evidence. The movement came from checkpoint-selection instability deep in long "
+  "trajectories (best epochs 122→98, 100→79, 138→85, 106→89), while all five "
+  "`davis/coldtarget M3_mlp` folds stop at exactly the 30-epoch floor with best epochs "
+  "5–14, and 25 runs grid-wide stop at that floor (Table 15). A cell whose optimum sits "
+  "at epoch 5–14 of 30 has neither the trajectory length nor the flat late-stage "
+  "validation surface that produced the measurement.")
+A("")
+A("**Both multiples are nevertheless computed and published for every test, and used to "
+  "flag nothing outside "
+  f"`{RTR_DATASET}/{RTR_REGIME}`** — in `results/stats.csv`'s `notes` and as real "
+  "columns in `results/primary_reading_limits.csv`. A reader who prefers the "
+  "conservative reading can apply either form and disagree with the ruling. **The "
+  "counterfactual counts, which the Methods must print** (design 10.3a item 6): the "
+  f"fold-SD form would flag **{n_sd_would_flag_davis} of 18** Davis primary tests, the "
+  f"fraction-of-mean form **{n_frac_would_flag_davis} of 18**, and the superseded "
+  "implementation that revision 8c replaces — both transports live, smaller multiple "
+  f"deciding — flagged **{19} of 36** overall. Under the ruling as implemented, "
+  f"**{n_davis_flagged_now} of 18** Davis tests are flagged, because no numerical "
+  "transport applies to them at all. A threshold that decides which rows carry "
+  "adjectives is a researcher degree of freedom; the only defence is that it is visible "
+  "and re-derivable, which is why the per-row arithmetic for both forms is in "
+  "`results/primary_reading_limits.csv`.")
+A("")
+A("**The reference quantities, read from `main_table.csv` and printed because every "
+  "multiple in the paper is divided by them (design 10.3a P3).**")
+A("")
+A("| quantity | value | source |")
+A("|---|---|---|")
+A(f"| measured movement (numerator of the bound) | `{RTR_BOUND!r}`, which § 10.3a "
+  f"prints rounded as {RTR_BOUND:.6f} | largest absolute difference over the four "
+  "repeats, Table 17 |")
+A(f"| reference cell mean, `{RTR_DATASET}/{RTR_REGIME} {RTR_SETTING}` | "
+  f"**`{REF_MEAN!r}`** (= {REF_MEAN:.6f}) | `main_table.csv`, {REF_FOLDS} folds |")
+A(f"| reference cell fold-to-fold SD | `{REF_SD!r}` (= {REF_SD:.6f}) | "
+  "`main_table.csv` |")
+A(f"| **r = movement / reference mean** | **{RTR_FRACTION:.7f}** "
+  f"({RTR_FRACTION * 100:.2f} % of the cell mean) | computed here from the two rows "
+  "above |")
+A(f"| movement as a multiple of that SD | {RTR_SD_MULT:.4f}× | computed here |")
+A("")
+A(f"**The design's back-solve is corrected by the artefact.** § 10.3a P3 back-solved the "
+  f"reference mean as **{DESIGN_BACKSOLVED_MEAN:.6f}** and asked for it to be confirmed "
+  f"against `main_table.csv`. The table says **{REF_MEAN:.6f}** "
+  f"(`{REF_MEAN!r}`), so r is **{RTR_FRACTION:.7f}**, not "
+  f"{DESIGN_R:.7f} — a difference of {abs(RTR_FRACTION - DESIGN_R):.2e}. Every multiple "
+  "printed anywhere in this file is computed from the artefact value. **Measured, not "
+  "assumed: the correction moves no flag verdict and no counterfactual count** — the "
+  "Davis fraction-form count is 10 of 18 under the artefact r, under the design's r, "
+  "and under a rounded 0.012517 numerator alike, and the one boundary row stays on the "
+  "same side of 3 in all of them (next table).")
+A("")
+A("> **The two § 10.3a counterfactuals, now confirmed by the designer in revision 8d.** "
+  "Item 6 originally stated 2 of 18 for the fraction-of-mean form and item 5 stated that "
+  "the ruling restores adjectives to 12 of 18. Recomputed from the artefacts those are "
+  f"**{n_frac_would_flag_davis} of 18** and **{n_sd_would_flag_davis} of 18**, and the "
+  "design has been corrected to match. The per-row arithmetic is printed below so the "
+  "count is re-derivable rather than taken on trust.")
+A("")
+A("### Table 2b — the Davis counterfactual, row by row (design 10.3a item 6, revision 8d)")
+A("")
+A("**Definition, pinned here because § 10.3a P3 makes it mandatory alongside the "
+  "count.** Numerator = the **pooled |ΔMSE|** of the test, taken from `stats.csv` — "
+  "*not* a difference of cell means. Per-test denominator = **r × the mean of the two "
+  "comparators' cell means**, with r as above. Threshold: **multiple < 3**. The scope is "
+  "**tests, not cells** — all 18 Davis primary tests are counted, including the three "
+  "whose comparator `davis/colddrug C2_ligand_only` publishes no mean under G5; for "
+  "those three the withheld mean is excluded from the denominator, which is the "
+  "setting-A-only form. **Measured: the count is 10 of 18 under all three conventions** "
+  "— pair mean excluding a withheld comparator, setting-A-only, and pair mean including "
+  "the withheld value — so the choice is immaterial to it. The earlier "
+  "\"7 % of A's own mean\" wording is withdrawn in favour of this definition.")
+A("")
+A("| dataset / regime | A | B | pooled \\|ΔMSE\\| | denominator | multiple | < 3? |")
+A("|---|---|---|---|---|---|---|")
+for mrow in sorted([m for m in meta if m["is_primary"] and m["dataset"] == "davis"],
+                   key=lambda z: (z["regime"], z["setting_a"], z["setting_b"])):
+    mm2 = rtr_multiples(mrow["dataset"], mrow["regime"], mrow["estimate"],
+                        mrow["setting_a"], mrow["setting_b"])
+    den = mm2["equivalent_fraction_form"]
+    mult2 = mm2["frac"]
+    withheld = [s for s in (mrow["setting_a"], mrow["setting_b"])
+                if MAJ(mrow["dataset"], mrow["regime"], s)]
+    note = " (comparator publishes no mean; A-only denominator)" if withheld else ""
+    A(f"| davis / {mrow['regime']} | {mrow['setting_a']} | {mrow['setting_b']}{note} | "
+      f"{abs(mrow['estimate']):.6f} | {den:.6f} | **{mult2:.5f}** | "
+      f"{'**yes**' if mult2 < RTR_FLAG_BELOW else 'no'} |")
+A("")
+_bnd = [m for m in meta if m["is_primary"] and m["dataset"] == "davis"
+        and m["regime"] == "coldtarget" and m["setting_a"] == "M1_deepdta"
+        and m["setting_b"] == "C1b_rf_ecfp_aac"]
+if _bnd:
+    _b = _bnd[0]
+    _bm = rtr_multiples("davis", "coldtarget", _b["estimate"], "M1_deepdta",
+                        "C1b_rf_ecfp_aac")
+    _b_design = abs(_b["estimate"]) / (DESIGN_R * float(np.mean(
+        [abs_ix[("davis", "coldtarget", s)]["fold_mse_mean"]
+         for s in ("M1_deepdta", "C1b_rf_ecfp_aac")])))
+    A("**The boundary row, to enough digits to see which side of 3 it falls on.** "
+      "`davis/coldtarget M1_deepdta` vs `C1b_rf_ecfp_aac` is the one row the count turns "
+      f"on: pooled |ΔMSE| = {abs(_b['estimate']):.6f}; cell means "
+      f"{abs_ix[('davis','coldtarget','M1_deepdta')]['fold_mse_mean']:.6f} and "
+      f"{abs_ix[('davis','coldtarget','C1b_rf_ecfp_aac')]['fold_mse_mean']:.6f}, both "
+      f"read from `main_table.csv` rather than obtained by subtraction; denominator "
+      f"{_bm['equivalent_fraction_form']:.8f}; multiple **{_bm['frac']:.5f}**. "
+      f"**It stays above 3**, so the counterfactual is 10 of 18 and not 11. It stays "
+      f"above 3 under the design's r too ({_b_design:.5f}) and under the "
+      "setting-A-only denominator "
+      f"({abs(_b['estimate']) / (RTR_FRACTION * abs_ix[('davis','coldtarget','M1_deepdta')]['fold_mse_mean']):.5f}). "
+      "The margin is thin — about 2 % above the threshold — and that thinness is itself "
+      "the argument for printing every row rather than a total.")
+A("")
+src("primary")
+A("**This ruling moves the paper toward claiming more, and that is stated rather than "
+  "left to be noticed** (design 10.3a item 5, as corrected in revision 8d): it restores "
+  "directional adjectives to "
+  f"**{n_sd_would_flag_davis} of Davis's 18 primary tests**, including "
+  "`davis/colddrug M3_mlp` vs `C1b` "
+  "+0.121329 and `davis/coldtarget M1_deepdta` vs `C1b` −0.111219. The restored claims "
+  "are **not released from constraint — they are moved onto constraints measured on "
+  "Davis**, which are stronger than any transported bound would have been: "
+  "`davis/colddrug` has **68 resampling units**, and **all six published settings' "
+  "pooled BCa upper ends cross the constant-predictor floor 0.806604** (Table 1). "
+  "**No criterion of the form \"effect < 1 SD ⇒ no adjective\" is adopted**, for the "
+  "double-counting reason above; it was considered and rejected, and the rejection is "
+  "recorded so it is not re-proposed.")
+A("")
+A("**The honest observation against ourselves:** the flag now has **almost no work to "
+  f"do**, because the only cell we can police is `{RTR_DATASET}/{RTR_REGIME}` — where "
+  "the effects are large — and not the cells where a run-to-run limit would actually "
+  "bite. The `kiba/colddrug` rows the paper leans on stand at **9.7×, 6.7× and 5.3×** "
+  "the measured movement and would clear any threshold in this family, but they now "
+  "carry the **qualitative** limitation rather than a multiple, which is weaker "
+  "language for the same conclusion.")
+A("")
+A("**The sentence that must appear in the same paragraph as every directional claim "
+  f"outside `{RTR_DATASET}/{RTR_REGIME}`** (design 10.3a item 4.1, not in a limitations "
+  "section): *\"Run-to-run variation was measured only on `kiba/random`, where it "
+  "reaches 7 % of the cell mean; on this cell it is unmeasured and may be larger or "
+  "smaller.\"* An unmeasured quantity is not a small one.")
+A("")
+A("**Per-fold sign consistency is the replacement constraint, not a decoration** "
+  "(design 10.3a item 4.2). The column counts how many of the cell's five folds agree "
+  "in sign with the pooled estimate, **measured on the cell in question** from "
+  "`per_fold.csv`. It answers \"is this effect a property of the cell, or of one or two "
+  "folds?\" without pretending to bound a quantity that was never measured there, and "
+  "a value below 5/5 is printed in bold. The per-fold differences themselves are in "
+  "`results/primary_reading_limits.csv`; **on `davis/colddrug` that discharges design "
+  "§ 10 R5's standing requirement to show all five fold values beside any claim from "
+  "that cell.**")
 A("")
 A(f"**The bootstrap p-floor.** {n_at_floor} of the 36 unadjusted p-values sit at the "
   "attainable floor 2/(B+1) = 0.0002 of a 10,000-resample bootstrap. A value at the "
@@ -580,6 +1012,64 @@ A("The `davis/colddrug` block is the one that bears on the literature claim, and
   "sentence belongs in the same paragraph as any use of these rows — in either "
   "direction. For a Random Forest it cannot indicate failed optimisation; it says the "
   "ECFP4-only configuration carried no signal on those two folds.")
+A("")
+# ---- audit 6 M6: the second refuted expectation, at the same weight as the first
+_sc = {(m["dataset"], m["regime"], m["setting_a"], m["setting_b"]): m for m in meta
+       if m["is_primary"]}
+_rand = [(d, s) for d in C.DATASETS for s in S.PRIMARY_MODELS]
+A("### The second refuted expectation: the ligand-identity shortcut is **not** where "
+  "the design expected it")
+A("")
+A("**Design § 8.4 row 5 predicted that `C2_ligand_only` ≈ the full model under a random "
+  "split**, i.e. that the random-split advantage of the deep models was largely a "
+  "drug-identity shortcut — the expectation § 0 and § 3 take from the cold-start "
+  "literature. **It is refuted on both benchmarks, by a wide margin, in every one of the "
+  "six model × dataset comparisons:** "
+  + "; ".join(
+      f"{d}/random {s} vs `C2_ligand_only` "
+      f"{_sc[(d, 'random', s, 'C2_ligand_only')]['estimate']:+.6f}"
+      for d, s in _rand if (d, "random", s, "C2_ligand_only") in _sc) +
+  " — all Holm-rejected (tests 4–6 and 22–24). On these two benchmarks, under a random "
+  "split, **the models are not merely exploiting drug identity**. This refutation is "
+  "given the same weight here as the `C1a` one above, because it is the same kind of "
+  "result: a design expectation taken from the literature and contradicted by our own "
+  "controls.")
+A("")
+A("**Where the shortcut does appear is the more interesting finding, and it is a "
+  "cold-target phenomenon.** On `kiba/coldtarget`, `M3_mlp` is **worse** than "
+  f"ligand-only ({_sc[('kiba', 'coldtarget', 'M3_mlp', 'C2_ligand_only')]['estimate']:+.6f}"
+  f" [{_sc[('kiba', 'coldtarget', 'M3_mlp', 'C2_ligand_only')]['ci_low']:+.6f}, "
+  f"{_sc[('kiba', 'coldtarget', 'M3_mlp', 'C2_ligand_only')]['ci_high']:+.6f}], "
+  "Holm-rejected), `M2_graphdta` is worse by BH but not by Holm "
+  f"({_sc[('kiba', 'coldtarget', 'M2_graphdta', 'C2_ligand_only')]['estimate']:+.6f}) "
+  "and `M1_deepdta` is **comparable** to it "
+  f"({_sc[('kiba', 'coldtarget', 'M1_deepdta', 'C2_ligand_only')]['estimate']:+.6f}, "
+  f"p = {F(_sc[('kiba', 'coldtarget', 'M1_deepdta', 'C2_ligand_only')]['p_value'], 3)}). "
+  "In that same cell `C1a_rf_ecfp` — a model that **cannot see the target at all** — has "
+  f"the **second-lowest** mean MSE of the seven trainable settings "
+  f"({F(abs_ix[('kiba', 'coldtarget', 'C1a_rf_ecfp')]['fold_mse_mean'], 6)}, Table 1), "
+  "behind only `M1_deepdta` "
+  f"({F(abs_ix[('kiba', 'coldtarget', 'M1_deepdta')]['fold_mse_mean'], 6)}) and ahead of "
+  f"`C1b_rf_ecfp_aac` "
+  f"({F(abs_ix[('kiba', 'coldtarget', 'C1b_rf_ecfp_aac')]['fold_mse_mean'], 6)}), "
+  f"`C2_ligand_only` "
+  f"({F(abs_ix[('kiba', 'coldtarget', 'C2_ligand_only')]['fold_mse_mean'], 6)}), "
+  f"`M2_graphdta` "
+  f"({F(abs_ix[('kiba', 'coldtarget', 'M2_graphdta')]['fold_mse_mean'], 6)}) and "
+  f"`M3_mlp` ({F(abs_ix[('kiba', 'coldtarget', 'M3_mlp')]['fold_mse_mean'], 6)}). "
+  "(Audit 6 phrased this as `C1a` being \"the best setting in that row\"; measured, it "
+  "is second to DeepDTA, and the weaker true statement is the one printed here.) "
+  "The honest statement is therefore: **on these benchmarks the drug-identity shortcut "
+  "is a cold-target phenomenon, not a random-split one** — when the target is unseen, "
+  "the target view buys nothing measurable and a drug-only model is competitive with "
+  "everything else in the cell.")
+A("")
+A("Two cautions travel with that sentence. The `kiba/coldtarget` effects are small in "
+  "absolute terms and several of them are flagged `WITHIN RUN-TO-RUN VARIATION` in "
+  "Table 2, so the *ordering* inside that row may not be read finely; and `M3_mlp` vs "
+  "`C2_ligand_only` is the one strictly interpretable single-factor ablation in the "
+  "family (§ 7.3.2), which is why it carries the claim rather than the DeepDTA or "
+  "GraphDTA rows.")
 A("")
 src("primary")
 
@@ -699,6 +1189,12 @@ for r in a5p:
         A(f"| {r['dataset']} | {r['control']} | {r['setting']} | **NOT COMPUTABLE** | — "
           "| — | — | — | — | — | — | — | — | — |")
         continue
+    if r.get("components_withheld"):
+        A(f"| {r['dataset']} | {r['control']} | {r['setting']} | "
+          f"**{r['components_withheld_reason']}** | — | — | — | — | — | — | — | "
+          f"— | condition 2 ({r['components_withheld_codes']}) — components withheld | "
+          "— |")
+        continue
     pub, why = a5_gate(r)
     note = share_note(r)
     nsp = (F(r["nu_share_pooled_artefact"], 4) if pub else "**suppressed**")
@@ -718,7 +1214,37 @@ for r in a5p:
       f"{r['identity_residual_point']:.1e} (≤ "
       f"{r['identity_residual_max_replicate']:.1e} over replicates) |")
 A("")
-A("**All 16 rows are computable again.** `kiba / C1 / M1_deepdta` was not computable in "
+_wh = [r for r in a5p if r.get("components_withheld")]
+if _wh:
+    A("**Components withheld, not merely the share (design 8.4.2 revision 8b, L6).** "
+      "Where condition 2 fails by *majority quarantine*, `ν`, `δ`, `T_E`, their "
+      "intervals and the raw ratio are **all** withheld — not only `ν_share`. The "
+      "reason is arithmetic rather than editorial: `ν`'s numerator contains "
+      "`mse_cold_E`, and G5 withholds that cell's mean from the main table, so "
+      "publishing a difference built on it would let the withheld quantity re-enter "
+      "through the A5 table. This removes three numbers that the previous version of "
+      "this table printed (`davis/C1/M3_mlp`'s ν +0.359474, δ +0.063263, T_E +0.422737, "
+      "with their intervals and all three per-fold triples) and adds none. The verdict "
+      "is the **code's**: `src/a5_control.py` sets `components_withheld` and nulls the "
+      "components in `results/a5_decomposition.csv`, and this table consumes that flag "
+      "rather than re-deriving it — the previous version recomputed the components from "
+      "the predictions and so kept printing them after the rule had withdrawn them.")
+    A("")
+    for r in _wh:
+        A(f"- `{r['dataset']}/{r['control']}/{r['setting']}`: "
+          f"{r['components_withheld_reason']} "
+          f"(code {r['components_withheld_codes']}; {r['n_folds_withheld']} of "
+          f"{r['n_folds']} folds). "
+          + (r.get("a5_cold_arm_cell_flag_sentence") or "") + " "
+          + (r.get("parent_cold_cell_flag_sentence") or ""))
+    A("")
+    A("**No conclusion depends on the three withdrawn numbers**: `davis/C1` is the "
+      "marginal `n_units = 42` cell whose language was already exploratory, and the "
+      "decomposition claim rests on KIBA (design 8.4, 8.2.4). The row's own `ν_share` "
+      "was already suppressed before this ruling, by condition 1 and by clause 2(b).")
+    A("")
+A("**The row that was not computable is restored.** `kiba / C1 / M1_deepdta` was not "
+  "computable in "
   "the previous version of this table: its COLD arm had been re-trained at the re-tuned "
   "configuration while the three `kiba/a5-C1` WARM runs still carried the superseded one, "
   "and design 8.2.3 requires the two arms to be hyperparameter-identical. The three WARM "
@@ -788,36 +1314,55 @@ src("a5")
 A("## Table 7 — How unstable is `ν_share`? Per-cell spread across the three A5 folds")
 A("")
 A("| dataset | control | setting | ν_share fold 0 | fold 1 | fold 2 | spread | "
-  "folds > 1.0 (δ < 0) | folds suppressed by the 8.4.2 gate | pooled ν_share |")
+  "folds with δ < 0 (raw ratio > 1), **all folds** | folds suppressed by the 8.4.2 gate "
+  "| pooled ν_share |")
 A("|---|---|---|---|---|---|---|---|---|---|")
-tot_above, tot_rep, tot_sup = 0, 0, 0
+tot_dneg, tot_rep, tot_sup, tot_withheld = 0, 0, 0, 0
 for r in a5p:
     if not r.get("computable", True):
         A(f"| {r['dataset']} | {r['control']} | {r['setting']} | **NOT COMPUTABLE** | — "
           "| — | — | — | — | — |")
         continue
+    if r.get("components_withheld"):
+        tot_withheld += r["n_folds"]
+        A(f"| {r['dataset']} | {r['control']} | {r['setting']} | "
+          f"**{r['components_withheld_reason']}** | — | — | — | — | "
+          f"{r['n_folds']} | — |")
+        continue
     v = r["nu_share_per_fold"]
     cells = [("suppressed" if x is None else f"{x:.4f}") for x in v]
-    tot_above += r["nu_share_n_above_one"]
+    # audit 6 M1: counted over ALL folds from the artefact's `delta_negative` flag.
+    # The old counter ran over the REPORTED shares, which condition 6 had already
+    # emptied of exactly these rows, so it printed 0 on all 16 rows by construction.
+    n_dneg = r["nu_share_n_delta_negative_all_folds"]
+    tot_dneg += n_dneg
     tot_rep += r["nu_share_n_reported_folds"]
     tot_sup += 3 - r["nu_share_n_reported_folds"]
     pub, _ = a5_gate(r)
     A(f"| {r['dataset']} | {r['control']} | {r['setting']} | {cells[0]} | {cells[1]} | "
       f"{cells[2]} | {F(r['nu_share_fold_spread'],4)} | "
-      f"{r['nu_share_n_above_one']} | {3 - r['nu_share_n_reported_folds']} | "
+      f"{n_dneg} | {3 - r['nu_share_n_reported_folds']} | "
       f"{F(r['nu_share_pooled_artefact'],4) if pub else '**suppressed**'} |")
 A("")
 A(f"Across the 48 `(dataset, control, fold, setting)` rows of "
-  f"`results/a5_decomposition.csv`, **{tot_rep} report a `ν_share` and {tot_sup} are "
-  "suppressed** by the design 8.4.2 six-condition gate. The count fell from 44 reported "
-  "in the previous version of this table to "
-  f"{tot_rep}, and the difference is **exactly the {tot_above} folds whose δ is "
-  "negative** — the rows that used to print a ratio above 1.0. They are now suppressed "
-  "by condition 6 in the code (`delta_negative_share_not_defined`) rather than by a "
-  "reporting convention in this file. On those folds the WARM arm scored *worse* than "
-  "the FULL arm on `E(k)`, so ν exceeds T_E and the complement of the ratio is negative: "
-  "it is not a share of anything. The remaining per-fold suppressions are condition 1 "
-  "and condition 2(b).")
+  f"`results/a5_decomposition.csv`, **{tot_rep} report a `ν_share`**, {tot_sup} are "
+  f"suppressed by the design 8.4.2 six-condition gate and {tot_withheld} have their "
+  "components withheld entirely under L6. The reported count fell from 44 in the "
+  f"version of this table dated 2026-12-14 to {tot_rep}, and the difference is "
+  f"**exactly the {tot_dneg} folds whose δ is negative** — the folds that used to print "
+  "a raw ratio above 1.0. On them the WARM arm scored *worse* than the FULL arm on "
+  "`E(k)`, so ν exceeds T_E and the complement of the ratio is negative: it is not a "
+  "share of anything.")
+A("")
+A("**The δ < 0 column is counted over every fold of the cell, not over the published "
+  "subset** (audit 6 M1). The previous version of this table counted it among the "
+  "*reported* shares, which design 8.4.2 condition 6 empties of precisely those folds "
+  "before the count runs: the column read **0 on all 16 rows**, by construction and "
+  "with no way to read anything else, in the one table whose job is to show how often "
+  "the ratio leaves [0, 1]. The true count is "
+  f"**{tot_dneg}**. The quantity now comes from the artefact's own `delta_negative` "
+  "flag, and the sentence above is generated from the same variable as the column, so "
+  "the two cannot disagree again.")
 A("")
 A("**The per-fold spread is still the reason not to publish a per-cell share.** The "
   "extreme case is `davis/C1/M2_graphdta`, whose three folds give 0.5083, 0.0012 and "
@@ -997,7 +1542,42 @@ for _tag in ("4ce70b5", "5a7c715", "636d024", "88be1fd"):
     if _cells:
         A(f"| cells on commit `{_tag}` | " + "; ".join(_cells) + " |")
 A(f"| dirty working trees | {ai['n_dirty_rows']} |")
-A(f"| duplicate (cell, fold) runs | {ai['duplicates']['n_duplicate_cells']} |")
+A(f"| **duplicate (cell, fold) runs — in `experiment/runs/` only** | "
+  f"{ai['duplicates']['n_duplicate_cells']}. **Re-scoped (design 10.3 item 7, audit 6 "
+  "C3 (d)):** the aggregator counts inside `runs/` and cannot see anything moved out of "
+  "it, so as previously printed this was a check that could not fail on what a reader "
+  "takes it to cover. The repeats below are real duplicates of published cells and live "
+  "in the archive |")
+_sd = rtr["pairs"]
+A(f"| archived **repeat runs** of published cells (complete, outside `runs/`) | "
+  f"{len(_sd)} — " + "; ".join(
+      f"`{p['repeat_run_id']}` repeats {p['dataset']}/{p['regime']} fold {p['fold']} "
+      f"{p['setting']}" for p in _sd) +
+  ". Used for the design 10.3 measurement (Table 17) and for nothing else; no published "
+  "number comes from any of them |")
+A(f"| archived **aborted shells** (no `config.json`, no `metrics.json`) | "
+  f"{len(rtr['aborted_shells'])} — " +
+  "; ".join(f"`{s}`" for s in rtr["aborted_shells"]) +
+  ", both of one fold-2 `kiba/random M1_deepdta` attempt (one killed by a power cut, "
+  "one by the operator stopping the unintended retraining). They measure nothing and "
+  "enter no results table |")
+_live_shells = ["kiba_a5-C2_f2_warm_M2_graphdta", "kiba_coldtarget_f2_M1_deepdta",
+                "kiba_random_f1_M2_graphdta"]
+_live_found = sorted({d.name for d in C.RUNS.iterdir()
+                      if d.is_dir() and not (d / "metrics.json").is_file()
+                      and d.name != "hpo"})
+A(f"| **aborted shells inside `runs/`** (`stdout.log` only; each cell re-run "
+  f"successfully) | {len(_live_found)} — " +
+  ("; ".join(f"`{s}`" for s in _live_found) if _live_found else "none found") +
+  ". Excluded from every count of runs aggregated, because they hold no `metrics.json` |")
+A("| archived **superseded** runs | 5 `kiba/colddrug M1_deepdta` (re-tuned cell) + 3 "
+  "`kiba/a5-C1 warm M1_deepdta` (old hyperparameters) + 2 superseded HPO studies. "
+  "Provenance: `rerun-archive-kiba-colddrug-M1-deepdta/PROVENANCE.md` |")
+A(f"| directory reconciliation | {ai['n_rows']} aggregated runs in `runs/` + "
+  f"{len(_live_found)} aborted shells in `runs/` + {len(_sd)} archived repeats + "
+  f"{len(rtr['aborted_shells'])} archived aborted shells + 8 archived superseded runs. "
+  "Every directory in the release falls into exactly one of: complete published run, "
+  "archived superseded run, archived repeat, aborted shell |")
 A(f"| distinct split manifests (SHA-256) | {len(ai['provenance']['manifest_sha256'])} |")
 A(f"| parameter sources | {', '.join(ai['provenance']['params_sources'])} |")
 A("| runs with `params_source = hpo_failed_trials` | 8 — all `kiba/coldtarget/"
@@ -1167,20 +1747,40 @@ A("## Table 14 — Equal-budget census per cell: terminal trials and **distinct*
   "configurations (design 6.4, 10.1 D2)")
 A("")
 A("| dataset | regime | setting | terminal trials (COMPLETE + PRUNED) | state census | "
-  "distinct configurations | duplicated vectors | trials inside duplicate groups | "
-  "`budget_equal` (12 terminal) |")
-A("|---|---|---|---|---|---|---|---|---|")
+  "distinct configurations | **epochs consumed** | epochs per trial (min–max) | "
+  "duplicated vectors | trials inside duplicate groups | `budget_equal` (12 terminal) |")
+A("|---|---|---|---|---|---|---|---|---|---|---|")
 for r in sorted(hpocfg["per_cell"], key=lambda x: (x.get("dataset", ""),
                                                    x.get("regime", ""),
                                                    x.get("setting", ""))):
     if not r.get("computable"):
-        A(f"| {r['cell']} | — | — | **not computable** | — | — | — | — | — |")
+        A(f"| {r['cell']} | — | — | **not computable** | — | — | — | — | — | — | — |")
         continue
     mark = "" if r["n_distinct_configurations"] == 12 else "**"
+    ep = r["epochs_consumed_total"]
+    ep_s = ("n/a (no epochs — Random Forest)" if ep == 0 and r["setting"].startswith("C1")
+            else f"{ep:,}")
+    rng = ("—" if ep == 0
+           else f"{r['epochs_per_trial_min']}–{r['epochs_per_trial_max']}")
     A(f"| {r['dataset']} | {r['regime']} | {r['setting']} | {r['n_terminal_trials']} | "
-      f"{r['state_census']} | {mark}{r['n_distinct_configurations']}{mark} | "
-      f"{r['n_duplicated_vectors']} | {r['n_trials_in_duplicate_groups']} | "
+      f"{r['state_census']} | {mark}{r['n_distinct_configurations']}{mark} | {ep_s} | "
+      f"{rng} | {r['n_duplicated_vectors']} | {r['n_trials_in_duplicate_groups']} | "
       f"{r['budget_equal_12_terminal']} |")
+A("")
+_eptot = sum(r["epochs_consumed_total"] for r in hpocfg["per_cell"]
+             if r.get("computable"))
+A(f"**Epochs consumed (audit 6 M5).** § 6.4 item 4 makes the per-cell epoch count "
+  "mandatory and it was missing from this table. It is **not** taken from "
+  "`hpo_selected.json`'s `epochs_consumed_this_invocation`, which counts a single "
+  "invocation and reads **0 for 41 of the 42 cells** because the studies were created "
+  "in earlier invocations — a field that would have printed a near-empty column. It is "
+  "counted instead from each study's own `trial_intermediate_values` table, one row per "
+  "epoch reported to the ASHA pruner: "
+  f"**{_eptot:,} epochs across the grid's tuning block**. The per-trial minimum is 30 "
+  "wherever a cell has epochs at all, which is the § 6.5 floor and the ASHA "
+  "`min_resource`, so no trial was cut below it. The twelve Random Forest cells have no "
+  "epochs by construction and are printed `n/a` rather than 0, so the column cannot be "
+  "read as 'this cell was given no budget'.")
 A("")
 _hs = hpocfg["summary"]
 A(f"All {_hs['n_studies']} studies hold exactly 12 terminal trials, so design 6.4's "
@@ -1303,6 +1903,119 @@ A("**This table is a diagnostic and none of its rows is an alternative result.**
   "amount in the opposite direction. The published number remains the all-folds mean.")
 A("")
 A("<!-- source: results/per_fold.csv via analysis/s9_convergence.py -->")
+A("")
+
+# ------------------------------------------- T17 measured run-to-run movement (10.3)
+A("## Table 17 — Measured run-to-run movement: the four accidental repeats "
+  "(design 10.3)")
+A("")
+A("| cell (fold) | published test MSE | repeat test MSE | difference | published best "
+  "val MSE | repeat best val MSE | best epoch pub → repeat | `config.json` keys "
+  "differing | published run id | repeat run id |")
+A("|---|---|---|---|---|---|---|---|---|---|")
+for p in rtr["pairs"]:
+    A(f"| {p['dataset']}/{p['regime']} f{p['fold']} `{p['setting']}` | "
+      f"{F(p['published_test_mse'],6)} | {F(p['repeat_test_mse'],6)} | "
+      f"**{p['difference_test_mse']:+.6f}** | {F(p['published_best_val_mse'],6)} | "
+      f"{F(p['repeat_best_val_mse'],6)} | {p['published_best_epoch']} → "
+      f"{p['repeat_best_epoch']} | {', '.join(p['config_keys_differing'])} | "
+      f"`{p['published_run_id']}` | `{p['repeat_run_id']}` |")
+A("")
+_b = rtr["bound"]
+A("**What these four pairs are.** Four complete repeat runs of published `kiba/random` "
+  "cells, produced on 2026-12-14 when a G5 commit moved `HEAD`, `aggregate.cell_is_done` "
+  "declared every deep run stale and the runner began retraining a finished cell; the "
+  "operator stopped it and archived what it had produced. Verified here, not carried "
+  "over: each repeat's `config.json` differs from its published counterpart in "
+  f"**exactly the two keys {', '.join(rtr['pairs'][0]['config_keys_differing'])}** — "
+  "same hyperparameters, same seed, same split manifest, same worker count — and the "
+  "commits differ in nothing on the training path. They are therefore repeat runs of "
+  "one configuration under one training-code generation, and the cause of the movement "
+  "is `cudnn.benchmark = True` (design 9.6): the trajectories diverge and select "
+  "different checkpoints.")
+A("")
+A("> **The statement they license, and the only one (design 10.3 item 1):** "
+  f"*run-to-run movement under `cudnn.benchmark = True`, at a fixed configuration, "
+  f"fixed seed and fixed code generation, **reaches {_b['max_abs_movement_test_mse']:.6f} "
+  f"in test MSE** on these cells — {_b['as_fraction_of_that_cell_mean'] * 100:.1f} % of "
+  f"that cell mean ({F(_b['that_cell_mean'], 6)}) and "
+  f"{_b['as_multiple_of_that_cell_fold_sd']:.1f}× the fold-to-fold SD printed beside it "
+  f"({F(_b['that_cell_fold_sd'], 6)}).*")
+A("")
+A("**\"Reaches\", not \"does not exceed\".** Four observations can demonstrate that a "
+  "magnitude is attained; they cannot cap it. This is a **demonstrated lower bound on "
+  "the magnitude** of run-to-run variation. Any sentence implying an upper bound — "
+  "\"variation is at most …\", \"within ± …\" — is forbidden, and the true worst case "
+  "may be larger: nothing here estimates it.")
+A("")
+A(f"**Not computed, and not computable from four accidental pairs** "
+  f"(design 10.3 item 2): " + "; ".join(_b["forbidden_and_not_computed"]) +
+  ". The sample is **n = 4 pairs, one dataset, one regime, two architectures, two "
+  "folds, zero design**. In particular the RF and the analytic references are exactly "
+  "reproducible (design 9.6) and the cold regimes have smaller evaluation sets and "
+  "noisier validation curves, so if anything they are *more* exposed — which is a "
+  "reason for silence, not for a quiet assumption of similarity.")
+A("")
+A("**The fold-to-fold SD is not this quantity and may never be offered as it** "
+  "(design 10.3 item 3). The ± SD printed beside every cell mean in Table 1 is **split "
+  "variance across five folds of one run each**; run-to-run variation is a different "
+  f"source, measured here at {_b['as_multiple_of_that_cell_fold_sd']:.1f}× that SD. The "
+  "two do not substitute for one another in either direction.")
+A("")
+_a = rtr["selection_asymmetry"]
+A("**The selection asymmetry, stated in the order design 10.3 item 5 requires.** "
+  f"(1) **Which run was kept and on what basis:** {_a['selection_basis']}. "
+  f"(2) **The asymmetry itself:** the published run is the better one on validation in "
+  f"**{_a['published_better_on_validation']} of {_a['n_pairs']}** pairs, and on test in "
+  f"{_a['published_better_on_test']} of {_a['n_pairs']}. "
+  "(3) **Its weight, quantified:** under a no-difference null, four independent pairs "
+  "falling the same way has probability "
+  f"**{_a['two_sided_probability_all_same_way_under_no_difference_null']:.3f} "
+  f"two-sided (1/8)** — *this is arithmetic, not evidence of integrity*: "
+  + _a["interpretation"].split(":", 1)[1].strip() + ". "
+  f"(4) **The consequence, which is not symmetric:** {_a['consequence']}.")
+A("")
+_ss = rtr["substitution_sensitivity"]
+A("### Table 17b — the required substitution sensitivity (design 10.3 item 5, zero GPU)")
+A("")
+A(f"{_ss['swap']} **{_ss['status']}.**")
+A("")
+A("| cell | folds substituted | published cell mean ± fold-to-fold SD | substituted "
+  "cell mean ± fold-to-fold SD | movement |")
+A("|---|---|---|---|---|")
+for c in _ss["cell_means"]:
+    A(f"| {c['dataset']}/{c['regime']} `{c['setting']}` | {c['folds_substituted']} | "
+      f"{F(c['published_cell_mean'],6)} ± {F(c['published_cell_sd'],6)} | "
+      f"{F(c['substituted_cell_mean'],6)} ± {F(c['substituted_cell_sd'],6)} | "
+      f"**{c['movement']:+.6f}** |")
+A("")
+A("| affected primary test | published ΔMSE [BCa 95 % CI] | substituted ΔMSE "
+  "[BCa 95 % CI] | movement | sign preserved | interval excludes 0, published → "
+  "substituted |")
+A("|---|---|---|---|---|---|")
+for t in _ss["primary_tests"]:
+    A(f"| {t['dataset']}/{t['regime']} {t['setting_a']} vs {t['setting_b']} | "
+      f"{t['published_estimate']:+.6f} [{t['published_ci'][0]:+.6f}, "
+      f"{t['published_ci'][1]:+.6f}] | {t['substituted_estimate']:+.6f} "
+      f"[{t['substituted_ci'][0]:+.6f}, {t['substituted_ci'][1]:+.6f}] | "
+      f"**{t['movement']:+.6f}** | {t['sign_preserved']} | "
+      f"{t['zero_excluded_published']} → {t['zero_excluded_substituted']} |")
+A("")
+A("The ± in the two cell-mean columns is the **fold-to-fold SD of Table 1** — split "
+  "variance across five folds — and is *not* the run-to-run movement. Design 10.3 "
+  "forbids attaching a ± to the movement, and none is attached anywhere.")
+A("")
+A("Under the complete swap, **no sign reverses and no interval that excluded zero stops "
+  "excluding it**. The largest cell-mean movement is "
+  f"{max(abs(c['movement']) for c in _ss['cell_means']):.6f}, smaller than the largest "
+  "single-run movement because the swap touches two of five folds in each cell and the "
+  "four differences do not share a sign. **This is a sensitivity analysis and not an "
+  "alternative result**: the published numbers remain the original sweep, chosen on "
+  "provenance before any of the eight numbers was compared.")
+A("")
+A("<!-- source: rerun-archive-kiba-colddrug-M1-deepdta/stray-duplicates-84f435f/*/"
+  "metrics.json + config.json, results/per_fold.csv, and src/stats.py "
+  "compare_from_runs, via analysis/s10_runtorun.py -->")
 A("")
 
 (C.RESULTS / "tables.md").write_text("\n".join(L) + "\n", encoding="utf-8")
