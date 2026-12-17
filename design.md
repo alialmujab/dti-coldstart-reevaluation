@@ -6,6 +6,7 @@
 - **Inputs read:** `researcher-profile.md`, `profile.md`, `literature.md` (94 refs), `reports/contested-refs.md`, `templates/cs-experiment-checklist.md`
 - **Status:** protocol approved by the researcher 2026-12-05 (`profile.md` § Protocol approval). **Revision 4 (2026-12-08) raises the HPO trial budget, adds an early-stopping floor, and re-estimates the total from measured per-epoch times: the budget decision in § 13 item 14 blocks the HPO block and the main grid.** The § 9.0.3 timing gate must run first; it costs ≈ 15 min.
 - **Revision 8 (2026-12-14) — the grid is complete and five audits deep.** Four rulings taken *after* reading the results, each with its admissibility stated: the R6 comparability block is re-specified and must be re-run (§ 10.2), § 8.4.2 condition 2 is reworded to G5's vocabulary and `src/a5_control.py` must change to match (§ 8.4.2 cond. 2, J2), the `ν_share` gate gains a sixth condition (§ 8.4.2 cond. 6, J3), and § 11.4's Lacuna claim is corrected (J6). **Open items requiring the researcher: the 4 → 20-run strengthening of § 10.2 item 7 (the researcher has since fixed R6 at four runs; recorded as declined unless he reopens it).**
+- **Revision 8d (2026-12-17).** Two counterfactual figures in § 10.3a were wrong and are corrected against the artefacts: the fractional form would have flagged **10 of 18** Davis primary tests, not 2, and the ruling restores **14 of 18**, not 12. Both corrections run **against the ruling's comfort**; neither changes anything operative (the implemented Davis count is 0 of 18 either way). The counterfactual's definition is now pinned, and **operating rule 3 gains clause 3: a figure this document makes mandatory in the paper must be recomputed by its author, whoever supplied it.**
 - **Revision 8c (2026-12-16).** The two "scale-free transports" of the run-to-run bound that revision 8b named for Davis are **not** two views of one quantity: the SD-multiple form is **invalid** (it carries split-identity variance, which § 4.3 defines as a different source and § 7.1's bootstrap already prices in) and the fraction-of-mean form is an unsupported three-way extrapolation. **No numerical run-to-run limit applies outside `kiba/random`;** every other cell carries a qualitative limitation with per-fold sign consistency and its own measured constraints (**§ 10.3a**). This **restores directional adjectives to 12 of Davis's 18 primary tests** — the permissive direction, disclosed as such.
 - **Revision 8b (2026-12-16).** Audit 6 (C3) found four complete **repeat runs of published cells at an identical configuration, seed and training-code generation** in `rerun-archive-kiba-colddrug-M1-deepdta/stray-duplicates-84f435f/` — the instrument § 9.6 and § 10.2 item 10 both asserted this study does not possess. Both assertions are **struck as false** (L1). The researcher decided on 2026-12-16 to **publish the four pairs as the study's measured bound on run-to-run variation** (`profile.md` item 3); the protocol for doing so, including what it forbids, is **§ 10.3**. Audit 6's M3 is ruled in favour of J4 (**§ 8.4.2, L6: three A5 components withdrawn**).
 - **Revision 8a (2026-12-15).** The R6 re-run of § 10.2 item 4 **has been executed**. One leg of revision 8's own admissibility argument for it ("weakly dominant in convergence") was measured **false** and is struck: `cudnn.benchmark = True` means two invocations of one cell are not one trajectory (§ 9.6). The ruling stands on its remaining three legs plus a parameter-free replacement (§ 10.2 item 5); the direction of the change is now **measured, not predicted** (§ 10.2 item 6: three better, one worse); the superseded rows are provenance and not an ablation (§ 10.2 item 9); run-to-run variance is **unmeasured and unmeasurable from what is on disk** (§ 10.2 item 10, § 9.6).
@@ -13,6 +14,18 @@
 ---
 
 ## Changelog
+
+### Revision 8d — 2026-12-17 (`experiment-designer`) — two counterfactual figures in § 10.3a were wrong; both corrected against the artefacts, both in the uncomfortable direction
+
+> **Where "2 of 18" came from, stated because it is the point.** I did not compute it. It arrived in the brief that asked for revision 8c (*"under the fraction-of-mean form alone only 2 would be"*), I used it to characterise one of the two transports, and I then made it **mandatory in the Methods** without recomputing it. Recomputed, it is **10 of 18** — and the paper's own leaning Davis effect (`davis/colddrug M3_mlp` vs `C1b`, +0.121329) flags at **2.44 ×** under that form, which I could have checked with one division before promoting the figure. This is the same failure as revision 8b's "no two runs share a configuration", in a new costume: **a quantitative claim about the artefacts accepted without enumerating them.** The last time it was a negative I asserted; this time it was a number I inherited. Operating rule 3 is extended accordingly (§ 12 rule 3, clause 3).
+
+| # | Change | Decision and basis |
+|---|---|---|
+| **P1** | **§ 10.3a item 6: the fractional counterfactual is corrected from ~~2~~ to 10 of 18**, and item 1's worked figure from ~~0.052718 (11.7-fold)~~ to **0.049627 (12.4-fold)**. **`results-analyst` is right on both.** | Recomputed independently here, not taken on report: the analyst's unit 0.049627 on `davis/colddrug M3_mlp` vs `C1b` implies `r = 0.049627 / 0.6928605 = 0.07163`, i.e. the movement divided by a **cell** mean of 0.174754 — which is exactly how § 9.6 and § 10.3 word the ratio ("≈ 7 % of that cell's **published mean**"). My 0.052718 used a third convention (7 % of the setting's *own* mean) and his is the one that matches the design. The flag verdict is identical under all three conventions (multiples 2.30–2.44, all < 3). My own reconstruction of the Davis rows gives 1.68 / 2.31 / 2.44 (colddrug vs `C1b`), 1.37 / 1.28 (coldtarget M2/M3 vs `C1b`) and 0.04 (random M3 vs `C1b`) — **consistent with 10 of 18** |
+| **P2** | **§ 10.3a item 5: the restored count is corrected from ~~12~~ to 14 of 18.** | "12" was `14 − 2` and silently presupposed the fractional form *remaining* in the flagging role — which **N2 removes**. With no numerical limit on Davis the implemented count is **0 of 18**, so the full 14 are restored. **Direction: this makes my own ruling more permissive than I described it**, which is the uncomfortable direction and is now stated as such in item 5 |
+| **P3** | **§ 10.3a item 6 gains a pinned definition of the fractional counterfactual** — numerator (`\|ΔMSE\|` from `stats.csv`, not a difference of cell means), the ratio `r = 0.012517 ÷ cell mean = 0.07163` **with the cell-mean denominator pinned and flagged for confirmation against `main_table.csv`**, the per-test denominator (mean of the two comparators' cell means; setting-A-only verified to give the same count; the third convention withdrawn), the `< 3 ×` threshold, and the scope (**tests, not cells; all 18, including the three whose comparator publishes no mean**). Plus a **boundary caution**: `davis/coldtarget M1_deepdta` vs `C1b` sits at ≈ 3.06 ×, so the count is sensitive by one row and **the per-row multiples must be printed, not only the total** | The disagreement was *both* an arithmetic error and a specification gap: "2 of 18" was never defined well enough to be checkable, and a mandatory Methods figure that a reader can refute with one subtraction invites them to recheck everything else — the coordinator's reasoning, adopted verbatim |
+| **P4** | **Nothing operative changes, and this is stated rather than assumed.** No estimate, interval, Holm or BH decision moves; the implemented Davis count is **0 of 18** either way, because N2 removed both forms from the flagging role; the "19 of 36 under the superseded implementation" figure stands (14 Davis + 5 KIBA), since on Davis the fraction-flagged rows are a **subset** of the SD-flagged ones | Checked clause by clause: § 10.3a items 2, 3 and 4 do not reference either corrected figure; item 1's refutation strengthens slightly (12.4-fold rather than 11.7); § 10.3 items 1–8, § 9.6 and § 10.2 are untouched |
+| **P5** | **The case for N2 does not weaken — it strengthens, and I checked this rather than assuming it.** The coordinator's note is right: at 10 of 18 the fractional form was **never the lenient option** item 6 made it read as, so N2 never rested on that leniency. Two forms purporting to transport one quantity and disagreeing **14 versus 10 on the same 18 tests** is direct evidence that neither is a measured relationship | § 10.3a item 1's four reasons are independent of the counterfactual counts: § 4.3's definition of the SD, § 10.3 item 3's prohibition, § 7.1's double-counting, and the 0.6147-vs-floor reductio. None of them cites 2 or 12 |
 
 ### Revision 8c — 2026-12-16 (`experiment-designer`) — the Davis transport of the run-to-run bound: one of my two "scale-free forms" was invalid, and neither may be used on Davis
 
@@ -1833,8 +1846,12 @@ twice before I contradicted it:**
   twice, while the source the limit exists for — training-run variability — would still be
   uncharged.
 - **And it is refuted by arithmetic.** On `davis/colddrug M3_mlp` (0.753119 ± 0.153676) the
-  SD form gives a "noise limit" of **4 × 0.153676 = 0.614704 MSE** against **7 % of the mean
-  = 0.052718**, an 11.7-fold disagreement. A limit of 0.6147 on a cell whose mean is 0.7531
+  SD form gives a "noise limit" of **4 × 0.153676 = 0.614704 MSE** against ~~**7 % of the mean
+  = 0.052718**, an 11.7-fold disagreement~~ **the fractional form's 0.049627 under the
+  convention pinned in item 6 — a 12.4-fold disagreement** *(corrected in revision 8d, P1:
+  0.052718 used a third, looser convention — 7 % of the setting's **own** cell mean — and is
+  superseded; the refutation is marginally stronger under the pinned one)*. A limit of
+  0.6147 on a cell whose mean is 0.7531
   and whose constant-predictor floor is 0.806604 declares that **nothing on Davis cold-drug
   is measurable at all — including the cold-start collapse that is the subject of the
   paper**, whose own effects in that cell run +0.081 to +0.121. A criterion that erases its
@@ -1913,8 +1930,12 @@ variance into the interval, so a second SD-based gate would charge one source tw
 intended source not at all.
 
 **5. Direction of this ruling, stated plainly because it is the self-serving one (N4).**
-This ruling **restores directional adjectives to 12 of Davis's 18 primary tests** that the
-analyst's implementation had silenced (14 flagged → 2), including claims the paper leans on
+This ruling **restores directional adjectives to ~~12~~ 14 of Davis's 18 primary tests** that
+the analyst's implementation had silenced (14 flagged → **0**, not → 2) *(corrected in
+revision 8d, P2: "12" was `14 − 2` and presupposed the fractional form staying in the
+flagging role, which N2 removes; with no numerical limit on Davis the implemented count is
+**0 of 18** and the number restored is the full 14. **The correction makes my own ruling more
+permissive than I stated it to be**)*, including claims the paper leans on
 (`davis/colddrug M3_mlp` vs `C1b` +0.121329; `davis/coldtarget M1_deepdta` vs `C1b`
 −0.111219). **It moves the paper in the direction of claiming more, and it was decided by
 the agent whose earlier wording created the problem.** Three things keep that honest: the
@@ -1923,15 +1944,39 @@ claims it restores are *not* released from constraint but moved onto Davis-measu
 (item 4); and the choice itself is published (item 6). Readers who disagree with my
 reasoning can apply the SD form themselves, because both multiples remain in `stats.csv`.
 
-**6. The choice must be visible — it is a researcher degree of freedom (N5).** The Methods
+**6. The choice must be visible — it is a researcher degree of freedom (N5), and its
+counterfactuals must be reproducible (corrected in revision 8d, P1–P3).** The Methods
 (not the supplement) must state: **which transport was chosen** (none — the numerical limit
 is confined to the dataset and regime where it was measured); **that the alternatives were
 available and what each would have done** (*"a multiple of the fold-to-fold SD would have
-flagged 14 of 18 Davis primary tests and a fraction of the cell mean 2 of 18; neither is a
-measured relationship, and the SD form is invalid because the SD measures split-identity
-variance, which the grouped bootstrap already prices in"*); and **that 19 of 36 tests were
-flagged under the implementation this ruling replaces**. A reader must be able to see that
-the threshold was a choice, see what the other choices would have cost, and re-derive either.
+flagged 14 of 18 Davis primary tests and a fraction of the cell mean ~~2~~ **10** of 18;
+neither is a measured relationship, and the SD form is invalid because the SD measures
+split-identity variance, which the grouped bootstrap already prices in"*); and **that 19 of
+36 tests were flagged under the implementation this ruling replaces** (14 Davis + 5 KIBA;
+unaffected by the correction, because on Davis the fraction-flagged rows are a subset of the
+SD-flagged ones). A reader must be able to see that the threshold was a choice, see what the
+other choices would have cost, and re-derive either.
+
+**The fractional counterfactual's definition is pinned here, because "2 of 18" was a
+specification gap as well as an error (P3).** Any count of this kind is meaningless without
+all five of the following, and the Methods must print them beside the count:
+
+| element | pinned value |
+|---|---|
+| numerator | the pooled primary effect `\|ΔMSE\|` from `results/stats.csv` — the same estimate the test reports, not a difference of cell means |
+| **the ratio `r`** | `r = 0.012517 ÷ (published cell mean of kiba/random M1_deepdta) = 0.07163`. **The denominator is the five-fold *cell* mean, as § 9.6 and § 10.3 word it ("≈ 7 % of that cell's published mean"), not the fold-1 value 0.173195** — which is the whole of the 7.16 % vs 7.23 % difference. ⚠️ I back-solved the cell mean as **0.174754** from the analyst's printed 0.049627; `results-analyst` must **confirm it against `results/main_table.csv` and print it**, since every multiple in the paper is divided by it |
+| denominator for a test | the **mean of the two comparators' cell means**. Setting-A's own cell mean is recorded as an alternative and gives the **same count** (verified by the analyst); a third convention — 7 % of setting A's own mean, which revision 8c's item 1 used — is **withdrawn** |
+| threshold | multiple **< 3** |
+| scope of the count | **tests, not cells**: all 18 Davis primary tests, **including the three whose comparator (`davis/colddrug C2_ligand_only`) publishes no mean** — they carry no claim under either rule, but they are inside the 18 and the count must say so |
+
+**Boundary caution, from my own recomputation.** Reconstructing the Davis multiples from the
+published effects and cell means reproduces the analyst's count (I obtain 6 flagged among
+the `vs C1b` rows plus `davis/random M3_mlp` at 0.04 ×, consistent with 10 of 18 once the
+`vs C2` rows are included) — **but one row sits on the boundary: `davis/coldtarget
+M1_deepdta` vs `C1b` lands at ≈ 3.06 ×**, just outside the flag, and my `C1b` cell mean there
+was obtained by subtraction rather than read. The count is therefore **boundary-sensitive by
+one row**, and the Methods must print the per-row multiples rather than only the total, so a
+reader can see which rows are near 3 × instead of trusting a headline count.
 
 ---
 
@@ -2053,7 +2098,9 @@ Two reporting rules follow, and they are not optional:
 
    > **Amended in revision 8b, after the rule failed on its first outing.** I wrote this rule on 2026-12-15 and the very next audit found **two more** instances (the fourth: J4 vs § 8.4.2's "ν and δ remain meaningful", ruled in L6; the fifth: § 9.6/§ 10.2 item 10's "no two runs share a configuration" vs four repeat runs sitting on disk, struck in L1). So the rule as written is necessary and **not sufficient**, and two things are added:
    > 1. **The read-back is performed by a different agent than the author.** Four of the five instances were invisible to me *while I was writing the clause that contradicted the other one*, because the presupposition was mine and I could not see it by re-reading my own text. `experiment-auditor` now owns a standing cross-clause pass, and it is listed as such in § 12 step 12.
-   > 2. **A clause that asserts a negative about the artefacts must name the enumeration that establishes it.** "No two runs share a configuration", "no paper reports this control", "the endpoint contains no cohort" — each of the three turned out to be a universal inferred from the handful of cases I had checked (L1, § 11.4/J6). Such a clause must now cite the command or the script that enumerated the whole set, or it must be written as "I did not find", not "there is none".
+   > 2. **A clause that asserts a negative about the artefacts must name the enumeration that establishes it.**
+   >
+   > **Clause 3, added in revision 8d after the same failure recurred as a *number* rather than a negative.** "2 of 18" (§ 10.3a item 6, corrected to 10) was not measured by me: it arrived in a brief, I promoted it into a **mandatory Methods figure**, and one division would have refuted it. So: **a figure this document makes mandatory in the paper must be recomputed by its author from the artefacts, whoever supplied it**, and any count over tests or cells must be published with its full definition — numerator, denominator, threshold, and whether it counts tests or cells. A count without those four is not checkable, and an uncheckable mandatory figure is worse than a larger one: it invites a reader who refutes it to recheck everything else. **Inherited numbers are not read-back; they are the thing read-back is for.** "No two runs share a configuration", "no paper reports this control", "the endpoint contains no cohort" — each of the three turned out to be a universal inferred from the handful of cases I had checked (L1, § 11.4/J6). Such a clause must now cite the command or the script that enumerated the whole set, or it must be written as "I did not find", not "there is none".
    >
    > **The deeper cause, named so a reader of this document knows what to distrust:** this design states most rules twice — once as a normative clause and once as a worked example or a measurement — and **the examples age faster than the clauses**. Every one of the five disagreements was between a current rule and a stale companion. When in doubt, the normative clause and the latest revision govern.
 
