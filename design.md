@@ -6,6 +6,7 @@
 - **Inputs read:** `researcher-profile.md`, `profile.md`, `literature.md` (94 refs), `reports/contested-refs.md`, `templates/cs-experiment-checklist.md`
 - **Status:** protocol approved by the researcher 2026-12-05 (`profile.md` § Protocol approval). **Revision 4 (2026-12-08) raises the HPO trial budget, adds an early-stopping floor, and re-estimates the total from measured per-epoch times: the budget decision in § 13 item 14 blocks the HPO block and the main grid.** The § 9.0.3 timing gate must run first; it costs ≈ 15 min.
 - **Revision 8 (2026-12-14) — the grid is complete and five audits deep.** Four rulings taken *after* reading the results, each with its admissibility stated: the R6 comparability block is re-specified and must be re-run (§ 10.2), § 8.4.2 condition 2 is reworded to G5's vocabulary and `src/a5_control.py` must change to match (§ 8.4.2 cond. 2, J2), the `ν_share` gate gains a sixth condition (§ 8.4.2 cond. 6, J3), and § 11.4's Lacuna claim is corrected (J6). **Open items requiring the researcher: the 4 → 20-run strengthening of § 10.2 item 7 (the researcher has since fixed R6 at four runs; recorded as declined unless he reopens it).**
+- **Revision 8f (2026-12-18).** Peer review found, and seven audits had missed, that the run-to-run bound's reference cell **is the grid's one remaining under-searched cell** (`kiba/random M1_deepdta`, 8 distinct configurations of 12) — so the reading limit is **too lenient, in our own favour**. Verified from `study.db`; the sensitivity is measured at **one row** (`davis/coldtarget M1_deepdta` vs `C1b`, flipping at 1.02 × the pinned ratio); **`r` keeps its denominator because recomputing it on the clean cell would unflag six Davis tests** (§ 10.3a item 6a–6b). The peer reviewer's objection that revision 8c's loosening **cannot be cured by disclosure** is recorded as **standing and unanswered**, with the Davis repeat measurement named as the only thing that would answer it. **Eighth instance of the cross-clause family — and the second since I wrote the clause that forbids it.**
 - **Revision 8e (2026-12-18).** Audit 7 cleared the grid to write with four design-text majors, all fixed here: 8d's correction **had not reached the changelog it was correcting** (N4, N5 and this summary line — the seventh instance of the cross-clause family, and rule 3 gains clause 4); the counterfactual family is **four** conventions, not two, with the SD form pinned at `3.700510 ×` → **14 of 18** (and `4 ×` → **15 of 18**), and "2 of 18" identified as the **untransported** convention mislabelled; **§ 10.3a items 4a/4b name the two decisive rows** — one restored Davis claim below 3 × on every convention (`davis/coldtarget M3_mlp` vs `C2`) and the one claim the gate gives up (`kiba/random M3_mlp` vs `C1b`, 1.30 ×); and the two replacement constraints are **rescoped to what they measurably do** (sign consistency removes no adjective; the floor constraint holds on `davis/colddrug` only). **All four move the paper toward claiming less or disclosing more.**
 - **Revision 8d (2026-12-17).** Two counterfactual figures in § 10.3a were wrong and are corrected against the artefacts: the fractional form would have flagged **10 of 18** Davis primary tests, not 2, and the ruling restores **14 of 18**, not 12. Both corrections run **against the ruling's comfort**; neither changes anything operative (the implemented Davis count is 0 of 18 either way). The counterfactual's definition is now pinned, and **operating rule 3 gains clause 3: a figure this document makes mandatory in the paper must be recomputed by its author, whoever supplied it.**
 - **Revision 8c (2026-12-16).** The two "scale-free transports" of the run-to-run bound that revision 8b named for Davis are **not** two views of one quantity: the SD-multiple form is **invalid** (it carries split-identity variance, which § 4.3 defines as a different source and § 7.1's bootstrap already prices in) and the fraction-of-mean form is an unsupported three-way extrapolation. **No numerical run-to-run limit applies outside `kiba/random`;** every other cell carries a qualitative limitation with per-fold sign consistency and its own measured constraints (**§ 10.3a**). This **restores directional adjectives to ~~12~~ 14 of Davis's 18 primary tests** *(corrected in 8d; this summary line was missed by that correction and is fixed in revision 8e, Q1)* — the permissive direction, disclosed as such. **Of those 14, only 8 are Holm-rejected claims**, and one of the 8 is below 3 × on every convention (§ 10.3a item 4a).
@@ -15,6 +16,22 @@
 ---
 
 ## Changelog
+
+### Revision 8f — 2026-12-18 (`experiment-designer`) — the run-to-run bound's reference cell is the grid's one under-searched cell: the chain is real, it is one row wide, and the proposed cure is worse than the disease
+
+> **Found by peer review, missed by seven audits and by me.** The two facts — that `r`'s denominator is `kiba/random M1_deepdta`'s mean, and that this cell is the only remaining § 10.1 D2 cell at 8 distinct configurations of 12 — were **each printed and never joined**. That is exactly the failure shape rule 3 clause 4 names (presence, not dependence), two revisions after I wrote that clause, and it is the **eighth** instance of the family. The chain is anti-conservative **in our favour**: under-search inflates the mean ⇒ smaller `r` ⇒ larger multiples ⇒ fewer tests flagged.
+>
+> **Cross-clause read-back (rule 3):** § 10.1 D2, § 10.3 items 1–8 and its pair table, § 10.3a items 1–6 (and 4a/4b), § 9.6, § 6.4's equal-budget guarantee, § 7.1. **Rule 3 clause 3 observed:** every figure below recomputed by me from `main_table.csv`, `stats.csv` and the Optuna `study.db` files; the coordinator's 0.060482 precedent was **not** transported, only used to bound the arithmetic as instructed.
+
+| # | Change | Decision and basis |
+|---|---|---|
+| **R1** | **The chain is confirmed real in direction, and its magnitude is now measured as a *sensitivity* rather than estimated as a correction: one row.** § 10.3a gains **item 6a**. The D2 census was verified independently from `runs/hpo/kiba_random_M1_deepdta/study.db` (**12 terminal trials, 8 distinct vectors**) and `..._M2_graphdta/study.db` (**12 of 12**) | The indicative scale comes from the *same cell's* fully-searched adjacent architecture: `M2_graphdta` 0.171277851 vs `M1_deepdta` 0.174735847, a gap of **+0.003458**. Correcting the denominator by that gap moves `r` 0.0716317 → 0.0730780 (**+2.0 %**) and the Davis fractional count **10 → 11**. The single flipped row is `davis/coldtarget M1_deepdta` vs `C1b`, which **flips at `r` = 0.073073 = 1.02 × pinned**; the next nearest row needs ≥ 15 %. **The true penalty remains unknown; the sensitivity is one row, and it is the row 8e already named as boundary-sensitive.** A **dilemma** limits the objection further: `r` is a ratio of two quantities from one cell, so if movement scales with MSE level — the premise that would license a fractional transport at all — `r` is invariant to the under-search; if it does not scale, N2 already withdrew the form. The chain survives only in its third form (search quality moving mean and movement by *different* factors), which is unmeasured and is recorded as the residual |
+| **R2** | **`r` keeps the `M1 f1` denominator — and recomputing it on the clean cell would be worse by a factor of 2.7, in the anti-conservative direction.** Option 2 as put to me is a trap: switching to the fully-searched `M2_graphdta` also switches **which pair defines the bound**, and `M2`'s movements are 3–4 × smaller (0.003681, 0.004535 vs 0.007154, 0.012516), so `r` falls **0.0716317 → 0.0264774 (0.370 ×)** and the Davis count **10 → 4**, KIBA **8 → 5**. Curing a one-row deficit by unflagging six tests is not a cure. Option 3 is adopted **in addition**: the denominator is declared uncertain and the limit indicative | Among the four measured pairs, `M1 f1` is **the most conservative available** (largest movement ⇒ largest transported unit). The honest summary now in the document: *we use the strictest pair we measured and it is still probably one row too lenient* |
+| **R3** | **The joined disclosure is required at all four places that name the reference cell or its movement** — § 9.6, § 10.3's pair table, § 10.3a item 6a, and the `r` row of item 6's pinned table — with the exact sentence given in item 6a | Rule 3 clause 4: the test is **presence, not dependence**. Both facts were already disclosed; the defect was that a reader had to join them |
+| **R4** | **§ 10.3a gains item 6b: the peer reviewer's objection to revision 8c is recorded as STANDING AND UNANSWERED.** A reading limit was loosened after the rows it would restore were visible, by the party whose claims it restored. The document now states that **none of item 5's three mitigations meets that objection** (they establish the argument is sound, not that it was unmotivated), that **the two self-imposed costs of items 4a/4b are evidence of good faith and not of correctness**, and that **what would answer it is a Davis repeat measurement, not prose** | **No run is proposed** — the researcher has twice declined (`profile.md` items 2 and 3) and this ruling treats that as settled; the answer *condition* is recorded so it is available if he reopens it. Peer review's judgement that N1's `0.614704` reductio and N2's best-epoch mechanism argument are arguments **from measurement** and survive hostile reading is recorded as the reason the ruling stands **despite** the objection, not as a reply to it |
+| **R5** | **Item 4b is qualified rather than reassured.** The withdrawal of `kiba/random M3_mlp` vs `C1b` uses **member 1**, in which `r` does not appear, so the chain cannot touch it — **but it does not follow that it "stands more firmly"**: 4b is sensitive to the *movement*, measured on the same under-searched cell, whose response to search quality is **unmeasured and of unknown sign**. A smaller true movement would raise 1.30 × toward 3 × and could un-withdraw the claim | The coordinator's expected direction holds for the fractional form and **not** for the gate that actually bites. Stated narrowly rather than adopted, as asked |
+
+**Direction: every change here moves the paper toward claiming less or disclosing more.** R1 and R3 tell the reader the limit is probably too lenient and name the row that would flip; R2 refuses the one option that would have unflagged six tests; R4 prints an objection to our own ruling that we cannot answer; R5 withdraws the reassurance I was invited to give. **Nothing operative changes:** the pinned `r`, the 10-of-18 count, every estimate, interval, Holm and BH decision, and both flag counts (Davis 0, KIBA 1) are unchanged.
 
 ### Revision 8e — 2026-12-18 (`experiment-designer`) — 8d's correction did not reach the changelog it was correcting; plus the SD convention pinned, the one unsafe restored claim named, and the two replacement constraints cut down to what they measurably do
 
@@ -1280,7 +1297,7 @@ experiment/runs/<run-id>/
 
 - `run-id = {dataset}_{regime}_f{fold}_{setting}_{YYYYMMDDHHMMSS}_{git7}`; for A5 runs `regime` is `a5-C1` / `a5-C2` and an `_{arm}` field (`cold` / `warm`) is inserted after the fold, so that `davis_a5-C1_f0_warm_M2_...` and `davis_a5-C1_f0_cold_M2_...` cannot be confused. `config.json` carries `a5_arm`, `a5_manifest_sha256`, `matched_train_pair_count` and, for reused arms, `reused_from_run_id`.
 - **Seeds:** `seed = 1000 * fold + setting_index`, set for `random`, `numpy`, `torch`, `torch.cuda`, and the DataLoader generator. Recorded in `config.json`.
-- **Determinism, stated honestly:** `cudnn.benchmark = True` is kept for speed, so GPU reductions are not bit-wise reproducible. **Splits, folds, feature encodings and the RF are exactly reproducible; neural runs are reproducible to within fold-level noise.** The paper will say this rather than claim bit-wise determinism. ⚠️ **Amended 2026-12-15 (revision 8a, K4): the second half of that sentence is an assertion** — "reproducible to within fold-level noise" was never measured, and conflating it with the printed fold-to-fold SD is forbidden (§ 10.3 item 3). ~~It is not measurable from anything on disk — no two runs in this study share a configuration. Wherever "within fold-level noise" would carry weight, the paper must instead say that **the magnitude of run-to-run variation was not measured in this study**.~~ **STRUCK 2026-12-16 (revision 8b, L1): measurably false. The study does possess repeats of one configuration under one training-code generation** — four complete ones (`rerun-archive-kiba-colddrug-M1-deepdta/stray-duplicates-84f435f/`, whose `config.json` differs from its published counterpart in exactly two keys, `git` and `run_id`, with nothing in the training path changed between the two commits; audit 6 C3 verified this key by key). **Run-to-run movement in this study reaches 0.012517 in test MSE** (`kiba/random` f1 `M1_deepdta`, 0.173195 → 0.185711) — ≈ 7 % of that cell's published mean and ≈ 4 × the fold-to-fold SD printed beside it — with the four measured differences +0.007154, −0.003681, +0.012517, +0.004536 and best epochs moving 122→98, 100→79, 138→85, 106→89. **Published as the study's measured bound by the researcher's decision of 2026-12-16** (`profile.md` § Researcher decisions, item 3). What that bound does and does not license, and the four reporting rules that are not optional, are in **§ 10.3**. The earlier measured instance — the two R6 invocations of `davis/M1_deepdta` diverging from **epoch 1**, `train_mse_first` 2.674657 vs 1.9835 — stands as corroboration of the *mechanism*, and § 10.2 item 10's refusal to extract a *magnitude* from that confounded pair also stands.
+- **Determinism, stated honestly:** `cudnn.benchmark = True` is kept for speed, so GPU reductions are not bit-wise reproducible. **Splits, folds, feature encodings and the RF are exactly reproducible; neural runs are reproducible to within fold-level noise.** The paper will say this rather than claim bit-wise determinism. ⚠️ **Amended 2026-12-15 (revision 8a, K4): the second half of that sentence is an assertion** — "reproducible to within fold-level noise" was never measured, and conflating it with the printed fold-to-fold SD is forbidden (§ 10.3 item 3). ~~It is not measurable from anything on disk — no two runs in this study share a configuration. Wherever "within fold-level noise" would carry weight, the paper must instead say that **the magnitude of run-to-run variation was not measured in this study**.~~ **STRUCK 2026-12-16 (revision 8b, L1): measurably false. The study does possess repeats of one configuration under one training-code generation** — four complete ones (`rerun-archive-kiba-colddrug-M1-deepdta/stray-duplicates-84f435f/`, whose `config.json` differs from its published counterpart in exactly two keys, `git` and `run_id`, with nothing in the training path changed between the two commits; audit 6 C3 verified this key by key). **Run-to-run movement in this study reaches 0.012517 in test MSE** (`kiba/random` f1 `M1_deepdta`, 0.173195 → 0.185711 — **a cell that is itself the grid's one remaining § 10.1 D2 under-searched cell, 8 distinct configurations of 12; the two facts may not be stated apart, § 10.3a item 6a**) — ≈ 7 % of that cell's published mean and ≈ 4 × the fold-to-fold SD printed beside it — with the four measured differences +0.007154, −0.003681, +0.012517, +0.004536 and best epochs moving 122→98, 100→79, 138→85, 106→89. **Published as the study's measured bound by the researcher's decision of 2026-12-16** (`profile.md` § Researcher decisions, item 3). What that bound does and does not license, and the four reporting rules that are not optional, are in **§ 10.3**. The earlier measured instance — the two R6 invocations of `davis/M1_deepdta` diverging from **epoch 1**, `train_mse_first` 2.674657 vs 1.9835 — stands as corroboration of the *mechanism*, and § 10.2 item 10's refusal to extract a *magnitude* from that confounded pair also stands.
 - **Git:** `experiment/` is a Git repository. The runner refuses to start if `git status --porcelain` is non-empty (override `--allow-dirty` for debugging only, which stamps `"dirty": true` into `config.json`). The commit hash is in the run-id and in `config.json`.
 - **Single aggregation point:** one script globs `runs/*/metrics.json` → `results/all_runs.parquet` → `results/main_table.csv`, `results/stats.csv`, `results/figures/*`. **Every number that reaches the manuscript carries its run-id**, satisfying system rule 2 and the checklist item "every number auto-generated from run outputs".
 
@@ -1695,6 +1712,7 @@ counterpart in exactly two keys (`git`, `run_id`), that `env.json` differs only 
 | `kiba/random` f0 `M1_deepdta` | 0.173375 | 0.180529 | **+0.007154** | 122 → 98 |
 | `kiba/random` f0 `M2_graphdta` | 0.168214 | 0.164533 | −0.003681 | 100 → 79 |
 | `kiba/random` f1 `M1_deepdta` | 0.173195 | 0.185711 | **+0.012517** | 138 → 85 |
+| ⚠️ | \<— **this is the pair the whole bound rests on, and its cell is the grid's one remaining § 10.1 D2 under-searched cell (8 distinct configurations of 12, verified here from `runs/hpo/kiba_random_M1_deepdta/study.db`). The two facts must never be printed apart: see § 10.3a item 6a** | | | |
 | `kiba/random` f1 `M2_graphdta` | 0.173873 | 0.178408 | +0.004536 | 106 → 89 |
 
 **1. What these four pairs license — and the word "bound" has to be pinned, because it is
@@ -2010,6 +2028,18 @@ run-to-run variation we measured on this very cell, and we therefore do not read
 difference between the two learners."* **This is a claim the paper loses**, and it is the
 only one the numerical gate removes.
 
+> **Is this withdrawal affected by the reference cell's under-search? No — and the reason is
+> narrower than one might hope (revision 8f, R2).** Item 4b uses **member 1, the untransported
+> convention**, whose multiple is `effect ÷ movement`: **`r` does not enter it at all**, so
+> the chain of § 10.3a item 6a cannot touch it in either direction. **But it does not follow
+> that the withdrawal "stands more firmly".** What 4b *is* sensitive to is the **movement**
+> itself, which was measured on the under-searched cell; whether a properly searched `M1`
+> would move more or less between invocations is **unmeasured, and its direction unknown**. A
+> smaller true movement would raise 1.30 × toward 3 × and could un-withdraw the claim. The
+> honest statement is therefore: **the withdrawal is immune to the specific chain peer review
+> identified, and remains exposed to an unmeasured quantity of unknown sign** — which is the
+> same residual as § 10.3a item 6a's third form, and is disclosed, not resolved.
+
 **5. Direction of this ruling, stated plainly because it is the self-serving one (N4).**
 This ruling **restores directional adjectives to ~~12~~ 14 of Davis's 18 primary tests** that
 the analyst's implementation had silenced (14 flagged → **0**, not → 2) *(corrected in
@@ -2057,7 +2087,9 @@ arithmetic — it was the untransported convention mislabelled (revision 8e, Q2)
 found the origin of the figure I corrected in 8d, and **I recomputed all four counts myself
 from `results/stats.csv` and `results/main_table.csv` before printing them here** (rule 3
 clause 3: the auditor's figures were given to me to check, not to copy — all seven reproduce).
-The reference cell is `kiba/random M1_deepdta`, with the values confirmed in P6 above:
+The reference cell is `kiba/random M1_deepdta` — **which is also the grid's one remaining
+§ 10.1 D2 under-searched cell (8 distinct configurations of 12), so every `r`-based count in
+this table is if anything too lenient; see item 6a** — with the values confirmed in P6 above:
 **cell mean 0.17473584694208533, cell SD 0.0033824056387528143, movement
 0.012516624862213832**.
 
@@ -2098,7 +2130,7 @@ them beside the count:
 | element | pinned value |
 |---|---|
 | numerator | the pooled primary effect `\|ΔMSE\|` from `results/stats.csv` — the same estimate the test reports, not a difference of cell means |
-| **the ratio `r`** | `r = 0.012517 ÷ (published cell mean of kiba/random M1_deepdta) = 0.07163`. **The denominator is the five-fold *cell* mean, as § 9.6 and § 10.3 word it ("≈ 7 % of that cell's published mean"), not the fold-1 value 0.173195** — which is the whole of the 7.16 % vs 7.23 % difference. ~~⚠️ I back-solved the cell mean as **0.174754** from the analyst's printed 0.049627; `results-analyst` must **confirm it against `results/main_table.csv` and print it**, since every multiple in the paper is divided by it~~ **CONFIRMED AND CORRECTED 2026-12-17 (revision 8d, P6): the back-solve was wrong in the fifth decimal.** Read from `results/main_table.csv`, the cell mean is **0.17473584694208533** (= 0.174736, five folds, SD 0.0033824056387528143) and the movement is **0.012516624862213832**, so **`r` = 0.0716317**, not 0.0716264 — a difference of 5.29e-06. **Measured, not assumed: no multiple, flag verdict or counterfactual count moves** — the Davis fractional count is 10 of 18 under the artefact `r`, under the back-solved `r`, and under a rounded 0.012517 numerator alike, and the `s10` cache's cell mean was already bit-identical to `main_table.csv`'s, so no multiple ever printed was wrong. The exposure was to future re-derivation from this clause, not to anything on disk. The confirmed values and this correction are printed beside the table that uses them, per the requirement this clause imposed |
+| **the ratio `r`** | `r = 0.012517 ÷ (published cell mean of kiba/random M1_deepdta) = 0.07163`. **The denominator is the five-fold *cell* mean, as § 9.6 and § 10.3 word it ("≈ 7 % of that cell's published mean"), not the fold-1 value 0.173195** — which is the whole of the 7.16 % vs 7.23 % difference. ~~⚠️ I back-solved the cell mean as **0.174754** from the analyst's printed 0.049627; `results-analyst` must **confirm it against `results/main_table.csv` and print it**, since every multiple in the paper is divided by it~~ **CONFIRMED AND CORRECTED 2026-12-17 (revision 8d, P6): the back-solve was wrong in the fifth decimal.** Read from `results/main_table.csv`, the cell mean is **0.17473584694208533** (= 0.174736, five folds, SD 0.0033824056387528143) and the movement is **0.012516624862213832**, so **`r` = 0.0716317**, not 0.0716264 — a difference of 5.29e-06. **Measured, not assumed: no multiple, flag verdict or counterfactual count moves** — the Davis fractional count is 10 of 18 under the artefact `r`, under the back-solved `r`, and under a rounded 0.012517 numerator alike, and the `s10` cache's cell mean was already bit-identical to `main_table.csv`'s, so no multiple ever printed was wrong. The exposure was to future re-derivation from this clause, not to anything on disk. The confirmed values and this correction are printed beside the table that uses them, per the requirement this clause imposed. ⚠️ **Revision 8f (R3): this denominator is the published mean of the grid's one remaining § 10.1 D2 under-searched cell (8 distinct configurations of 12), so `r` is if anything too small and the limit too lenient — the two facts may not be printed apart (§ 10.3a item 6a)** |
 | denominator for a test | the **mean of the two comparators' cell means**. Setting-A's own cell mean is recorded as an alternative and gives the **same count** (verified by the analyst); a third convention — 7 % of setting A's own mean, which revision 8c's item 1 used — is **withdrawn** |
 | threshold | multiple **< 3** |
 | scope of the count | **tests, not cells**: all 18 Davis primary tests, **including the three whose comparator (`davis/colddrug C2_ligand_only`) publishes no mean** — they carry no claim under either rule, but they are inside the 18 and the count must say so |
@@ -2110,7 +2142,123 @@ the `vs C1b` rows plus `davis/random M3_mlp` at 0.04 ×, consistent with 10 of 1
 M1_deepdta` vs `C1b` lands at ≈ 3.06 ×**, just outside the flag, and my `C1b` cell mean there
 was obtained by subtraction rather than read. The count is therefore **boundary-sensitive by
 one row**, and the Methods must print the per-row multiples rather than only the total, so a
-reader can see which rows are near 3 × instead of trusting a headline count.
+reader can see which rows are near 3 × instead of trusting a headline count. *(Revision 8f:
+`davis/coldtarget M1_deepdta` vs `C1b` is now confirmed at **3.06 ×** against cell means read
+from `main_table.csv` rather than subtracted, and it turns out to be the row that moves under
+**both** sensitivities in this section — the SD convention (8e, Q2) and the reference-cell
+sensitivity below. One row, twice: it is the section's hinge and must be named wherever the
+count is.)*
+
+**6a. The reference cell is the grid's one under-searched cell — the chain is real, and this
+is how large it is (new in revision 8f, R1–R3; raised in peer review, missed by seven
+audits).**
+
+The objection, stated at full strength because it is correct in structure: the movement is
+measured on `kiba/random f1 M1_deepdta`; `r` is pinned as `movement ÷ that cell's published
+mean`; **that cell is the only remaining § 10.1 D2 cell — 8 distinct configurations of 12,
+which I verified here directly from `runs/hpo/kiba_random_M1_deepdta/study.db` (12 terminal
+trials, 8 distinct parameter vectors) rather than from the disclosure**. Under-search inflates
+the cell's mean ⇒ a larger denominator ⇒ a **smaller** `r` ⇒ a smaller transported unit ⇒
+**larger** multiples ⇒ **fewer** tests flagged. **The reading limit is therefore weaker than
+it should be, in the direction that favours our own claims, by our own disclosures** — and the
+8-of-12 fact and the reference-cell fact were each printed while never appearing together.
+That is the failure shape rule 3 clause 4 names: presence, not dependence.
+
+**How large, measured rather than argued.** The adjacent architecture in the *same* cell,
+`kiba/random M2_graphdta`, is **fully searched (12 distinct of 12, verified from its own
+`study.db`)** and its published mean is **0.171277851** against `M1_deepdta`'s
+**0.174735847** — a gap of **+0.003458**. Taking that gap as the indicative scale of an
+under-search penalty on this cell (it is an indication, **not** a measurement: the two are
+different architectures and a fully-searched `M1` need not land on `M2`'s mean):
+
+| reference mean used | `r` | Davis fractional count | KIBA |
+|---|---|---|---|
+| **pinned: `M1` as published, 0.174735847** | **0.0716317** | **10 of 18** | 8 of 18 |
+| `M1` corrected to `M2`'s level (−0.003458) | 0.0730780 | **11 of 18** | 8 of 18 |
+| `M1` corrected by the `kiba/colddrug` precedent (−0.060482) — **transported here only to bound the arithmetic, and forbidden as an estimate** | 0.1095510 | 12 of 18 | 13 of 18 |
+
+**So the answer to "how large" is: one row, under the plausible correction.** The flipped row
+is `davis/coldtarget M1_deepdta` vs `C1b`, which sits at 3.06 × and **flips at `r` = 0.073073,
+i.e. 1.02 × the pinned value** — the limit is within 2 % of changing that verdict and no
+other. Every other Davis row needs `r` to move by ≥ 15 % (the next nearest flips at 1.15 ×)
+or ≤ 81 % (the nearest below), so **no second verdict is in reach of any plausible
+under-search correction.** The magnitude of the true penalty remains **unknown**; what is now
+known is the *sensitivity*, and it is one row.
+
+**A dilemma that limits the objection, from this document's own premises.** `r` is a
+**ratio** of two quantities measured on the same cell. If run-to-run movement scales with the
+MSE level — which is precisely the premise that would license a fractional transport at all
+(§ 10.3a item 2) — then a change in the cell's level moves numerator and denominator together
+and **`r` is invariant to the under-search**. If movement does *not* scale with level, the
+fractional form was never a transport and **N2 already withdrew it from the flagging role**.
+The chain therefore survives only in its third form: that search quality moves the *movement*
+and the *mean* by **different** factors. Nobody has measured that, and it is now recorded as
+the residual uncertainty rather than waved away.
+
+**R2 — may `r` keep this denominator? Yes, and recomputing it on the clean cell would be
+worse, by a factor of 2.7 and in the anti-conservative direction.** Of the three options put
+to me, the second is the trap. Recomputing `r` against the fully-searched
+`kiba/random M2_graphdta` also changes *which pair defines the bound*, and `M2`'s movements
+are three to four times smaller than `M1`'s (0.003681 and 0.004535 against 0.007154 and
+0.012516): `r` would fall from **0.0716317 to 0.0264774 — 0.370 × the pinned value — and the
+Davis fractional count from 10 to 4, KIBA from 8 to 5.** Curing a one-row conservatism deficit
+by **unflagging six Davis tests** is not a cure. **Ruling: `r` keeps the `M1 f1` pairing,
+because among the four measured pairs it is the most conservative one available** — it uses
+the largest movement and therefore the largest transported unit — **and the under-search of
+its cell makes it slightly *less* conservative than it should be, not more.** The honest
+summary is that we are using the strictest pair we measured and it is still probably one row
+too lenient. Option three (declare the denominator uncertain) is adopted **in addition**, not
+instead: see the disclosure below.
+
+**R3 — the one-sentence disclosure, required wherever the reference cell or its movement is
+named** (four places: § 9.6, § 10.3's pair table, this item, and the `r` row of item 6's
+pinned-definition table — all four now carry it):
+
+> *"The run-to-run movement that defines this limit was measured on `kiba/random`
+> `M1_deepdta`, which is also the grid's one remaining under-searched tuning cell (8 distinct
+> configurations of 12, § 10.1 D2); because under-search inflates that cell's mean and the
+> limit is expressed as a fraction of it, the limit is if anything **too lenient**, and the
+> one verdict within reach of a plausible correction is `davis/coldtarget M1_deepdta` vs
+> `C1b_rf_ecfp_aac` (3.06 ×, flipping at 1.02 × the pinned ratio)."*
+
+**Direction: this disclosure moves the paper toward claiming less** — it tells a reader that
+our reading limit is probably weaker than it should be and names the row that would change.
+It changes no published number and no flag verdict: the pinned `r` and the 10-of-18 count
+stand, now with their sensitivity attached.
+
+**6b. The objection that disclosure does not cure, stated as unanswered (new in revision 8f,
+R4).** Peer review's judgement on revision 8c is that it is the one protocol change here that
+**disclosure cannot repair**: a reading limit was loosened, *after* the 14 Davis rows it would
+restore were visible, by the party whose claims it restored. **This document agrees, and says
+so without softening:**
+
+- **The three mitigations § 10.3a item 5 offers do not meet the objection.** That the
+  withdrawal is refuted by arithmetic (item 1), that the restored claims move onto other
+  constraints (item 4, itself rescoped in 8e to hold on one Davis cell of three), and that the
+  choice is published (item 6) are all **reasons the argument is sound**. None of them
+  distinguishes *"we found this argument because it is true"* from *"we found it because we
+  needed it"*. No amount of further prose can, and adding more would make the apparatus worse
+  rather than the finding safer.
+- **Nor do the two self-imposed costs settle it.** Items 4a and 4b give up one Davis adjective
+  and one Holm-rejected KIBA claim, which is evidence of good faith and **not** evidence of
+  correctness: a motivated reasoner can also pay small costs. It is recorded as the former and
+  must not be offered as the latter.
+- **What would answer it is a measurement, not an argument: run-to-run repeat pairs on a
+  Davis cell.** Two repeats of one Davis cold cell at a fixed configuration would convert the
+  Davis limit from an extrapolation question into a measured one, and would settle N2
+  empirically instead of by the mechanism argument. **No such run is proposed here** — the
+  researcher has twice declined additional runs (`profile.md` § Researcher decisions, items 2
+  and 3) and this ruling takes that as settled. The answer condition is recorded so that it is
+  available if he ever reopens it, and so that a reviewer can see we know what would settle it.
+- **Therefore the Methods must state the objection itself**, in roughly these terms: *"the
+  decision to withdraw the numerical limit on Davis was taken after the affected rows were
+  visible, by the authors whose claims it affects; we report the argument, the counterfactual
+  counts under all four conventions, and the two claims we withdrew, and we note that no
+  disclosure can establish that the argument was not motivated — only a Davis repeat
+  measurement, which we did not perform, could."* **Peer review also judged the non-transport
+  arguments (N1's `4 × 0.153676 = 0.614704` reductio and N2's best-epoch mechanism argument) to
+  be arguments from measurement and to survive hostile reading; that is recorded here as the
+  reason the ruling stands despite the objection, not as a reply to it.**
 
 ---
 
