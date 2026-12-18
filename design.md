@@ -6,6 +6,7 @@
 - **Inputs read:** `researcher-profile.md`, `profile.md`, `literature.md` (94 refs), `reports/contested-refs.md`, `templates/cs-experiment-checklist.md`
 - **Status:** protocol approved by the researcher 2026-12-05 (`profile.md` § Protocol approval). **Revision 4 (2026-12-08) raises the HPO trial budget, adds an early-stopping floor, and re-estimates the total from measured per-epoch times: the budget decision in § 13 item 14 blocks the HPO block and the main grid.** The § 9.0.3 timing gate must run first; it costs ≈ 15 min.
 - **Revision 8 (2026-12-14) — the grid is complete and five audits deep.** Four rulings taken *after* reading the results, each with its admissibility stated: the R6 comparability block is re-specified and must be re-run (§ 10.2), § 8.4.2 condition 2 is reworded to G5's vocabulary and `src/a5_control.py` must change to match (§ 8.4.2 cond. 2, J2), the `ν_share` gate gains a sixth condition (§ 8.4.2 cond. 6, J3), and § 11.4's Lacuna claim is corrected (J6). **Open items requiring the researcher: the 4 → 20-run strengthening of § 10.2 item 7 (the researcher has since fixed R6 at four runs; recorded as declined unless he reopens it).**
+- **Revision 8g (2026-12-19) — the calibration verdict, and it costs us a model.** § 11.3 item 2 discharged: measured against the study's own run-to-run movement, **DeepDTA is 0.41 × (Davis) and 0.14 × (KIBA) from its published values — inside the noise — while GraphDTA is 6.29 × and 10.55 × away.** `M2_graphdta` is **demoted** to a re-implementation with a documented calibration divergence (**§ 11.5**); its 12 primary tests keep consuming α but carry no claim about the published architecture, and **the family stays at 36 — dropping them would make every surviving p-value more significant, which is forbidden** (S4). **The central cold-drug reversal survives and never depended on GraphDTA**: four Holm-rejected tests over `M1_deepdta` and `M3_mlp` on both benchmarks (S5). Table 7 carries a prohibition on reading any DeepDTA difference as a difference (**§ 11.6**). Two travelling literature numbers corrected (§ 11.1 GraphDTA-Davis → **0.893 / 0.229**; § 11.2's #16 attribution). § 10.2 item 8(d) **triggered**, item 8(e) **struck**.
 - **Revision 8f (2026-12-18).** Peer review found, and seven audits had missed, that the run-to-run bound's reference cell **is the grid's one remaining under-searched cell** (`kiba/random M1_deepdta`, 8 distinct configurations of 12) — so the reading limit is **too lenient, in our own favour**. Verified from `study.db`; the sensitivity is measured at **one row** (`davis/coldtarget M1_deepdta` vs `C1b`, flipping at 1.02 × the pinned ratio); **`r` keeps its denominator because recomputing it on the clean cell would unflag six Davis tests** (§ 10.3a item 6a–6b). The peer reviewer's objection that revision 8c's loosening **cannot be cured by disclosure** is recorded as **standing and unanswered**, with the Davis repeat measurement named as the only thing that would answer it. **Eighth instance of the cross-clause family — and the second since I wrote the clause that forbids it.**
 - **Revision 8e (2026-12-18).** Audit 7 cleared the grid to write with four design-text majors, all fixed here: 8d's correction **had not reached the changelog it was correcting** (N4, N5 and this summary line — the seventh instance of the cross-clause family, and rule 3 gains clause 4); the counterfactual family is **four** conventions, not two, with the SD form pinned at `3.700510 ×` → **14 of 18** (and `4 ×` → **15 of 18**), and "2 of 18" identified as the **untransported** convention mislabelled; **§ 10.3a items 4a/4b name the two decisive rows** — one restored Davis claim below 3 × on every convention (`davis/coldtarget M3_mlp` vs `C2`) and the one claim the gate gives up (`kiba/random M3_mlp` vs `C1b`, 1.30 ×); and the two replacement constraints are **rescoped to what they measurably do** (sign consistency removes no adjective; the floor constraint holds on `davis/colddrug` only). **All four move the paper toward claiming less or disclosing more.**
 - **Revision 8d (2026-12-17).** Two counterfactual figures in § 10.3a were wrong and are corrected against the artefacts: the fractional form would have flagged **10 of 18** Davis primary tests, not 2, and the ruling restores **14 of 18**, not 12. Both corrections run **against the ruling's comfort**; neither changes anything operative (the implemented Davis count is 0 of 18 either way). The counterfactual's definition is now pinned, and **operating rule 3 gains clause 3: a figure this document makes mandatory in the paper must be recomputed by its author, whoever supplied it.**
@@ -16,6 +17,26 @@
 ---
 
 ## Changelog
+
+### Revision 8g — 2026-12-19 (`experiment-designer`) — the calibration verdict: DeepDTA lands in the published regime, **GraphDTA does not**, and one of the three models is demoted
+
+> **The most consequential ruling in this document, and the clause that forced it was written before the number existed.** § 11.3 item 2 is discharged; `citation-verifier` read all four reference values from the publishers' own tables. Measured against the **one noise quantity this study has** (run-to-run movement 0.0125166, § 10.3): DeepDTA is **0.41 ×** and **0.14 ×** from its published values, GraphDTA **6.29 ×** and **10.55 ×**. § 10.2 item 8(d) pre-committed the response to exactly this outcome, which is why no choice was made after seeing it — and item 8(e), which I wrote as reassurance, is withdrawn because once the comparator existed it pointed the other way.
+>
+> **Cross-clause read-back (rule 3):** § 0, § 7.3.1 (the generating rule and the test numbering), § 7.3.3, § 8.4, § 10 R6, § 10.2 items 1 and 8(a)–(e), § 10.3 (the movement), § 10.3a, § 11.1, § 11.2, § 11.3 items 1–3, § 10.1 consequence 3. **Clause 3 observed:** the four gaps, the test numbering, the surviving claim set, the A5 scope and the own-split comparisons were all recomputed here from `results/r6_calibration.json`, `results/stats.csv` and `results/main_table.csv`; the four published values are recorded as **`citation-verifier`'s readings from the original tables**, not as established by the brief.
+
+| # | Change | Decision and basis |
+|---|---|---|
+| **S1–S2** | **New § 11.5 with the calibration table in multiples of the measured movement.** "Lands in the published regime" is the strongest phrasing allowed for DeepDTA; **"matches"/"reproduces" forbidden** (a gap inside the noise is absence of evidence of difference). **The protocol difference cannot carry the GraphDTA gap:** our fold-5 validation carve-out is a real ~20 % training-data deficit, but **it applies to both R6 arms and the failure appears in only one** — DeepDTA is *better* than published on Davis under the same handicap. GraphDTA's published figure is moreover a **single untuned a-priori run like ours**, so the excuse available for DeepDTA's five-model tuned mean is not available here. What is **unmeasured and must be said**: we have no run of our GraphDTA on the full published training set, so the deficit is not excluded as a *contributor* — only as a sufficient explanation, and **it may not be used to retain a claim the calibration does not support** | The gaps recomputed here: −0.005150 / +0.001813 / +0.078697 / +0.132019, i.e. 0.41 / 0.14 / 6.29 / 10.55 × the movement and −2.0 % / +0.9 % / +34.4 % / +89.8 % of published |
+| **S3** | **`M2_graphdta` demoted from a model under test to a re-implementation with a documented calibration divergence**, with the scope enumerated: its **12 primary tests** (#2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35 — 7 Holm-rejected) relabelled *not calibration-supported*; its **4 pooled A5 rows** caveated; **RQ5 τ / Friedman** keep their computed values with an M2-excluded **sensitivity** only. § 0 gains a scope correction so the contribution statement cannot be read as "three models re-evaluated" | The demotion is also recorded as **removing a finding that cut against us** — § 8.4's "δ dominates for GraphDTA specifically" in `davis/C1` and `kiba/C2`. A hypothesis-contradicting result lost to a demotion must be reported as lost, not quietly dropped |
+| **S4** | **The pre-registered family stays at 36 and the corrections stay as computed — the tempting move is forbidden.** Dropping GraphDTA's 12 tests would cut Holm's within-cell `m` from 6 to 4 and BH's family from 36 to 24, making **every surviving p-value more significant**, i.e. converting our own calibration failure into statistical strength. GraphDTA's tests **continue to consume α** while being uninterpretable as claims about GraphDTA | § 7.3 fixed the family before the grid ran (revision 5); a calibration result is not a licence to reopen it. This is the single most self-serving move available here and it is closed explicitly |
+| **S5** | **The central cold-drug reversal SURVIVES, and GraphDTA was never load-bearing for it.** Four Holm-rejected tests over two architectures and two independent benchmarks carry it: **#7** (+0.081063) and **#9** (+0.121329) on Davis, **#25** (+0.121790) and **#27** (+0.066592) on KIBA. On Davis, GraphDTA's own cold-drug test **#8 was never Holm-rejected** (p_adj = 0.0648), so GraphDTA contributed exactly **one** Holm-rejected row (#26). **19 of the 26 Holm-rejected primary tests survive** | Recomputed from `stats.csv`. The claim set must be **restated over `M1_deepdta` and `M3_mlp`**, as peer review suggests |
+| **S6** | **A correction to the commissioning brief — ninth instance of the travelling-number family.** The affected cold-drug tests were given as "26 and 28"; **#28 is `M1_deepdta` vs `C2_ligand_only`, not a GraphDTA test**. The GraphDTA cold-drug tests are **#8, #11 (Davis)** and **#26, #29 (KIBA)**; "25 and 27 survive" is correct | Numbering reconstructed from § 7.3.1's generating rule and validated against `results-analysis`'s independently published "#25 = M1 vs C1b" / "#28 = M1 vs C2". **Nothing downstream was affected because the numbering was recomputed rather than copied** — the first time rule 3 clause 3 has caught an error on the way in rather than after the fact |
+| **S7** | **New § 11.6: Table 7 may be printed, under a prohibition.** **No DeepDTA difference may be read as a difference in either direction** — in particular our Davis 0.255850 being numerically below the published 0.261 is **not** evidence our implementation is better: the gap is 0.41 × the movement. One admissible sentence is given verbatim, plus a requirement that the caption carry the three protocol differences and the verifier's own judgement that the comparison is fair **in the evaluation pairs only** | The favourable misreading is the one a reader will reach for, and it is ours to forbid rather than the writer's to resist |
+| **S8** | **§ 11.1's GraphDTA-Davis figure corrected: ~~0.888 / 0.232~~ → CI 0.893 / MSE 0.229** (Nguyen et al. 2021 Table 2, GIN), with the superseded value retained and relabelled as **HiF-DTA's third-party re-run** | **A travelling number of exactly the tracked family, and it had reached a mandatory table**: it entered labelled "third-party reported" and would have been read as the publishers' figure by anyone not re-reading the caption. § 11.3 item 2 existed to catch this and did — on discharge rather than on entry |
+| **S9** | **§ 11.2's attribution for #16 corrected:** it is credited with **KIBA** and a **cold-pair** regime it does not have; its datasets are **Davis and PDBbind v2019** and its regimes **cold-drug and cold-target only** (verified from full text). The same error is in `literature.md` #16 and must be fixed there | Nothing in this design depended on it — the cell was `not retrieved` either way — but the error would have travelled into the Related Work |
+| **S10** | **§ 10.2 item 8(d) marked TRIGGERED (and wider than it anticipated: both benchmarks, not KIBA only); item 8(e) STRUCK** | (d) pre-committed the response before the number existed and is the reason this ruling involves no post-hoc choice. (e) is withdrawn rather than reinterpreted — *a clause written to comfort should not be rewritten to accuse* |
+
+**Direction: every ruling here moves the paper down.** It loses 7 Holm-rejected tests from its interpretable claim set, one of three models as a model, the GraphDTA A5 decomposition finding, item 8(e)'s reassurance, and any favourable reading of its own DeepDTA figures; it gains two corrected literature values and one prohibition. **Nothing moves up — and the one thing it keeps is the claim it was written to make** (§ 11.5 S5).
 
 ### Revision 8f — 2026-12-18 (`experiment-designer`) — the run-to-run bound's reference cell is the grid's one under-searched cell: the chain is real, it is one row wide, and the proposed cure is worse than the disease
 
@@ -221,6 +242,8 @@ What makes it publishable at the Q2/Q3 level the researcher has accepted (`profi
 | **Full per-fold release + one run-id per published number** | Required by rule 2 of the system and by the Q1 checklist; also lets a later paper reuse the splits. |
 
 **What this design will NOT claim:** it will not claim a quantitative leakage→inflation function (deliberately out of scope, `profile.md`), will not claim a new SOTA, and will not claim that "deep learning does not work for DTA" — only what the measured deltas, under matched budget and the C1/C2 confound control, support.
+
+> **⚠️ Scope correction, revision 8g (2026-12-19): one of the three models did not survive its own calibration check.** `M2_graphdta` diverges from its published values by **6.29 ×** (Davis) and **10.55 ×** (KIBA) the run-to-run movement measured in § 10.3, while `M1_deepdta` lands **inside** that movement on both benchmarks. **GraphDTA is therefore demoted from a model under test to a re-implementation with a documented calibration divergence** (§ 11.5 S3): its numbers are printed in full, its 12 primary tests continue to consume α, and **no claim about GraphDTA-the-published-architecture rests on them.** The paper's central cold-drug reversal **survives intact and never depended on it** — it is carried by four Holm-rejected tests over `M1_deepdta` and `M3_mlp` on two independent benchmarks (§ 11.5 S5). Any statement in this section that reads as "three models were re-evaluated" must be read against § 11.5.
 
 ---
 
@@ -1610,16 +1633,33 @@ the test fold; (b) the figures are untuned; (c) the **literature side of the KIB
 GraphDTA comparison does not exist yet** — § 11.2 records GraphDTA on KIBA as
 `not retrieved`, and it must be read from Nguyen et al. 2021 Table 2 by
 `citation-verifier`
-(`[LIT-GRAPHDTA-KIBA: MSE, CI — Nguyen et al. 2021, 10.1093/bioinformatics/btaa921,
-Table 2]`), so that row is literature-blocked independently of any re-run; (d) if, at the
+(~~`[LIT-GRAPHDTA-KIBA: MSE, CI — Nguyen et al. 2021, 10.1093/bioinformatics/btaa921,
+Table 2]`~~ **— RETRIEVED 2026-12-19: MSE 0.147, Table 3 (GIN); the placeholder is
+discharged**), so that row is literature-blocked independently of any re-run; (d) if, at the
 full budget, KIBA GraphDTA still sits far from the published value once it is read, the
 honest conclusion is the one risk R6 already prescribes — *"we report the gap honestly
 before interpreting anything else"* — and every GraphDTA-on-KIBA claim in the main grid
-then carries that calibration caveat in the same paragraph; (e) as a cross-check, and
+then carries that calibration caveat in the same paragraph; (e) ~~as a cross-check, and
 **not** as a substitute for R6, our own `kiba/random M2_graphdta` cell trains normally
 (94–121 epochs, best 79–106, MSE 0.167–0.177), which is evidence that the implementation
-is not structurally weak — but it is measured on **our** split and § 11.3 item 1 forbids
+is not structurally weak~~ — but it is measured on **our** split and § 11.3 item 1 forbids
 reading it against any published number.
+
+> **⚠️ Item 8(d)'s condition has TRIGGERED, and item 8(e) is WITHDRAWN (revision 8g, S10).**
+> - **(d) triggered, and more widely than it anticipated.** It was written for a possible
+>   KIBA-only failure; measured, GraphDTA diverges on **both** benchmarks — **6.29 ×** the
+>   run-to-run movement on Davis and **10.55 ×** on KIBA (§ 11.5). The caveat it prescribes
+>   therefore attaches to **every** GraphDTA claim in the grid, not only the KIBA ones, and
+>   § 11.5 S3 enumerates the scope. The clause did its job: it fixed the response **before**
+>   the number existed, so no choice was made after seeing it.
+> - **(e) withdrawn, because once the comparator was retrieved the cross-check pointed the
+>   other way.** I offered our own `kiba/random M2_graphdta` cell as evidence that the
+>   implementation "is not structurally weak". Against the now-retrieved published values it
+>   is **0.171278 vs 0.147 (+16.5 %)** on KIBA and **0.250850 vs 0.229 (+9.5 %)** on Davis —
+>   tuned, full-data, and worse on both. It was always a non-comparable-split number
+>   (§ 11.3 item 1 forbids reading it against a published figure, which is why the sentence
+>   hedged) but it was **offered as reassurance**, and it is not reassurance. Struck rather
+>   than reinterpreted: a clause written to comfort should not be rewritten to accuse.
 
 **9. May the superseded and published rows be printed side by side? Yes — as provenance,
 never as a comparison (new 2026-12-15, revision 8a, K3).** Revision 8 required both figure
@@ -2301,11 +2341,13 @@ Two reporting rules follow, and they are not optional:
 | **DeepDTA** | **0.863** | **0.194** | **0.673** | **0.788** |
 | DeepGS | 0.860 | 0.193 | 0.684 | 0.801 |
 
-**GraphDTA, Davis** — source: HiF-DTA (arXiv:2510.27281), Table 3, retrieved via Lacuna `get_paper(art_2b7c1384378a4e71bbec6ca1a8893f7a, view="fulltext")`. Third-party reported, 5-fold CV protocol.
+**GraphDTA, Davis** — ⚠️ **CORRECTED IN REVISION 8G (S8): the GraphDTA row below is HiF-DTA's own five-fold *re-run* of GraphDTA, not GraphDTA's published figure. The original, read from Nguyen et al. 2021 Table 2 (GIN) by `citation-verifier`, is CI 0.893 / MSE 0.229** — and **0.229 is the value § 11.5 uses and the paper must print**; `~~0.232~~` is retained below only as the third-party restatement it always was. This is a **travelling number of exactly the family tracked since revision 8b, and it had reached a mandatory table**: it entered as "GraphDTA on Davis", was labelled "third-party reported" in its own caption, and would have been read as the publishers' figure by anyone who did not re-read that caption. § 11.3 item 2 existed to catch precisely this, and it did — on discharge rather than on entry.
+
+Source of the table below: HiF-DTA (arXiv:2510.27281), Table 3, retrieved via Lacuna `get_paper(art_2b7c1384378a4e71bbec6ca1a8893f7a, view="fulltext")`. **Third-party re-run, 5-fold CV protocol — not the publishers' own numbers.**
 
 | Method | CI ↑ | r_m² ↑ | PCC ↑ | MSE ↓ |
 |---|---|---|---|---|
-| **GraphDTA** | **0.888** | **0.699** | **0.8475** | **0.232** |
+| **GraphDTA** *(HiF-DTA's re-run; the original is 0.893 / 0.229)* | ~~0.888~~ | **0.699** | **0.8475** | ~~0.232~~ |
 | AttentionDTA | 0.8947 | 0.7404 | 0.8721 | 0.1912 |
 | ColdDTA | 0.8938 | 0.7606 | 0.8861 | 0.1695 |
 | PSICHIC | 0.884 | 0.7262 | 0.8802 | 0.1783 |
@@ -2319,8 +2361,8 @@ Two reporting rules follow, and they are not optional:
 
 | Quantity | Status |
 |---|---|
-| **GraphDTA on KIBA** (MSE, CI) | **not retrieved** — absent from the HiF-DTA comparison table; must be read from Nguyen et al. **2021** (`10.1093/bioinformatics/btaa921`, *Bioinformatics* 37:1140–1147) Table 2 |
-| **DeepDTA / GraphDTA under cold-drug or cold-target on Davis/KIBA** (MSE, CI) | **not retrieved.** #16 (Nguyen et al. 2022, `10.1093/bib/bbac269`) defines and reports these regimes, but no numbers appeared in retrieved text. #39 reports Davis cold-drug/cold-target as **median AUC** on a *cleaned* 25,772-pair Davis with LOO folds, which is neither our metric nor our split |
+| **GraphDTA on KIBA** (MSE, CI) | ~~**not retrieved**~~ ✅ **RETRIEVED, revision 8g: MSE 0.147 (Nguyen et al. 2021 Table 3, GIN), read by `citation-verifier` from the original table. Our R6 figure is 0.279019 — see § 11.5, where this becomes the paper's calibration failure.** The row is kept to record that it was the last `not retrieved` cell and that it mattered |
+| **DeepDTA / GraphDTA under cold-drug or cold-target on Davis/KIBA** (MSE, CI) | **not retrieved.** ⚠️ **ATTRIBUTION CORRECTED IN REVISION 8G (S9):** #16 (Nguyen et al. 2022, `10.1093/bib/bbac269`) was credited here — and in `literature.md` #16 — with **KIBA** and a **cold-pair** regime it does not have. Verified from the full text: its datasets are **Davis and PDBbind v2019**, and its regimes are **cold-drug and cold-target only**. The error is inherited from `literature.md` and must be fixed there too; nothing in this design depended on it, because the cell was `not retrieved` either way. #16 still defines and reports these regimes, but no numbers appeared in retrieved text. #39 reports Davis cold-drug/cold-target as **median AUC** on a *cleaned* 25,772-pair Davis with LOO folds, which is neither our metric nor our split |
 | **RF-ECFP4, ligand-only, target-only on standard Davis/KIBA affinity regression** | **not retrieved.** Atas Guvenilir & Doğan (2023) report `only-ecfp4` Spearman 0.302 / 0.379 / 0.709 (fully-dissimilar / dissimilar-compound / random) and `random200` 0.193 / 0.436 / 0.861 — but on **ChEMBL protein-family datasets and mDavis**, not standard Davis/KIBA (verified in full text, `contested-refs.md` § ب.2). Their numbers are a qualitative expectation, **not** a baseline for our table |
 | MolTrans, DrugBAN, TransformerCPI, HyperAttentionDTI, DataDTA on Davis/KIBA | **not retrieved** (`literature.md` § 4a already flags this). Out of scope here anyway |
 
@@ -2330,7 +2372,63 @@ Two reporting rules follow, and they are not optional:
 2. Three of the five Davis/KIBA rows are **third-party restatements** ("reported from Öztürk et al. 2018"). Before submission, `citation-verifier` must read **Öztürk et al. 2018 Table 2/3 and Nguyen et al. 2021 Table 2 directly** and either confirm or correct every value used. `profile.md` already carries this caveat: *"Baseline numbers for GraphDTA … were not available in retrieved abstracts; any number used must be read from the papers' own tables."*
 3. Only the **R6 calibration run** (§ 10, § 10.2) produces a figure that is legitimately comparable to these, because it uses the publishers' own split files. **Revision 8 sharpens what "comparable" covers:** R6 shares the publishers' **split files and untuned hyperparameter centres**, *not* their training schedule (ours: 150 epochs, early stopping disabled as of § 10.2, best-validation checkpoint, one of the five published training folds spent on validation). The paper must say exactly that; "comparable" here means *the same evaluation pairs*, not *the same experiment*.
 
+### 11.5 The calibration outcome — DeepDTA lands in the published regime, GraphDTA does not, and what the paper may therefore claim (new in revision 8g, S1–S6)
+
+**§ 11.3 item 2 is discharged.** `citation-verifier` read the four reference values from the publishers' own tables. This section rules on the consequence, which is the most consequential ruling in this document: **one of the three models under test did not survive its own calibration check.**
+
+**The comparison, with the gaps expressed in the one unit this study has measured** (run-to-run movement 0.0125166, § 10.3; all four gaps recomputed here from `results/r6_calibration.json` against the verifier's readings, which are treated as *his* readings from the original tables and not as established here):
+
+| model / dataset | ours (R6, fixed budget) | published | gap | **as a multiple of our measured run-to-run movement** | as % of published |
+|---|---|---|---|---|---|
+| **DeepDTA / Davis** | 0.255850 | 0.261 *(Öztürk 2018 Table 3, CNN/CNN)* | **−0.005150** | **0.41 ×** | −2.0 % |
+| **DeepDTA / KIBA** | 0.195813 | 0.194 *(Öztürk 2018 Table 4)* | **+0.001813** | **0.14 ×** | +0.9 % |
+| **GraphDTA / Davis** | 0.307697 | 0.229 *(Nguyen 2021 Table 2, GIN)* | **+0.078697** | **6.29 ×** | **+34.4 %** |
+| **GraphDTA / KIBA** | 0.279019 | 0.147 *(Nguyen 2021 Table 3, GIN)* | **+0.132019** | **10.55 ×** | **+89.8 %** |
+
+**S1 — the finding, in the only words the measurement supports.** Both DeepDTA gaps are **inside** the run-to-run movement this study measured on its own hardware; both GraphDTA gaps are **6 to 11 times** it. So: *our DeepDTA re-implementation is indistinguishable from the published one at the resolution we can measure; our GraphDTA re-implementation is not, on either benchmark.* "Lands in the published regime" is the strongest available phrasing for DeepDTA and **"matches" or "reproduces" are forbidden** — a gap inside the noise is an absence of evidence of difference, not evidence of agreement.
+
+**S2 — is the GraphDTA gap a re-implementation failure or a protocol artefact? The protocol cannot carry it, and here is the argument from the artefacts.** The real protocol difference is that our R6 spends published training fold 5 on validation (§ 10.2 item 1), so we train on **four fifths** of the published training data while Nguyen et al. train on all five. That is a genuine ~20 % data deficit and it is a genuine partial explanation. But:
+
+- **The handicap is common to both of our R6 runs, and the failure is not.** The same fold-5 carve-out applies to DeepDTA, which lands within 0.41 × and 0.14 × of its published values — on Davis it is *numerically better* than published. **A handicap present in both arms cannot explain a divergence that appears in only one of them.** The burden therefore shifts to our GraphDTA implementation or its untuned published-centre configuration.
+- **The easy excuse available for DeepDTA is not available here.** DeepDTA's published figure is the mean of five models with hyperparameters tuned by 5-fold CV on the remainder; GraphDTA's is a **single untuned run with parameters chosen a priori, no SD** — i.e. run the same way as ours. The one architecture whose published protocol most resembles ours is the one we fail to approach.
+- **What cannot be attributed, stated as unmeasured.** We have **no run of our GraphDTA on the full published training set**, so the share of the 34.4 % / 89.8 % attributable to the data deficit is **unknown**, and graph encoders may well be more data-hungry than the CNN. The deficit is not ruled out as a *contributor*. **It is ruled out as a sufficient explanation, and it may not be used to retain any claim the calibration does not support** — which is the precise failure mode this ruling exists to prevent.
+- **The internal cross-check I offered as reassurance in § 10.2 item 8(e) must be withdrawn: once the comparator existed, it pointed the other way.** Our own tuned, full-data `kiba/random M2_graphdta` cell reaches **0.171278 ± 0.003916** against a published KIBA GraphDTA of 0.147 (**+16.5 %**), and `davis/random` **0.250850 ± 0.011772** against 0.229 (**+9.5 %**) — both worse, on splits that are *not* comparable (§ 11.3 item 1) but that were offered precisely as evidence the implementation "is not structurally weak". **They are not that evidence.** Struck in § 10.2 item 8(e).
+
+**S3 — the demotion, and exactly what it covers.** `M2_graphdta` is demoted from *a model under test* to **a re-implementation with a documented calibration divergence**. Its numbers are reported in full; **no claim about GraphDTA-the-published-architecture may rest on them.** Scope, enumerated so it cannot drift:
+
+| affected | status |
+|---|---|
+| the **12 primary tests** with `setting_a = M2_graphdta` (#2, 5, 8, 11, 14, 17, 20, 23, 26, 29, 32, 35 — **7 of them Holm-rejected**) | estimates, intervals and adjusted p-values still printed; **relabelled "not calibration-supported"**; may not carry a directional claim about GraphDTA in the abstract or conclusions |
+| the **4 pooled A5 rows** with `M2_graphdta` (davis C1, davis C2, kiba C1, kiba C2) | reported with the caveat. **This removes a finding that cut against us** — § 8.4's "δ dominates for GraphDTA specifically" in `davis/C1` and `kiba/C2` (`results-analysis` § 10 item 6) — and that must be said, not quietly dropped |
+| **RQ5 τ and Friedman/Nemenyi**, which rank all 7 settings including `M2` | computed values stand; the **M2-excluded variant is reported as a sensitivity only**, by the same machinery § 10.1 consequence 3 already requires for the D2 cells |
+| the `davis/coldtarget` and `kiba/coldtarget` GraphDTA readings | caveated; little rests on them — only #17 is Holm-rejected among the four cold-target GraphDTA tests |
+
+**S4 — what may NOT be done, and it is the tempting move.** **The pre-registered family stays at 36 and the multiplicity corrections stay exactly as computed.** Removing GraphDTA's 12 tests would shrink Holm's within-cell `m` from 6 to 4 and BH's family from 36 to 24, which would make **every surviving p-value more significant** — i.e. it would convert our own calibration failure into statistical strength. That is forbidden outright: the family was fixed before the grid ran (§ 7.3, revision 5) and a calibration result is not a licence to re-open it. GraphDTA's tests therefore **continue to consume α** while being uninterpretable as claims about GraphDTA. This is the conservative direction and the only defensible one.
+
+**S5 — does the central cold-drug reversal survive? YES, and GraphDTA was never load-bearing for it.** Recomputed from `results/stats.csv`:
+
+| cell | the reversal's surviving support (GraphDTA excluded) |
+|---|---|
+| `davis/colddrug` | **#7** `M1_deepdta` vs `C1b` **+0.081063** [+0.030569, +0.133363], p_adj = 0.011, **Holm-rejected**; **#9** `M3_mlp` vs `C1b` **+0.121329** [+0.049423, +0.186238], p_adj = 0.0072, **Holm-rejected** |
+| `kiba/colddrug` | **#25** `M1_deepdta` vs `C1b` **+0.121790** [+0.107894, +0.136674], **Holm-rejected**; **#27** `M3_mlp` vs `C1b` **+0.066592** [+0.056506, +0.077706], **Holm-rejected** |
+
+**Four Holm-rejected tests on two independent benchmarks, two architectures, neither of them GraphDTA.** And on Davis, GraphDTA's own cold-drug test (**#8**, +0.114273, p_adj = 0.0648) **was never Holm-rejected in the first place** — so GraphDTA contributed exactly **one** Holm-rejected row (#26) to the reversal, and the claim does not depend on it. **19 of the 26 Holm-rejected primary tests survive the demotion.** The paper's one established claim is intact, and it should be restated over `M1_deepdta` and `M3_mlp` explicitly, as the reviewer suggests.
+
+**S6 — a correction to the brief that commissioned this ruling, recorded because it is the ninth instance of the travelling-number family.** The affected cold-drug tests were given to me as "**26 and 28**", with "25 and 27 survive". Reconstructing § 7.3.1's generating rule (dataset × regime × control × model) — a reconstruction that reproduces `results-analysis`'s independently published "#25 = M1 vs C1b" and "#28 = M1 vs C2" exactly — **#28 is `M1_deepdta` vs `C2_ligand_only`, not a GraphDTA test at all.** The GraphDTA cold-drug tests are **#8 and #11 (Davis)** and **#26 and #29 (KIBA)**. The brief's set was wrong in one of its two members and omitted the Davis pair. "25 and 27 survive" is correct. **Nothing downstream was affected because the numbering was recomputed here rather than copied** (rule 3 clause 3), which is the first time that clause has caught an error on its way in rather than after the fact.
+
+**Direction of every ruling in this section: down.** The paper loses 7 Holm-rejected tests from its interpretable claim set, loses one of three models as a model, loses the GraphDTA A5 finding, loses § 10.2 item 8(e)'s reassurance, and gains a prohibition on reading its own DeepDTA figures favourably (§ 11.6). It gains nothing. What it keeps is the claim it was written to make.
+
+### 11.6 Table 7 (R6 against the literature) — caption rule (new in revision 8g, S7)
+
+**Table 7 may be printed, and must carry this prohibition.** Both DeepDTA gaps (0.41 × and 0.14 × the measured movement) are **inside** the only noise this study has quantified, so:
+
+> **No DeepDTA difference in this table may be read as a difference — in either direction.** In particular our Davis figure (0.255850) being numerically *lower* than the published 0.261 is **not** evidence that our re-implementation is better, equal, or worse: it is a gap of 0.41 × the run-to-run movement we measured on our own hardware (§ 10.3), i.e. unresolvable. The admissible reading is exactly one sentence: *"our DeepDTA re-implementation lands within the run-to-run variation we measured of the published values on both benchmarks; our GraphDTA re-implementation is 6.3 × (Davis) and 10.6 × (KIBA) that variation away from its published values."*
+
+**The caption must also carry the three protocol differences** (DeepDTA's published figure is a five-model mean tuned by 5-fold CV; GraphDTA's is a single untuned a-priori run; ours is a single untuned run at the published centres **with one of the five published training folds spent on validation**) and state that the comparison is fair **in the evaluation pairs only** — the verifier's own judgement, adopted here verbatim.
+
 ### 11.4 Transparency: what Lacuna's benchmark endpoint does and does not supply
+
+*(Section order note: § 11.5 and § 11.6 were inserted above this heading in revision 8g, so the headings read 11.3 → 11.5 → 11.6 → 11.4. The numbers are left as they are because the revision-8g changelog and § 0 reference them; nothing is missing.)*
 
 **As first written (2026-12-05), and now superseded in its factual claim.** ~~`search_benchmarks(query="Davis KIBA drug target affinity")` returned **0 results**; `search_benchmarks(query="Davis")` returned 28 benchmarks, **all of which are the video-object-segmentation DAVIS family** (DAVIS 2016/2017, Ref-DAVIS17, TAP-Vid-DAVIS, …). Lacuna's curated benchmark graph contains **no Davis/KIBA drug–target-affinity cohort**, so `get_benchmark_results` could not be used and no evidence-backed cohort of Davis/KIBA DTA scores exists there.~~
 
