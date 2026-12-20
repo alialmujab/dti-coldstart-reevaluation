@@ -106,6 +106,33 @@ def rtr_multiples(dataset, regime, estimate, setting_a, setting_b):
     }
 
 
+# ---------------------------------------------------------------- design 11.5 (rev 8g)
+# The GraphDTA demotion. The affected test set is REBUILT from § 7.3.1's generating rule
+# rather than copied from any list: two briefs gave different sets and one named a test
+# (#28) that is `M1_deepdta vs C2_ligand_only`. `setting_a == "M2_graphdta"` is the rule.
+DEMOTED_SETTING = "M2_graphdta"
+R6_LITERATURE = {
+    # value, CI, source -- read by `citation-verifier` from the ORIGINAL papers' own
+    # tables (reports/refs-report-2.md § 5.1); never from a restatement or a leaderboard
+    ("davis", "M1_deepdta"): (0.261, 0.878,
+                              "Öztürk et al. 2018, 10.1093/bioinformatics/bty593, "
+                              "Table 3, row DeepDTA / CNN / CNN (CI std 0.004)"),
+    ("kiba", "M1_deepdta"): (0.194, 0.863,
+                             "Öztürk et al. 2018, same paper, Table 4, row "
+                             "DeepDTA / CNN / CNN (CI std 0.002)"),
+    ("davis", "M2_graphdta"): (0.229, 0.893,
+                               "Nguyen et al. 2021, 10.1093/bioinformatics/btaa921, "
+                               "Table 2, row GraphDTA (GIN)"),
+    ("kiba", "M2_graphdta"): (0.147, 0.882,
+                              "Nguyen et al. 2021, same paper, Table 3, row "
+                              "GraphDTA (GIN)"),
+}
+R6_DISCLOSURE = (
+    "run-to-run variation was measured only on `kiba/random`, which is also the grid's "
+    "one remaining under-searched tuning cell (8 distinct configurations of 12, design "
+    "10.1 D2); because under-search inflates that cell's mean and the limit is expressed "
+    "as a fraction of it, the limit is if anything **too lenient**")
+
 CF_MEMBERS = [
     ("m1_untransported", "1 — untransported",
      f"the raw movement applied as it stands, {RTR_BOUND:.7f}"),
@@ -327,6 +354,18 @@ for _r in rows:
             _note += (f"; per-fold sign consistency {_sc['n_agree']}/{_sc['n_folds']} "
                       f"folds agree in sign with the pooled estimate (folds "
                       f"{_sc['folds_agreeing']})")
+        if _r["setting_a"] == DEMOTED_SETTING:
+            _note += (
+                "; **NOT CALIBRATION-SUPPORTED (design 11.5, revision 8g)**: "
+                "M2_graphdta is demoted from a model under test to a re-implementation "
+                "with a documented calibration divergence -- our R6 figures are 6.29x "
+                "(Davis) and 10.55x (KIBA) the measured run-to-run movement away from "
+                "the published values, against 0.41x and 0.14x for DeepDTA. The "
+                "estimate, interval and adjusted p-values on this row stand and this "
+                "row STILL CONSUMES ALPHA (the pre-registered family stays at 36 and "
+                "no correction is recomputed), but no claim about "
+                "GraphDTA-the-published-architecture may rest on it, and it may carry "
+                "no directional claim about GraphDTA in the abstract or conclusions")
         _r["notes"] = "; ".join(x for x in [_r.get("notes"), _note] if x)
         READING_LIMIT_ROWS.append({
             "dataset": _r["dataset"], "regime": _r["regime"],
@@ -339,6 +378,7 @@ for _r in rows:
             "equivalent_movement_fraction_form": _mm["equivalent_fraction_form"],
             "equivalent_movement_sd_form": _mm["equivalent_sd_form"],
             "flagged_within_run_to_run_variation": _flagged,
+            "calibration_supported": _r["setting_a"] != DEMOTED_SETTING,
             "n_folds": None if not _sc else _sc["n_folds"],
             "n_folds_agreeing_in_sign": None if not _sc else _sc["n_agree"],
             "folds_agreeing_in_sign": None if not _sc else
@@ -466,7 +506,13 @@ for r in a5p:
             percentile_ci_high=r[q]["percentile_ci"][1],
             excludes_zero=r[q]["excludes_zero"],
             gate_passes=r["t_e_gate_passes"], gate_reason=r["t_e_gate_reason"],
-            notes=(f"pooled over 3 A5 folds (design 8.4.2 G7); per-fold units="
+            notes=(("**NOT CALIBRATION-SUPPORTED (design 11.5, revision 8g): "
+                    "M2_graphdta is demoted; no claim about "
+                    "GraphDTA-the-published-architecture may rest on this row, and the "
+                    "hypothesis-contradicting 'delta dominates for GraphDTA' finding is "
+                    "LOST with it, not dropped**; "
+                    if r["setting"] == DEMOTED_SETTING else "")
+                   + f"pooled over 3 A5 folds (design 8.4.2 G7); per-fold units="
                    f"{r['n_units_per_fold']}, disjoint={r['units_disjoint']}; "
                    f"identity residual (point)={r['identity_residual_point']:.3e}, "
                    f"max over replicates={r['identity_residual_max_replicate']:.3e}; "
@@ -696,8 +742,16 @@ A("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
 n_below_3x = 0
 n_sd_would_flag = n_frac_would_flag = 0
 n_sd_would_flag_davis = n_frac_would_flag_davis = n_davis_flagged_now = 0
+n_demoted = n_demoted_rejected = 0
 holm = {(r["dataset"], r["regime"], r["setting_a"], r["setting_b"]): r for r in prim
         if r["analysis"] == "grouped_bootstrap" and r.get("is_primary")}
+
+
+def _rejected(ds, rg, a, b):
+    r_ = holm.get((ds, rg, a, b))
+    return bool(r_ and r_.get("reject_holm"))
+
+
 n = 0
 n_reject_holm = n_reject_bh = n_at_floor = 0
 for m in meta:
@@ -712,6 +766,11 @@ for m in meta:
         flags.append("G5-MINORITY-FLAGGED")
     if m["d2_note"]:
         flags.append("D2-UNDERSEARCHED-DEEPDTA")
+    if m["setting_a"] == DEMOTED_SETTING:
+        flags.append("**NOT CALIBRATION-SUPPORTED**")
+        n_demoted += 1
+        if r["reject_holm"]:
+            n_demoted_rejected += 1
     if r["reject_holm"]:
         n_reject_holm += 1
     if r["reject_bh"]:
@@ -753,6 +812,66 @@ A(f"All 36 tests were computed. Holm rejects {n_reject_holm}/36 at α = 0.05 wit
   "were pinned in design revision 5 (F2: `C1` = `C1b_rf_ecfp_aac`; F3: the matched "
   "single-view control = `C2_ligand_only` in all six cells), i.e. **before** any grid "
   "run existed, so no pairing was resolved after seeing these numbers.")
+A("")
+_m2_tests = [(i + 1, m) for i, m in enumerate([x for x in meta if x["is_primary"]])
+             if m["setting_a"] == DEMOTED_SETTING]
+_m2_rej = [(i, m) for i, m in _m2_tests
+           if _rejected(m["dataset"], m["regime"], m["setting_a"], m["setting_b"])]
+_all_rej = [m for m in meta if m["is_primary"]
+            and _rejected(m["dataset"], m["regime"], m["setting_a"], m["setting_b"])]
+A("**`M2_graphdta` is demoted: these 12 tests are NOT CALIBRATION-SUPPORTED "
+  "(design 11.5, revision 8g).** `citation-verifier` read the four R6 comparison values "
+  "from the publishers' own tables (Table 13c). Ours against published, expressed in the "
+  "one noise unit this study has measured: **DeepDTA Davis 0.41× and KIBA 0.14×** of the "
+  "run-to-run movement — inside it; **GraphDTA Davis 6.29× (+34.4 %) and KIBA 10.55× "
+  "(+89.8 %)** — far outside it. So `M2_graphdta` is demoted from *a model under test* "
+  "to **a re-implementation with a documented calibration divergence**. The affected "
+  "tests are the "
+  f"**{len(_m2_tests)}** with `setting_a = M2_graphdta` — **#"
+  + ", #".join(str(i) for i, _ in _m2_tests) +
+  f"**, of which **{len(_m2_rej)} are Holm-rejected**. The set was rebuilt here from "
+  "§ 7.3.1's generating rule rather than copied: two briefs gave different sets, and one "
+  "named #28, which is `M1_deepdta` vs `C2_ligand_only` and not a GraphDTA test at all.")
+A("")
+A("**The protocol cannot carry the GraphDTA gap**, which is why this is a demotion and "
+  "not a caveat. Our R6 spends published training fold 5 on validation, a real ~20 % "
+  "data deficit — **but it applies identically to both arms, and DeepDTA is unaffected** "
+  "(0.41× / 0.14×, on Davis numerically below the published value). A handicap present "
+  "in both arms cannot explain a divergence that appears in only one. And the easy "
+  "excuse available for DeepDTA is unavailable here: DeepDTA's published figure is a "
+  "five-model mean tuned by 5-fold CV, whereas **GraphDTA's is a single untuned a-priori "
+  "run — run the same way as ours**. What remains unmeasured is stated as unmeasured: we "
+  "have **no run of our GraphDTA on the full published training set**, so the share of "
+  "the 34.4 % / 89.8 % attributable to the deficit is **unknown**; the deficit is not "
+  "ruled out as a contributor, only as a sufficient explanation.")
+A("")
+A(f"**The family stays at 36 and no correction is recomputed.** These {len(_m2_tests)} "
+  "rows **continue to consume α** while being uninterpretable as claims about GraphDTA. "
+  "Dropping them would cut Holm's within-cell *m* from 6 to 4 and BH's family from 36 to "
+  "24, which would make **every surviving p-value more significant** — i.e. it would "
+  "convert our own calibration failure into statistical strength. § 7.3 fixed the family "
+  "before the grid ran and a calibration result is not a licence to re-open it. Every "
+  "estimate, interval, `p_adj_holm` and `p_adj_bh` in this table is exactly as computed.")
+A("")
+_surv_cd = [(i + 1, m) for i, m in enumerate([x for x in meta if x["is_primary"]])
+            if m["regime"] == "colddrug" and m["setting_b"] == "C1b_rf_ecfp_aac"
+            and m["setting_a"] != DEMOTED_SETTING
+            and _rejected(m["dataset"], m["regime"], m["setting_a"], m["setting_b"])]
+A("**The central cold-drug reversal survives, and GraphDTA was never load-bearing for "
+  "it.** Verified from `stats.csv` rather than taken from any recomputation: the "
+  f"surviving Holm-rejected support is **#"
+  + ", #".join(str(i) for i, _ in _surv_cd) + "** — "
+  + "; ".join(
+      f"`{m['dataset']}/{m['setting_a']}` vs `C1b` {m['estimate']:+.6f} "
+      f"[{m['ci_low']:+.6f}, {m['ci_high']:+.6f}], p_adj = "
+      f"{F(holm[(m['dataset'], m['regime'], m['setting_a'], m['setting_b'])]['p_adj_holm'], 4)}"
+      for _, m in _surv_cd) +
+  ". **Four Holm-rejected tests on two independent benchmarks and two architectures, "
+  "neither of them GraphDTA.** On Davis, GraphDTA's own cold-drug test (#8, +0.114273, "
+  "p_adj = 0.0648) **was never Holm-rejected in the first place**, so GraphDTA "
+  "contributed exactly **one** Holm-rejected row (#26) to the reversal. "
+  f"**{len(_all_rej) - len(_m2_rej)} of the {len(_all_rej)} Holm-rejected primary tests "
+  "survive the demotion.**")
 A("")
 A(f"**The reading limit, and the cells it applies to (design 10.3a, revision 8c).** The "
   "§ 7.1 grouped bootstrap resamples **evaluation units** and is blind to training-run "
@@ -823,7 +942,7 @@ A(f"| reference cell fold-to-fold SD | `{REF_SD!r}` (= {REF_SD:.6f}) | "
   "`main_table.csv` |")
 A(f"| **r = movement / reference mean** | **{RTR_FRACTION:.7f}** "
   f"({RTR_FRACTION * 100:.2f} % of the cell mean) | computed here from the two rows "
-  "above |")
+  f"above. **{R6_DISCLOSURE}** (design 10.3a R3) |")
 A(f"| movement as a multiple of that SD | {RTR_SD_MULT:.4f}× | computed here |")
 A("")
 A(f"**The design's back-solve is corrected by the artefact.** § 10.3a P3 back-solved the "
@@ -901,6 +1020,65 @@ A("**Invariance verified here, not taken on trust** (the designer corrected his 
   "cells**, and the measured SD ratio is "
   f"**{RTR_SD_MULT:.6f}** (= {RTR_BOUND:.7f} / {REF_SD:.7f}).")
 A("")
+_m2_mean = float(C.main_table().filter(
+    (C.pl.col("dataset") == "kiba") & (C.pl.col("regime") == "random")
+    & (C.pl.col("setting") == "M2_graphdta") & C.pl.col("arm").is_null())["mse_mean"][0])
+_r_alt = RTR_BOUND / _m2_mean
+_cnt_alt = {"davis": 0, "kiba": 0}
+_flip_rows = []
+for mrow in [m for m in meta if m["is_primary"]]:
+    keep = [s for s in (mrow["setting_a"], mrow["setting_b"])
+            if not MAJ(mrow["dataset"], mrow["regime"], s)]
+    _mu = float(np.mean([abs_ix[(mrow["dataset"], mrow["regime"], s)]["fold_mse_mean"]
+                         for s in keep]))
+    _mult_pin = abs(mrow["estimate"]) / (RTR_FRACTION * _mu)
+    _mult_alt = abs(mrow["estimate"]) / (_r_alt * _mu)
+    if _mult_alt < RTR_FLAG_BELOW:
+        _cnt_alt[mrow["dataset"]] += 1
+    if (_mult_pin < RTR_FLAG_BELOW) != (_mult_alt < RTR_FLAG_BELOW):
+        _flip_rows.append((mrow, _mult_pin, _mult_alt,
+                           (abs(mrow["estimate"]) / (3.0 * _mu)) / RTR_FRACTION))
+A("**Reference-cell sensitivity (design 10.3a item 6a, revision 8f): the cell the "
+  "movement was measured on is the grid's ONE under-searched tuning cell.** "
+  "`kiba/random M1_deepdta` is the last remaining § 10.1 D2 cell — 8 distinct "
+  "configurations of 12 (Table 14, read from its own `study.db`). Under-search inflates "
+  "that cell's mean ⇒ a larger denominator ⇒ a **smaller** r ⇒ a smaller transported "
+  "unit ⇒ **larger** multiples ⇒ **fewer** tests flagged. **The limit is therefore, if "
+  "anything, too lenient — in the direction that favours our own claims, by our own "
+  "disclosures.**")
+A("")
+A("| reference mean used | r | Davis fractional count | KIBA |")
+A("|---|---|---|---|")
+A(f"| **pinned: `M1_deepdta` as published, {REF_MEAN:.9f}** | **{RTR_FRACTION:.7f}** | "
+  f"**{n_frac_would_flag_davis} of 18** | {n_frac_would_flag} of 36 − "
+  f"{n_frac_would_flag_davis} = {n_frac_would_flag - n_frac_would_flag_davis} of 18 |")
+A(f"| `M1` corrected to `M2_graphdta`'s level ({_m2_mean - REF_MEAN:+.6f}; `M2` is the "
+  f"adjacent architecture in the same cell and is fully searched, 12 distinct of 12) | "
+  f"{_r_alt:.7f} | **{_cnt_alt['davis']} of 18** | {_cnt_alt['kiba']} of 18 |")
+A("")
+if _flip_rows:
+    _fm, _mp, _ma, _fratio = _flip_rows[0]
+    A(f"**The sensitivity is exactly one row.** Under the plausible correction the only "
+      f"verdict that changes is **`{_fm['dataset']}/{_fm['regime']} "
+      f"{_fm['setting_a']}` vs `{_fm['setting_b']}`** — "
+      f"{_mp:.2f}× under the pinned r, {_ma:.2f}× under the corrected one, **flipping "
+      f"at {_fratio:.3f}× the pinned ratio**. The limit is within "
+      f"{abs(_fratio - 1) * 100:.0f} % of changing that verdict and no other; every "
+      "other Davis row needs r to move by ≥ 15 % or ≤ 81 %. **It is the same row § 10.3a "
+      "item 1 named as the SD-convention hinge** (3.06× there), which is a coincidence "
+      "worth noting rather than a second finding.")
+else:
+    A("**Measured: no verdict changes under the corrected reference mean.**")
+A("")
+A("**The magnitude of the true under-search penalty remains unknown**; what is measured "
+  "is the *sensitivity*, and it is one row. The `M2`-level correction is an "
+  "**indication, not a measurement** — the two are different architectures and a "
+  "fully-searched `M1` need not land on `M2`'s mean. Recomputing r against `M2`'s own "
+  "pairs instead was **refused** by design 10.3a R2: `M2`'s movements are three to four "
+  "times smaller, r would fall to 0.0264774 (0.370× the pinned value) and the Davis "
+  "count from 10 to 4 — curing a one-row conservatism deficit by unflagging six tests "
+  "is not a cure. The pinned pairing is the most conservative of the four measured.")
+A("")
 A("| dataset / regime | A | B | pooled \\|ΔMSE\\| | 1 raw | 2 frac | 3 SD@"
   f"{RTR_SD_MULT:.4f} | 4 SD@4 | flagged by |")
 A("|---|---|---|---|---|---|---|---|---|")
@@ -960,14 +1138,6 @@ src("primary")
 # ---------------------------------------------------- 10.3a items 4a and 4b (rev 8e)
 _prim_meta = {(m["dataset"], m["regime"], m["setting_a"], m["setting_b"]): m
               for m in meta if m["is_primary"]}
-_holm = {k: holm[k] for k in holm}
-
-
-def _rejected(ds, rg, a, b):
-    r_ = _holm.get((ds, rg, a, b))
-    return bool(r_ and r_.get("reject_holm"))
-
-
 A("### Table 2c — the two rows § 10.3a 4a/4b names, and the balance sheet")
 A("")
 _restored = [m for m in meta if m["is_primary"] and m["dataset"] == "davis"
@@ -1047,6 +1217,17 @@ A("The reading the paper must adopt: *the MLP's advantage over the information-m
   "variation we measured on this very cell, and we therefore do not read it as a "
   "difference between the two learners.* **This is a claim the paper loses — the only "
   "one the numerical gate removes — and it is printed as a result, not a footnote.**")
+A("")
+A("**4b is qualified, not reassured (design 10.3a R5, revision 8f).** This withdrawal "
+  "uses **member 1**, in which `r` does not appear, so the reference-cell under-search "
+  "chain above **cannot touch it**. It does **not** follow that the withdrawal "
+  "\"stands more firmly\": 4b is sensitive to the **movement itself**, which was "
+  "measured on that same under-searched cell, and **the response of run-to-run movement "
+  "to search quality is unmeasured and of unknown sign**. A smaller true movement would "
+  f"raise this row's {_4bm['m1_untransported']:.2f}× toward 3× and could **un-withdraw** "
+  "the claim; a larger one would entrench the withdrawal. Nothing on disk says which. "
+  "The expected direction of the under-search chain holds for the fractional form and "
+  "**not** for the gate that actually bites.")
 A("")
 src("primary")
 A("**This ruling moves the paper toward claiming more, and that is stated rather than "
@@ -1386,6 +1567,19 @@ A("**`pinned_statistic_computable = False` is the important column.** Under desi
   "The `excl_D2_M1_deepdta_6_settings` rows are design 10.1 D2 consequence 3 — the "
   "exclusion analysis the disclosure makes binding.")
 A("")
+A("**The `excl_demoted_M2_graphdta_6_settings` rows are the GraphDTA demotion "
+  "sensitivity (design 11.5 S3, revision 8g), and they are a sensitivity only.** τ and "
+  "Friedman rank all seven settings including `M2_graphdta`; the **computed values keep "
+  "their form** and are the ones reported, by the same machinery § 10.1 D2 already uses "
+  "— removing a setting changes the ranked set, so the excluded variant is not the "
+  "pinned § 7.5 statistic. Measured: excluding `M2` moves Davis random↔cold-drug "
+  "+0.3333 → +0.3333, random↔cold-target +0.9048 → +0.8667, cold-drug↔cold-target "
+  "+0.4286 → +0.4667; KIBA random↔cold-drug +0.5238 → +0.6000, random↔cold-target "
+  "+0.1429 → +0.3333, cold-drug↔cold-target +0.0476 → +0.2000. **No qualitative "
+  "conclusion changes**: the one pair bounded away from 0 stays bounded away, and the "
+  "near-zero KIBA cold-target pairs stay near zero. Friedman still rejects in all six "
+  "cells without `M2` (χ² 17.69–24.54).")
+A("")
 src("rank")
 
 # ----------------------------------------- T5b descriptive degradation / retention
@@ -1458,7 +1652,8 @@ for r in a5p:
     nspci = ("—" if (not pub or not r["nu_share_pooled_available"])
              else f"[{F(r['nu_share_pooled_ci'][0],4)}, "
                   f"{F(r['nu_share_pooled_ci'][1],4)}]")
-    A(f"| {r['dataset']} | {r['control']} | {r['setting']} | "
+    _dem = " ⚠" if r["setting"] == DEMOTED_SETTING else ""
+    A(f"| {r['dataset']} | {r['control']} | {r['setting']}{_dem} | "
       f"{r['T_E']['estimate']:+.6f} | [{r['T_E']['ci_low']:+.6f}, "
       f"{r['T_E']['ci_high']:+.6f}] | {r['nu']['estimate']:+.6f} | "
       f"[{r['nu']['ci_low']:+.6f}, {r['nu']['ci_high']:+.6f}] | "
@@ -1528,6 +1723,34 @@ A("‡ marks a published share carrying design 8.4.2's **mandatory note** — ei
   "is not measurably positive) or condition 2(a)'s parent flag sentence. The notes are "
   "reproduced verbatim from the artefact in `results/stats.csv` and in the list below "
   "this table.")
+A("")
+_m2_a5 = [r for r in a5p if r["setting"] == DEMOTED_SETTING]
+A("**The four `M2_graphdta` A5 rows carry the calibration caveat, and a finding is lost "
+  "with them (design 11.5 S3, revision 8g).** `M2_graphdta` is demoted (Table 2): its "
+  "R6 figures are 6.29× and 10.55× the measured run-to-run movement away from the "
+  f"published values. The {len(_m2_a5)} pooled rows below — "
+  + ", ".join(f"`{r['dataset']}/{r['control']}`" for r in _m2_a5) +
+  " — are reported in full and **no claim about GraphDTA-the-published-architecture may "
+  "rest on them**.")
+A("")
+A("**The finding this removes cut AGAINST the paper's hypothesis, and is therefore "
+  "reported as lost rather than dropped.** Design § 8.4's second row says that if δ "
+  "dominates, the headline must be reworded — and GraphDTA was the one setting for "
+  "which it did, in two of the four controls: "
+  + "; ".join(
+      f"`{r['dataset']}/{r['control']}` ν {r['nu']['estimate']:+.6f} "
+      f"[{r['nu']['ci_low']:+.6f}, {r['nu']['ci_high']:+.6f}] vs δ "
+      f"{r['delta']['estimate']:+.6f} [{r['delta']['ci_low']:+.6f}, "
+      f"{r['delta']['ci_high']:+.6f}]"
+      for r in _m2_a5
+      if r.get("computable", True) and not r.get("components_withheld")
+      and r["delta"]["estimate"] > r["nu"]["estimate"]) +
+  ". That was the paper's clearest evidence that a cold-start gap can be mostly "
+  "**training-set size and diversity** rather than entity novelty — a result that "
+  "qualified our own framing. **It does not survive the demotion**, and its loss is a "
+  "cost of the calibration failure, not a convenience: the remaining δ-dominated row is "
+  "`davis/C2 M3_mlp`, so the \"δ can dominate\" observation now rests on one setting in "
+  "one control rather than on a named architecture in two.")
 A("")
 _notes = [(r, share_note(r)) for r in a5p if share_note(r)]
 if _notes:
@@ -1986,15 +2209,81 @@ A("Every R6 row, published or superseded, keeps the three disclosures of design 
   "(c) the **literature side of the KIBA GraphDTA comparison does not exist yet** — "
   "design 11.2 records GraphDTA on KIBA as `not retrieved`, so that row is "
   "literature-blocked independently of any re-run, and `citation-verifier` must read it "
-  "from Nguyen et al. 2021 Table 2. As a cross-check and **not** a substitute, our own "
-  f"`kiba/random M2_graphdta` cell trains normally "
-  f"({min(r['epochs_run'] for r in _kr_m2)}–{max(r['epochs_run'] for r in _kr_m2)} "
-  "epochs, MSE 0.167–0.177), which is evidence that the implementation is not "
-  "structurally weak — but it is measured on **our** split and design 11.3 item 1 "
-  "forbids reading it against any published number.")
+  "from Nguyen et al. 2021 Table 2 — **and it now has been** (Table 13c). **Disclosure "
+  "(c) is therefore discharged, and the cross-check offered under it is WITHDRAWN.** "
+  "Design § 10.2 item 8(e) offered our own tuned, full-data `kiba/random M2_graphdta` "
+  f"cell ({min(r['epochs_run'] for r in _kr_m2)}–{max(r['epochs_run'] for r in _kr_m2)} "
+  "epochs, MSE 0.167–0.177) as evidence the implementation \"is not structurally weak\". "
+  "**Once the published comparator existed it pointed the other way**: that cell reaches "
+  "0.171278 ± 0.003916 against a published KIBA GraphDTA of 0.147 (**+16.5 %**), and "
+  "`davis/random` 0.250850 ± 0.011772 against 0.229 (**+9.5 %**) — both worse, on splits "
+  "that are not comparable (§ 11.3 item 1) but that were offered precisely as "
+  "reassurance. They are not that evidence, and the reassurance is struck.")
+A("")
+A("### Table 13c — R6 against the published values (design § 11.5 / § 11.6, revision 8g)")
+A("")
+A("*(This is the table design § 11.6 calls \"Table 7\"; it is numbered 13c here. Same "
+  "table, different numbering scheme.)*")
+A("")
+A("| model / dataset | ours (R6, fixed budget) | published | gap | **× our measured "
+  "run-to-run movement** | as % of published | published CI | source of the published "
+  "value |")
+A("|---|---|---|---|---|---|---|---|")
+_r6_pub = {(r["dataset"], r["setting"]): r for r in r6["runs"]}
+_r6rows = [("davis", "M1_deepdta"), ("kiba", "M1_deepdta"),
+           ("davis", "M2_graphdta"), ("kiba", "M2_graphdta")]
+_gaps = {}
+for _ds, _st in _r6rows:
+    _ours = _r6_pub[(_ds, _st)]["mse"]
+    _lit, _litci, _src = R6_LITERATURE[(_ds, _st)]
+    _gap = _ours - _lit
+    _mult = abs(_gap) / RTR_BOUND
+    _gaps[(_ds, _st)] = (_gap, _mult)
+    _bold = "**" if _mult >= 3 else ""
+    A(f"| {_st} / {_ds} | {_ours:.6f} | {_lit} | {_bold}{_gap:+.6f}{_bold} | "
+      f"{_bold}{_mult:.2f}×{_bold} | {_bold}{100 * _gap / _lit:+.1f} %{_bold} | "
+      f"{_litci} | {_src} |")
+A("")
+A("> **CAPTION — design § 11.6's prohibition, and it is not optional.** "
+  "**No DeepDTA difference in this table may be read as a difference — in either "
+  "direction.** In particular our Davis figure (0.255850) being numerically *lower* "
+  "than the published 0.261 is **not** evidence that our re-implementation is better, "
+  f"equal, or worse: it is a gap of {_gaps[('davis', 'M1_deepdta')][1]:.2f}× the "
+  "run-to-run movement we measured on our own hardware, i.e. unresolvable. The "
+  "admissible reading is exactly one sentence: *\"our DeepDTA re-implementation lands "
+  "within the run-to-run variation we measured of the published values on both "
+  "benchmarks; our GraphDTA re-implementation is "
+  f"{_gaps[('davis', 'M2_graphdta')][1]:.1f}× (Davis) and "
+  f"{_gaps[('kiba', 'M2_graphdta')][1]:.1f}× (KIBA) that variation away from its "
+  "published values.\"* **\"Matches\" and \"reproduces\" are forbidden**: a gap inside "
+  "the noise is an absence of evidence of difference, not evidence of agreement.")
+A("")
+A("**The three protocol differences, which the caption must also carry.** (i) DeepDTA's "
+  "published figure is the **mean of five models** with hyperparameters tuned by 5-fold "
+  "CV on the remainder; (ii) GraphDTA's is a **single untuned a-priori run**, no SD; "
+  "(iii) ours is a **single untuned run at the published centres with one of the five "
+  "published training folds spent on validation** (§ 10.2 item 1), i.e. we train on four "
+  "fifths of the published training data. **The comparison is fair in the evaluation "
+  "pairs only** — the publishers' own test fold, which all three share — and that is "
+  "`citation-verifier`'s judgement, adopted verbatim.")
+A("")
+A("**The GIN row is the architecture-matched one and is *not* Nguyen's best on KIBA.** "
+  "`M2_graphdta` is a GIN over the RDKit molecular graph with the same protein CNN, so "
+  "the GIN rows are the matched comparators. On KIBA the paper's GAT_GCN and GCN rows "
+  "reach **0.139**, below the GIN row's 0.147 used here. The matched row is used because "
+  "this table exists to place *our re-implementation* in a regime, not to quote a "
+  "paper's best number — but a reader comparing against the paper's headline should "
+  "know the matched row is not it.")
+A("")
+A("**No literature value anywhere in this file comes from a restatement, a leaderboard "
+  "or Lacuna.** All four were read by `citation-verifier` from the original papers' own "
+  "tables (`reports/refs-report-2.md` § 5.1), with the exact table and row named above; "
+  "design § 11.3 item 2 is thereby discharged, and the `[PLACEHOLDER]` cells of Tables "
+  "13a/13b are retained only for the per-metric columns the verifier did not read.")
 A("")
 A("<!-- source: results/r6_calibration.json, results/main_table.csv (regime "
-  "`published6`), runs/*published6*/train_log.csv -->")
+  "`published6`), runs/*published6*/train_log.csv; published values from "
+  "reports/refs-report-2.md section 5.1 (citation-verifier, from the original tables) -->")
 A("")
 
 # ------------------------------------------- T14 per-cell equal-budget (audit 5 M3)

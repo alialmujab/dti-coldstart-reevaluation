@@ -72,7 +72,12 @@ for ds in C.DATASETS:
                  [s for s in TAU7 if not q_state(ds, rg, s).startswith("majority")],
                  "exploratory"),
                 ("excl_D2_M1_deepdta", [s for s in TAU7 if s != "M1_deepdta"],
-                 "exploratory")):
+                 "exploratory"),
+                # design 11.5 S3 (revision 8g): M2_graphdta is demoted after its
+                # calibration divergence. The COMPUTED values keep their form; this is
+                # a SENSITIVITY only, by the same machinery 10.1 D2 already requires.
+                ("excl_demoted_M2_graphdta",
+                 [s for s in TAU7 if s != "M2_graphdta"], "exploratory")):
             if len(settings) < 2 or (
                     variant == "excl_majority_quarantined_settings"
                     and len(settings) == len(TAU7)):
@@ -125,32 +130,41 @@ for ds in C.DATASETS:
     # design 10.1 D2 consequence 3: what changes if the two under-searched DeepDTA cells
     # are excluded. Removing a cell removes M1 from the ranking of that regime, so the
     # only honest form is tau over the remaining 6 settings.
-    six = [s for s in TAU7 if s != "M1_deepdta"]
-    mse6 = {rg: {s: mse_by_regime[rg][s] for s in six} for rg in C.REGIMES}
-    ranks6 = {rg: sps.rankdata([mse6[rg][s] for s in six]) for rg in C.REGIMES}
-    for i in range(len(C.REGIMES)):
-        for j in range(i + 1, len(C.REGIMES)):
-            ra, rb = C.REGIMES[i], C.REGIMES[j]
-            kt = sps.kendalltau(ranks6[ra], ranks6[rb], variant="b")
-            rev = int(sum(1 for x in range(len(six)) for yy in range(x + 1, len(six))
-                          if (ranks6[ra][x] - ranks6[ra][yy]) *
-                             (ranks6[rb][x] - ranks6[rb][yy]) < 0))
-            out["rank_stability"].append({
-                "dataset": ds, "regime_a": ra, "regime_b": rb,
-                "variant": "excl_D2_M1_deepdta_6_settings",
-                "kendall_tau_b": float(kt.statistic), "p_value": float(kt.pvalue),
-                "n_settings": len(six), "n_reversals": rev,
-                "n_comparable_setting_pairs": len(six) * (len(six) - 1) // 2,
-                "is_primary": False, "tier": "exploratory",
-                "note": ("design 10.1 D2 consequence 3: M1_deepdta removed from the "
-                         "ranked set because its kiba/random cell was tuned over 8 "
-                         "distinct configurations of B=12 (the kiba/colddrug cell was "
-                         "re-tuned on 2026-12-14 and now has 12 of 12). "
-                         "Removing a setting changes the ranked set, so this is NOT the "
-                         "pinned design 7.5 statistic and is exploratory"),
-                "blocking_majority_quarantined_cells": sorted(
-                    set(blocked[ra]) | set(blocked[rb])),
-                "pinned_statistic_computable": False})
+    for _excl, _vname, _why in (
+            ("M1_deepdta", "excl_D2_M1_deepdta_6_settings",
+             "design 10.1 D2 consequence 3: M1_deepdta removed from the ranked set "
+             "because its kiba/random cell was tuned over 8 distinct configurations of "
+             "B=12 (the kiba/colddrug cell was re-tuned on 2026-12-14 and now has 12 of "
+             "12)."),
+            ("M2_graphdta", "excl_demoted_M2_graphdta_6_settings",
+             "design 11.5 S3 (revision 8g): M2_graphdta removed from the ranked set "
+             "because it is demoted after a calibration divergence of 6.29x (Davis) and "
+             "10.55x (KIBA) the measured run-to-run movement. The COMPUTED tau keeps "
+             "its form; this is a sensitivity only.")):
+        six = [s for s in TAU7 if s != _excl]
+        mse6 = {rg: {s: mse_by_regime[rg][s] for s in six} for rg in C.REGIMES}
+        ranks6 = {rg: sps.rankdata([mse6[rg][s] for s in six]) for rg in C.REGIMES}
+        for i in range(len(C.REGIMES)):
+            for j in range(i + 1, len(C.REGIMES)):
+                ra, rb = C.REGIMES[i], C.REGIMES[j]
+                kt = sps.kendalltau(ranks6[ra], ranks6[rb], variant="b")
+                rev = int(sum(1 for x in range(len(six))
+                              for yy in range(x + 1, len(six))
+                              if (ranks6[ra][x] - ranks6[ra][yy]) *
+                                 (ranks6[rb][x] - ranks6[rb][yy]) < 0))
+                out["rank_stability"].append({
+                    "dataset": ds, "regime_a": ra, "regime_b": rb,
+                    "variant": _vname,
+                    "kendall_tau_b": float(kt.statistic), "p_value": float(kt.pvalue),
+                    "n_settings": len(six), "n_reversals": rev,
+                    "n_comparable_setting_pairs": len(six) * (len(six) - 1) // 2,
+                    "is_primary": False, "tier": "exploratory",
+                    "note": (_why + " Removing a setting changes the ranked set, so "
+                             "this is NOT the pinned design 7.5 statistic and is "
+                             "exploratory"),
+                    "blocking_majority_quarantined_cells": sorted(
+                        set(blocked[ra]) | set(blocked[rb])),
+                    "pinned_statistic_computable": False})
 
 for p in out["rank_stability"]:
     print(f"{p['dataset']} {p['regime_a']}<->{p['regime_b']} [{p['variant']}] "
