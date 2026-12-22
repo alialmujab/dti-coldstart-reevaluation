@@ -1349,9 +1349,20 @@ are in `reports/checkpoint-1.md`; the researcher was shown the numbers and the o
 re-run, and chose to disclose and proceed.
 
 **D1 — three mains failures during tuning.** The tuning block was interrupted by three
-power cuts and restarted with `--blocks hpo`, which resumes per cell. Of 42 studies, 3
-carry a non-terminal trial row left by a dead process (2 × `RUNNING`, 1 × `FAIL`).
-Every one of those three cells nevertheless holds **exactly 12 terminal trials**
+power cuts and restarted with `--blocks hpo`, which resumes per cell. ~~Of 42 studies, 3
+carry a non-terminal trial row left by a dead process (2 × `RUNNING`, 1 × `FAIL`).~~
+**SUPERSEDED 2026-12-23 (orchestrator, factual staleness, not a ruling): that census was
+true when written and went stale when the contested cell was re-tuned (§ 10.1 D2), which
+archived its study and with it one `RUNNING` row. Counted directly over all 42 live
+`runs/hpo/*/study.db` on 2026-12-23: **279 `COMPLETE`, 225 `PRUNED`, 2 `RUNNING`, 1 `FAIL`
+— three non-terminal rows in two studies**, `kiba/random M1_deepdta` holding the two
+`RUNNING` and `kiba/coldtarget M2_graphdta` the `FAIL`. Corroborated independently in
+`results/tables.md` Table 14, whose per-cell states reconcile with the 504 terminal trials
+it already reports. The superseded figure survives in the archived study under
+`rerun-archive-kiba-colddrug-M1-deepdta/`, and the manuscript's Methods states which
+census it used and why the other exists. `structure.md` § 0 item 8 carried the same stale
+figure and is corrected there too.**
+Every one of those cells nevertheless holds **exactly 12 terminal trials**
 (`COMPLETE` + `PRUNED`), so the § 6 equal-budget condition
 `budget_equal = (complete + pruned) == B` is satisfied, and the interrupted parameter
 vectors reappear among the terminal trials — the points were re-drawn and measured.
