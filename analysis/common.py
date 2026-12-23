@@ -9,7 +9,9 @@ import json
 import sys
 from pathlib import Path
 
-EXP = Path(r"D:\ResearchSystem\projects\dti-deep-learning\experiment")
+# Resolved from this file's own location (experiment/analysis/common.py -> experiment/),
+# never from an absolute machine path: the repository is a submission item and is cloned.
+EXP = Path(__file__).resolve().parents[1]
 SRC = EXP / "src"
 RESULTS = EXP / "results"
 RUNS = EXP / "runs"

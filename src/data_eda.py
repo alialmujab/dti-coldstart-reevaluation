@@ -6,6 +6,11 @@ experiment/data/eda.md come from this script or from data/verification.json.
 
 Usage:
   python -I eda.py --processed-dir ... --results-dir ... [--leakage-parquet ...]
+                   [--only all|ecdf] [--formats png,pdf]
+
+`--only ecdf` re-renders the design 5.3 similarity ECDF figure alone (the manuscript's
+Figure 3) and `--formats pdf` writes the vector version only; together they produce
+S-Fig 6 without rewriting any of the other four figures or `eda_stats.json`.
 """
 
 from __future__ import annotations
@@ -18,18 +23,64 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+matplotlib.rcParams.update({"pdf.fonttype": 42, "ps.fonttype": 42})
 import numpy as np
 import polars as pl
 
 TRUNC = {"davis": {"prot": 1200, "smi": 85}, "kiba": {"prot": 1000, "smi": 100}}
 
 
-def savefig(fig, path: Path):
+def savefig(fig, path: Path, formats=("png",)):
+    """Write one figure in each requested format; `pdf` is the vector version.
+
+    Type 42 fonts so the vector output is editable and searchable at the typesetter,
+    matching `analysis/s7_figures.py`.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.tight_layout()
-    fig.savefig(path, dpi=160)
+    for ext in formats:
+        p = path.with_suffix(f".{ext}")
+        fig.savefig(p, dpi=160)
+        print("  figure:", p.name)
     plt.close(fig)
-    print("  figure:", path.name)
+
+
+def similarity_ecdf(leakage_parquet, figs: Path, fmts=("png",)) -> bool:
+    """Fig 5 / manuscript Figure 3 -- design 5.3 descriptive similarity ECDFs.
+
+    Extracted from `main` unchanged so that the vector version (S-Fig 6) is rendered
+    by exactly this code and cannot drift from the PNG it is the vector version of.
+    """
+    if not (leakage_parquet and leakage_parquet.exists()):
+        print("  skipped similarity ECDF: no leakage parquet at", leakage_parquet)
+        return False
+    nn = pl.read_parquet(leakage_parquet)
+    sides = sorted(nn["side"].unique().to_list())
+    fig, axes = plt.subplots(len(sides), 2, figsize=(11, 4 * len(sides)),
+                             squeeze=False)
+    colors = {"random": "#d9534f", "cold-drug": "#3b7dd8",
+              "cold-target": "#4a9f6e"}
+    for r, side in enumerate(sides):
+        for c, ds in enumerate(("davis", "kiba")):
+            ax = axes[r, c]
+            for reg in ("random", "cold-drug", "cold-target"):
+                v = nn.filter((pl.col("side") == side) & (pl.col("dataset") == ds)
+                              & (pl.col("regime") == reg))["nn_value"].to_numpy()
+                if v.size == 0:
+                    continue
+                v = np.sort(v)
+                ax.plot(v, np.arange(1, v.size + 1) / v.size,
+                        label=f"{reg} (n={v.size})", color=colors[reg])
+            thr = 0.5 if side == "drug" else 50.0
+            ax.axvline(thr, color="#777", ls="--", lw=1,
+                       label=f"threshold {thr}")
+            ax.set_xlabel("nearest-neighbour ECFP4 Tanimoto" if side == "drug"
+                          else "nearest-neighbour global identity (%)")
+            ax.set_ylabel("ECDF over test entities")
+            ax.set_title(f"{ds.upper()} - {side} side, test vs train")
+            ax.legend(fontsize=7)
+    savefig(fig, figs / "eda_similarity_ecdf.png", fmts)
+    return True
 
 
 def main() -> int:
@@ -37,18 +88,30 @@ def main() -> int:
     ap.add_argument("--processed-dir", required=True, type=Path)
     ap.add_argument("--results-dir", required=True, type=Path)
     ap.add_argument("--leakage-parquet", type=Path, default=None)
+    ap.add_argument("--only", choices=("all", "ecdf"), default="all",
+                    help="'ecdf': render the design 5.3 similarity figure alone")
+    ap.add_argument("--formats", default="png",
+                    help="comma-separated: png, pdf (pdf is the vector version)")
     args = ap.parse_args()
     figs = args.results_dir / "figures"
     figs.mkdir(parents=True, exist_ok=True)
+    fmts = tuple(f.strip() for f in args.formats.split(",") if f.strip())
     stats: dict = {}
 
+    if args.only == "ecdf":
+        # S-Fig 6 production path: the design 5.3 figure only, in the requested
+        # formats. No other figure and no `eda_stats.json` is rewritten.
+        return 0 if similarity_ecdf(args.leakage_parquet, figs, fmts) else 1
+
     data = {}
-    for ds in ("davis", "kiba"):
-        data[ds] = {
-            "pairs": pl.read_parquet(args.processed_dir / f"{ds}_pairs.parquet"),
-            "drugs": pl.read_parquet(args.processed_dir / f"{ds}_drugs.parquet"),
-            "targets": pl.read_parquet(args.processed_dir / f"{ds}_targets.parquet"),
-        }
+    if args.only == "all":
+        for ds in ("davis", "kiba"):
+            data[ds] = {
+                "pairs": pl.read_parquet(args.processed_dir / f"{ds}_pairs.parquet"),
+                "drugs": pl.read_parquet(args.processed_dir / f"{ds}_drugs.parquet"),
+                "targets": pl.read_parquet(
+                    args.processed_dir / f"{ds}_targets.parquet"),
+            }
 
     # --- Fig 1: affinity distributions, censored mass highlighted
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
@@ -71,7 +134,7 @@ def main() -> int:
         stats[f"{ds}_y"] = {"min": float(y.min()), "max": float(y.max()),
                             "mean": float(y.mean()), "std": float(y.std()),
                             "n_censored": int(cens.sum())}
-    savefig(fig, figs / "eda_affinity_distribution.png")
+    savefig(fig, figs / "eda_affinity_distribution.png", fmts)
 
     # --- Fig 2: protein sequence lengths + truncation line
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
@@ -89,7 +152,7 @@ def main() -> int:
         ax.legend(fontsize=8)
         stats[f"{ds}_protlen"] = {"median": float(np.median(L)), "max": int(L.max()),
                                   "pct_truncated": round(100 * float((L > t).mean()), 2)}
-    savefig(fig, figs / "eda_protein_length.png")
+    savefig(fig, figs / "eda_protein_length.png", fmts)
 
     # --- Fig 3: canonical SMILES lengths + truncation line
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
@@ -107,7 +170,7 @@ def main() -> int:
         ax.legend(fontsize=8)
         stats[f"{ds}_smileslen"] = {"median": float(np.median(S)), "max": int(S.max()),
                                     "pct_truncated": round(100 * float((S > t).mean()), 3)}
-    savefig(fig, figs / "eda_smiles_length.png")
+    savefig(fig, figs / "eda_smiles_length.png", fmts)
 
     # --- Fig 4: pairs per drug / per target
     fig, axes = plt.subplots(2, 2, figsize=(11, 7))
@@ -124,36 +187,10 @@ def main() -> int:
         axes[1, col].set_xlabel("pairs per target")
         for r in (0, 1):
             axes[r, col].set_ylabel("count")
-    savefig(fig, figs / "eda_degree_distribution.png")
+    savefig(fig, figs / "eda_degree_distribution.png", fmts)
 
     # --- Fig 5: train/test nearest-neighbour similarity ECDFs (design 5.3)
-    if args.leakage_parquet and args.leakage_parquet.exists():
-        nn = pl.read_parquet(args.leakage_parquet)
-        sides = sorted(nn["side"].unique().to_list())
-        fig, axes = plt.subplots(len(sides), 2, figsize=(11, 4 * len(sides)),
-                                 squeeze=False)
-        colors = {"random": "#d9534f", "cold-drug": "#3b7dd8",
-                  "cold-target": "#4a9f6e"}
-        for r, side in enumerate(sides):
-            for c, ds in enumerate(("davis", "kiba")):
-                ax = axes[r, c]
-                for reg in ("random", "cold-drug", "cold-target"):
-                    v = nn.filter((pl.col("side") == side) & (pl.col("dataset") == ds)
-                                  & (pl.col("regime") == reg))["nn_value"].to_numpy()
-                    if v.size == 0:
-                        continue
-                    v = np.sort(v)
-                    ax.plot(v, np.arange(1, v.size + 1) / v.size,
-                            label=f"{reg} (n={v.size})", color=colors[reg])
-                thr = 0.5 if side == "drug" else 50.0
-                ax.axvline(thr, color="#777", ls="--", lw=1,
-                           label=f"threshold {thr}")
-                ax.set_xlabel("nearest-neighbour ECFP4 Tanimoto" if side == "drug"
-                              else "nearest-neighbour global identity (%)")
-                ax.set_ylabel("ECDF over test entities")
-                ax.set_title(f"{ds.upper()} - {side} side, test vs train")
-                ax.legend(fontsize=7)
-        savefig(fig, figs / "eda_similarity_ecdf.png")
+    similarity_ecdf(args.leakage_parquet, figs, fmts)
 
     (args.results_dir / "eda_stats.json").write_text(json.dumps(stats, indent=2),
                                                      encoding="utf-8")

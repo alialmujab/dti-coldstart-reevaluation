@@ -1,5 +1,33 @@
 # Experiment code — cold-start re-evaluation of deep DTA models on Davis and KIBA
 
+This repository is the code and provenance record for a study that re-evaluates deep
+drug–target affinity models on the Davis and KIBA benchmarks under entity-grouped
+random, cold-drug and cold-target splits at an equal tuning budget. It accompanies a
+manuscript under submission; the citation will be added here when the paper has a DOI.
+
+**What is here, and what is not.** The code, the split manifests, the protocol
+(`design.md`) and the test suite are here. The Davis and KIBA data are not: no affinity
+value, SMILES string or protein sequence is redistributed. `data/splits/*.json` records
+entity identifiers, fold assignments and the parameters that produced them, and is
+useless without the upstream data, which `data/data-card.md` traces to its sources.
+Figures and run outputs are not committed either — `results/figures/` and `runs/` are
+ignored by design, so that the code rather than its products carries the attribution.
+Licence: MIT, with the note in `LICENSE` about what it can and cannot cover.
+
+**Reading the history matters more here than in most repositories.** Several published
+estimates in the paper were superseded during the work, one architecture was demoted
+after a calibration check against its publishers' own figures failed, and three
+components of the confound control were withdrawn. The commit history is the only
+record of what those were and why they changed, and each run directory stores the
+commit hash and manifest digest it ran under. For that reason the history has not been
+rewritten and must not be: rewriting it would change every commit hash and break the
+link between each published number and the code that produced it. The commits are
+authored under agent names because the work was carried out with AI assistance, which
+the manuscript discloses; the scientific decisions, recorded with their dates in the
+project's profile, are the author's.
+
+---
+
 Implements `design.md` (the approved protocol — it is the contract). Every file header
 names the `design.md` clause it implements. Python: **the research environment only**
 

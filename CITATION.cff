@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use this code or these split manifests, please cite the paper below."
+title: "Cold-start re-evaluation of deep learning models for drug-target affinity prediction on Davis and KIBA: experiment code and split manifests"
+abstract: >-
+  Code, split manifests and provenance record for a re-evaluation of deep
+  drug-target affinity models on the Davis and KIBA benchmarks under
+  entity-grouped random, cold-drug and cold-target splits at an equal tuning
+  budget. The repository contains no affinity values, SMILES strings or
+  protein sequences; the manifests record entity identifiers and fold
+  assignments only.
+type: software
+authors:
+  - family-names: "Abdul Raheem"
+    given-names: "Ali K."
+license: MIT
+repository-code: "https://github.com/alialmujab/dti-coldstart-reevaluation"
+keywords:
+  - drug-target affinity prediction
+  - cold-start evaluation
+  - benchmark re-evaluation
+  - reproducibility
+  - Davis
+  - KIBA
+
+# After the first Zenodo release, add the minted DOI here as:
+#   doi: "10.5281/zenodo.XXXXXXX"
+# and add a preferred-citation block for the journal article once it has a DOI.
+# Do not fill either from memory: take each from the record that issued it.
