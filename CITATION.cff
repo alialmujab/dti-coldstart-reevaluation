@@ -12,6 +12,7 @@ type: software
 authors:
   - family-names: "Abdul Raheem"
     given-names: "Ali K."
+    orcid: "https://orcid.org/0000-0002-6680-7611"
 license: MIT
 repository-code: "https://github.com/alialmujab/dti-coldstart-reevaluation"
 keywords:

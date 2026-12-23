@@ -63,7 +63,15 @@ results/primary_reading_limits.csv
 # the R6 published-fold manifest is rebuilt deterministically from the release fold
 # files, whose SHA-256s are pinned in the committed data/verification.json, and every
 # run records this manifest's own SHA-256 in its config.json
-data/splits_r6/
+# data/splits_r6/ was ignored here with the other derived outputs. It is now deposited:
+# the two published6 manifests carry the publishers' own folds used for the section 3.10
+# calibration, which is the basis for demoting one architecture -- the one artefact a
+# sceptical reader reaches for first. Excluding them made the deposit's "reuse the exact
+# folds" claim true only of the main grid, and nothing inside any artefact we hold could
+# have revealed that: data/splits/MANIFEST.sha256 digests only its own directory.
+!data/splits_r6/
+!data/splits_r6/*.json
+!data/splits_r6/MANIFEST.sha256
 
 # Checkpoints and other binaries
 *.pt
