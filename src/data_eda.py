@@ -6,11 +6,20 @@ experiment/data/eda.md come from this script or from data/verification.json.
 
 Usage:
   python -I eda.py --processed-dir ... --results-dir ... [--leakage-parquet ...]
-                   [--only all|ecdf] [--formats png,pdf]
+                   [--only all|ecdf|affinity|protlen|smileslen|degree|supp4]
+                   [--formats png,pdf]
 
 `--only ecdf` re-renders the design 5.3 similarity ECDF figure alone (the manuscript's
 Figure 3) and `--formats pdf` writes the vector version only; together they produce
 S-Fig 6 without rewriting any of the other four figures or `eda_stats.json`.
+
+The same mechanism selects the other figures individually -- `affinity` (S-Fig 2),
+`protlen` (S-Fig 4), `smileslen` (S-Fig 5), `degree` (S-Fig 3) -- and `supp4` renders
+those four in one pass. Any `--only` other than `all` returns before
+`results/eda_stats.json` is written, so the recorded statistics and the PNGs already
+in `results/figures/` keep their provenance; the statistics a selected figure computes
+are printed instead. Vector re-renders for the Elsevier 1000 dpi line-drawing rule are
+therefore `--only supp4 --formats pdf`.
 """
 
 from __future__ import annotations
@@ -83,37 +92,13 @@ def similarity_ecdf(leakage_parquet, figs: Path, fmts=("png",)) -> bool:
     return True
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--processed-dir", required=True, type=Path)
-    ap.add_argument("--results-dir", required=True, type=Path)
-    ap.add_argument("--leakage-parquet", type=Path, default=None)
-    ap.add_argument("--only", choices=("all", "ecdf"), default="all",
-                    help="'ecdf': render the design 5.3 similarity figure alone")
-    ap.add_argument("--formats", default="png",
-                    help="comma-separated: png, pdf (pdf is the vector version)")
-    args = ap.parse_args()
-    figs = args.results_dir / "figures"
-    figs.mkdir(parents=True, exist_ok=True)
-    fmts = tuple(f.strip() for f in args.formats.split(",") if f.strip())
+def affinity_distribution(data, figs: Path, fmts=("png",)) -> dict:
+    """Fig 1 / S-Fig 2 -- affinity distributions, censored mass highlighted.
+
+    Extracted from `main` unchanged so that the vector version is rendered by exactly
+    this code and cannot drift from the PNG it is the vector version of.
+    """
     stats: dict = {}
-
-    if args.only == "ecdf":
-        # S-Fig 6 production path: the design 5.3 figure only, in the requested
-        # formats. No other figure and no `eda_stats.json` is rewritten.
-        return 0 if similarity_ecdf(args.leakage_parquet, figs, fmts) else 1
-
-    data = {}
-    if args.only == "all":
-        for ds in ("davis", "kiba"):
-            data[ds] = {
-                "pairs": pl.read_parquet(args.processed_dir / f"{ds}_pairs.parquet"),
-                "drugs": pl.read_parquet(args.processed_dir / f"{ds}_drugs.parquet"),
-                "targets": pl.read_parquet(
-                    args.processed_dir / f"{ds}_targets.parquet"),
-            }
-
-    # --- Fig 1: affinity distributions, censored mass highlighted
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
     for ax, ds in zip(axes, ("davis", "kiba")):
         y = data[ds]["pairs"]["y"].to_numpy()
@@ -135,8 +120,13 @@ def main() -> int:
                             "mean": float(y.mean()), "std": float(y.std()),
                             "n_censored": int(cens.sum())}
     savefig(fig, figs / "eda_affinity_distribution.png", fmts)
+    return stats
 
-    # --- Fig 2: protein sequence lengths + truncation line
+
+def protein_length(data, figs: Path, fmts=("png",)) -> dict:
+    """Fig 2 / S-Fig 4 -- protein sequence lengths + truncation line (extracted
+    from `main` unchanged; see `affinity_distribution`)."""
+    stats: dict = {}
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
     for ax, ds in zip(axes, ("davis", "kiba")):
         L = data[ds]["targets"]["seq_len"].to_numpy()
@@ -153,8 +143,13 @@ def main() -> int:
         stats[f"{ds}_protlen"] = {"median": float(np.median(L)), "max": int(L.max()),
                                   "pct_truncated": round(100 * float((L > t).mean()), 2)}
     savefig(fig, figs / "eda_protein_length.png", fmts)
+    return stats
 
-    # --- Fig 3: canonical SMILES lengths + truncation line
+
+def smiles_length(data, figs: Path, fmts=("png",)) -> dict:
+    """Fig 3 / S-Fig 5 -- canonical SMILES lengths + truncation line (extracted
+    from `main` unchanged; see `affinity_distribution`)."""
+    stats: dict = {}
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
     for ax, ds in zip(axes, ("davis", "kiba")):
         S = np.array([len(s) for s in data[ds]["drugs"]["smiles_canonical"].to_list()])
@@ -171,8 +166,12 @@ def main() -> int:
         stats[f"{ds}_smileslen"] = {"median": float(np.median(S)), "max": int(S.max()),
                                     "pct_truncated": round(100 * float((S > t).mean()), 3)}
     savefig(fig, figs / "eda_smiles_length.png", fmts)
+    return stats
 
-    # --- Fig 4: pairs per drug / per target
+
+def degree_distribution(data, figs: Path, fmts=("png",)) -> dict:
+    """Fig 4 / S-Fig 3 -- pairs per drug / per target (extracted from `main`
+    unchanged; see `affinity_distribution`)."""
     fig, axes = plt.subplots(2, 2, figsize=(11, 7))
     for col, ds in enumerate(("davis", "kiba")):
         dd = data[ds]["drugs"]["n_pairs"].to_numpy()
@@ -188,6 +187,79 @@ def main() -> int:
         for r in (0, 1):
             axes[r, col].set_ylabel("count")
     savefig(fig, figs / "eda_degree_distribution.png", fmts)
+    return {}
+
+
+# `--only` key -> the function that renders that figure from the processed tables.
+PARQUET_FIGURES = {
+    "affinity": affinity_distribution,
+    "degree": degree_distribution,
+    "protlen": protein_length,
+    "smileslen": smiles_length,
+}
+SUPP4 = ("affinity", "degree", "protlen", "smileslen")
+
+
+def load_processed(processed_dir: Path) -> dict:
+    data = {}
+    for ds in ("davis", "kiba"):
+        data[ds] = {
+            "pairs": pl.read_parquet(processed_dir / f"{ds}_pairs.parquet"),
+            "drugs": pl.read_parquet(processed_dir / f"{ds}_drugs.parquet"),
+            "targets": pl.read_parquet(processed_dir / f"{ds}_targets.parquet"),
+        }
+    return data
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--processed-dir", required=True, type=Path)
+    ap.add_argument("--results-dir", required=True, type=Path)
+    ap.add_argument("--leakage-parquet", type=Path, default=None)
+    ap.add_argument("--only", choices=("all", "ecdf", "supp4") + SUPP4, default="all",
+                    help="'ecdf': render the design 5.3 similarity figure alone; "
+                         "'affinity'/'degree'/'protlen'/'smileslen': one figure alone; "
+                         "'supp4': those four in one pass. Anything but 'all' leaves "
+                         "results/eda_stats.json untouched")
+    ap.add_argument("--formats", default="png",
+                    help="comma-separated: png, pdf (pdf is the vector version)")
+    args = ap.parse_args()
+    figs = args.results_dir / "figures"
+    figs.mkdir(parents=True, exist_ok=True)
+    fmts = tuple(f.strip() for f in args.formats.split(",") if f.strip())
+    stats: dict = {}
+
+    if args.only == "ecdf":
+        # S-Fig 6 production path: the design 5.3 figure only, in the requested
+        # formats. No other figure and no `eda_stats.json` is rewritten.
+        return 0 if similarity_ecdf(args.leakage_parquet, figs, fmts) else 1
+
+    if args.only != "all":
+        # Single-figure / S-Fig 2-5 production path: the selected figures only, in
+        # the requested formats, from the same functions `all` calls. The statistics
+        # they compute are printed; `eda_stats.json` is not rewritten.
+        selected = SUPP4 if args.only == "supp4" else (args.only,)
+        data = load_processed(args.processed_dir)
+        for key in selected:
+            stats.update(PARQUET_FIGURES[key](data, figs, fmts))
+        if stats:
+            print(json.dumps(stats, indent=2))
+        print("eda_stats.json not rewritten (--only", args.only, ")")
+        return 0
+
+    data = load_processed(args.processed_dir)
+
+    # --- Fig 1: affinity distributions, censored mass highlighted
+    stats.update(affinity_distribution(data, figs, fmts))
+
+    # --- Fig 2: protein sequence lengths + truncation line
+    stats.update(protein_length(data, figs, fmts))
+
+    # --- Fig 3: canonical SMILES lengths + truncation line
+    stats.update(smiles_length(data, figs, fmts))
+
+    # --- Fig 4: pairs per drug / per target
+    degree_distribution(data, figs, fmts)
 
     # --- Fig 5: train/test nearest-neighbour similarity ECDFs (design 5.3)
     similarity_ecdf(args.leakage_parquet, figs, fmts)

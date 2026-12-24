@@ -1856,8 +1856,11 @@ src("a5")
 # --------------------------------------------------------- T8 A5 reconciliation
 A("## Table 8 — A5 reconciliation: `E(k)` against the full cold test fold (design 8.2.2)")
 A("")
+# `\|E(k)\|`: the cardinality bars must be escaped or the header splits into 11 fields
+# against a 10-column separator and the table renders misaligned wherever it is read as
+# markdown -- including chapters/supplement.md Table S9, which is a verbatim copy of it.
 A("| dataset | control | setting | fold | MSE_cold on E(k) | MSE_cold on full cold test "
-  "fold | |E(k)| | E(k) as fraction of the cold test block | training-pair deficit | "
+  "fold | \\|E(k)\\| | E(k) as fraction of the cold test block | training-pair deficit | "
   "cold-arm source |")
 A("|---|---|---|---|---|---|---|---|---|---|")
 for r in a5csv.sort(["dataset", "control", "setting", "fold"]).iter_rows(named=True):
